@@ -1,0 +1,1372 @@
+package com.example.ui.modals
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.model.AppSettings
+import com.example.model.CoverAnimStyle
+import com.example.model.DEFAULT_TALKBACK_VOICE_LABEL
+import com.example.model.DEFAULT_TALKBACK_VOICE_NAME
+import com.example.model.LyricsAnimStyle
+import com.example.model.LyricsFontOption
+import com.example.model.TabTransitionStyle
+import com.example.model.VisualizerStyle
+import com.example.model.VoiceDuckingBehavior
+import com.example.model.VoiceTalkBackPreset
+import com.example.ui.components.ColorSwatchButton
+import com.example.ui.components.PillButton
+import com.example.ui.components.SettingsGroupCard
+import com.example.ui.components.StyledSlider
+import com.example.ui.components.StyledSwitch
+import com.example.ui.theme.LocalModalViewportBounds
+import com.example.ui.theme.LocalPlayerPalette
+import com.example.ui.theme.activeLyricsFontLabel
+import com.example.ui.theme.resolveLyricsFontFamily
+import com.example.voice.TtsVoiceOption
+import kotlin.math.roundToInt
+
+@Composable
+fun SettingsDialog(
+  settings: AppSettings,
+  selectedCategory: Int,
+  sleepTimerRemainingSec: Long?,
+  sleepTimerEndOfTrack: Boolean,
+  availableTtsVoices: List<TtsVoiceOption> = emptyList(),
+  onTestTalkBackVoice: () -> Unit = {},
+  onImportSoundFont: () -> Unit = {},
+  onResetSoundFont: () -> Unit = {},
+  onImportLyricsFont: () -> Unit = {},
+  onRemoveLyricsFont: (String) -> Unit = {},
+  onSelectCategory: (Int) -> Unit,
+  onOpenSleepTimer: () -> Unit,
+  onDismiss: () -> Unit,
+  onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val modalBounds = LocalModalViewportBounds.current
+  val modalRadius = (settings.cornerRadiusDp * 1.0f).coerceAtLeast(12f).dp
+  val categories = listOf("Audio & EQ", "Voice", "Lrc & Visuals", "Motion & UI")
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(modalRadius),
+      color = palette.card,
+      border = BorderStroke(1.dp, palette.border),
+      shadowElevation = 14.dp,
+      modifier = Modifier
+        .width(modalBounds.modalWidth(0.92f))
+        .heightIn(max = modalBounds.modalMaxHeight(580.dp))
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        // Compact Header
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text("Settings", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = palette.text)
+          IconButton(
+            onClick = onDismiss,
+            modifier = Modifier
+              .size(30.dp)
+              .clip(CircleShape)
+              .background(palette.bg)
+              .border(1.dp, palette.border, CircleShape)
+              .testTag("settings_modal_close_button")
+          ) {
+            Icon(Icons.Rounded.Close, contentDescription = "Close Settings", tint = palette.text, modifier = Modifier.size(16.dp))
+          }
+        }
+
+        // Balanced 4-tab Pill Bar (spreads evenly across width, scrolls safely on narrow screens)
+        Surface(
+          shape = CircleShape,
+          color = palette.bg,
+          border = BorderStroke(1.dp, palette.border),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            Row(
+              modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .widthIn(min = maxWidth)
+                .padding(horizontal = 3.dp, vertical = 3.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              categories.forEachIndexed { idx, label ->
+                val active = selectedCategory == idx
+                Box(
+                  modifier = Modifier
+                    .padding(horizontal = 1.dp)
+                    .clip(CircleShape)
+                    .background(if (active) palette.accent else Color.Transparent)
+                    .clickable { onSelectCategory(idx) }
+                    .testTag("settings_tab_$idx")
+                    .padding(vertical = 7.dp, horizontal = 11.dp),
+                  contentAlignment = Alignment.Center
+                ) {
+                  Text(
+                    text = label,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (active) palette.onAccent else palette.muted,
+                    maxLines = 1,
+                    softWrap = false
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        Column(
+          modifier = Modifier
+            .weight(1f, fill = false)
+            .verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          when (selectedCategory) {
+            0 -> AudioAndEqTab(
+              settings = settings,
+              sleepTimerRemainingSec = sleepTimerRemainingSec,
+              sleepTimerEndOfTrack = sleepTimerEndOfTrack,
+              onOpenSleepTimer = onOpenSleepTimer,
+              onImportSoundFont = onImportSoundFont,
+              onResetSoundFont = onResetSoundFont,
+              onUpdateSettings = onUpdateSettings
+            )
+            1 -> VoiceControlTab(
+              settings = settings,
+              availableTtsVoices = availableTtsVoices,
+              onTestTalkBackVoice = onTestTalkBackVoice,
+              onUpdateSettings = onUpdateSettings
+            )
+            2 -> LyricsAndVisualizerTab(
+              settings = settings,
+              onImportLyricsFont = onImportLyricsFont,
+              onRemoveLyricsFont = onRemoveLyricsFont,
+              onUpdateSettings = onUpdateSettings
+            )
+            else -> MotionAndUiTab(settings = settings, onUpdateSettings = onUpdateSettings)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AudioAndEqTab(
+  settings: AppSettings,
+  sleepTimerRemainingSec: Long?,
+  sleepTimerEndOfTrack: Boolean,
+  onOpenSleepTimer: () -> Unit,
+  onImportSoundFont: () -> Unit,
+  onResetSoundFont: () -> Unit,
+  onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val speedChoices = listOf(0.75f, 1.0f, 1.25f, 1.5f)
+
+  SettingsGroupCard(title = "Playback Behavior") {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Text("Smooth Crossfade / Ramp", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+      StyledSwitch(
+        checked = settings.crossfade,
+        onCheckedChange = { checked -> onUpdateSettings { it.copy(crossfade = checked) } }
+      )
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+      Text("Speed", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+      Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        speedChoices.forEach { spd ->
+          val selected = settings.playbackSpeed == spd
+          PillButton(
+            onClick = { onUpdateSettings { it.copy(playbackSpeed = spd) } },
+            primary = selected,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("speed_chip_${spd}x")
+          ) {
+            Text("${spd}x", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Text("Sleep Timer", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+      val timerActive = sleepTimerRemainingSec != null || sleepTimerEndOfTrack
+      PillButton(
+        onClick = onOpenSleepTimer,
+        primary = timerActive,
+        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp),
+        modifier = Modifier.testTag("settings_sleep_timer_button")
+      ) {
+        val label = when {
+          sleepTimerEndOfTrack -> "End of Song"
+          sleepTimerRemainingSec != null -> formatCountdown(sleepTimerRemainingSec)
+          else -> "Off / Set"
+        }
+        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+      }
+    }
+  }
+
+  SettingsGroupCard(
+    title = "3-Band Equalizer (AudioFX)",
+    trailing = {
+      PillButton(
+        onClick = {
+          onUpdateSettings {
+            it.copy(eq = it.eq.copy(bassDb = 0f, midDb = 0f, trebleDb = 0f))
+          }
+        },
+        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp),
+        modifier = Modifier.testTag("reset_eq_button")
+      ) {
+        Text("Reset EQ", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+      }
+    }
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      EqBandSlider("Bass", settings.eq.bassDb, { v -> onUpdateSettings { it.copy(eq = it.eq.copy(bassDb = v)) } }, Modifier.weight(1f))
+      EqBandSlider("Mid", settings.eq.midDb, { v -> onUpdateSettings { it.copy(eq = it.eq.copy(midDb = v)) } }, Modifier.weight(1f))
+      EqBandSlider("Treble", settings.eq.trebleDb, { v -> onUpdateSettings { it.copy(eq = it.eq.copy(trebleDb = v)) } }, Modifier.weight(1f))
+    }
+  }
+
+  SettingsGroupCard(title = "Studio Audio Clarity") {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Text("BassBoost & Loudness Enhancer", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+      StyledSwitch(
+        checked = settings.eq.studioClarityEnabled,
+        onCheckedChange = { checked ->
+          onUpdateSettings { it.copy(eq = it.eq.copy(studioClarityEnabled = checked)) }
+        }
+      )
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text("Bass Boost (${(settings.eq.bassBoostStrength / 10f).roundToInt()}%)", fontSize = 11.sp, color = palette.muted)
+        StyledSlider(
+          value = settings.eq.bassBoostStrength.toFloat(),
+          onValueChange = { v ->
+            onUpdateSettings { it.copy(eq = it.eq.copy(bassBoostStrength = v.roundToInt())) }
+          },
+          valueRange = 0f..1000f
+        )
+      }
+      Column(modifier = Modifier.weight(1f)) {
+        Text("Loudness (+${"%.1f".format(settings.eq.loudnessGainMb / 100f)} dB)", fontSize = 11.sp, color = palette.muted)
+        StyledSlider(
+          value = settings.eq.loudnessGainMb.toFloat(),
+          onValueChange = { v ->
+            onUpdateSettings { it.copy(eq = it.eq.copy(loudnessGainMb = v.roundToInt())) }
+          },
+          valueRange = 0f..1000f
+        )
+      }
+    }
+  }
+
+  SettingsGroupCard(title = "MIDI Synth & SoundFont (.SF2)") {
+    val hasCustomSf2 = settings.customSoundFontPath.isNotBlank()
+    val bankLabel = settings.customSoundFontName.ifBlank { "Built-in GM Synth" }
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+        Text(
+          text = "Active Sound Bank",
+          fontSize = 12.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = palette.text
+        )
+        Text(
+          text = bankLabel,
+          fontSize = 11.sp,
+          color = if (hasCustomSf2) palette.teal else palette.muted,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.testTag("settings_active_soundfont_label")
+        )
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (hasCustomSf2) {
+          PillButton(
+            onClick = onResetSoundFont,
+            danger = true,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("settings_reset_sf2_button")
+          ) {
+            Text("Reset", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+        PillButton(
+          onClick = onImportSoundFont,
+          primary = !hasCustomSf2,
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+          modifier = Modifier.testTag("settings_import_sf2_button")
+        ) {
+          Text(
+            if (hasCustomSf2) "Replace .SF2" else "Import .SF2",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+          )
+        }
+      }
+    }
+    Text(
+      text = "Optional .sf2 SoundFont (up to 128 MB) overrides the built-in General MIDI synth for attached .MID playback.",
+      fontSize = 10.5.sp,
+      lineHeight = 14.sp,
+      color = palette.muted
+    )
+  }
+}
+
+@Composable
+private fun VoiceControlTab(
+  settings: AppSettings,
+  availableTtsVoices: List<TtsVoiceOption>,
+  onTestTalkBackVoice: () -> Unit,
+  onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+
+  SettingsGroupCard(title = "Voice TalkBack & Ducking") {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+        Text("Voice TalkBack Replies", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        Text(
+          text = "Speak voice command confirmations aloud.",
+          fontSize = 10.5.sp,
+          lineHeight = 14.sp,
+          color = palette.muted
+        )
+      }
+      StyledSwitch(
+        checked = settings.talkBackEnabled,
+        onCheckedChange = { checked -> onUpdateSettings { it.copy(talkBackEnabled = checked) } },
+        modifier = Modifier.testTag("settings_talkback_enabled_switch")
+      )
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+        Text("Announce Song Changes", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        Text(
+          text = "Speak the song title & artist when playback changes tracks.",
+          fontSize = 10.5.sp,
+          lineHeight = 14.sp,
+          color = palette.muted
+        )
+      }
+      StyledSwitch(
+        checked = settings.talkBackAnnounceTracks,
+        onCheckedChange = { checked -> onUpdateSettings { it.copy(talkBackAnnounceTracks = checked) } },
+        modifier = Modifier.testTag("settings_talkback_announce_tracks_switch")
+      )
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Text(
+        text = "Voice TB Volume (${(settings.talkBackVolume * 100f).roundToInt()}%)",
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = palette.text
+      )
+      StyledSlider(
+        value = settings.talkBackVolume,
+        onValueChange = { v -> onUpdateSettings { it.copy(talkBackVolume = v.coerceIn(0f, 1f)) } },
+        valueRange = 0f..1f,
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("settings_talkback_volume_slider")
+      )
+    }
+
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+      Text("Music Ducking on TalkBack", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.muted)
+      EnumDropdownSelector(
+        selectedLabel = settings.talkBackDuckingBehavior.label,
+        options = VoiceDuckingBehavior.entries.map { it to it.label },
+        onSelect = { behavior ->
+          onUpdateSettings { it.copy(talkBackDuckingBehavior = behavior) }
+        },
+        testTag = "settings_talkback_ducking_dropdown",
+        modifier = Modifier.fillMaxWidth()
+      )
+      Text(
+        text = when (settings.talkBackDuckingBehavior) {
+          VoiceDuckingBehavior.LOWER_VOLUME -> "Smoothly lowers music volume while TalkBack speaks and restores afterward."
+          VoiceDuckingBehavior.PAUSE_AND_RESUME -> "Pauses music while TalkBack speaks and automatically resumes when finished."
+          VoiceDuckingBehavior.OFF -> "Keeps music playback unchanged during TalkBack speech."
+        },
+        fontSize = 10.sp,
+        lineHeight = 13.sp,
+        color = palette.muted
+      )
+    }
+
+    if (settings.talkBackDuckingBehavior == VoiceDuckingBehavior.LOWER_VOLUME) {
+      Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+          text = "Ducked Music Volume (${(settings.talkBackDuckLevel * 100f).roundToInt()}%)",
+          fontSize = 11.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = palette.muted
+        )
+        StyledSlider(
+          value = settings.talkBackDuckLevel,
+          onValueChange = { v -> onUpdateSettings { it.copy(talkBackDuckLevel = v.coerceIn(0.05f, 0.70f)) } },
+          valueRange = 0.05f..0.70f,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_talkback_duck_level_slider")
+        )
+      }
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.Bottom
+    ) {
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text("Tone Preset", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.muted)
+        EnumDropdownSelector(
+          selectedLabel = settings.talkBackPreset.label,
+          options = VoiceTalkBackPreset.entries.map { it to it.label },
+          onSelect = { preset ->
+            onUpdateSettings {
+              if (preset == VoiceTalkBackPreset.CUSTOM) {
+                it.copy(talkBackPreset = preset)
+              } else {
+                it.copy(
+                  talkBackPreset = preset,
+                  talkBackPitch = preset.pitch,
+                  talkBackSpeed = preset.speed
+                )
+              }
+            }
+          },
+          testTag = "settings_talkback_preset_dropdown",
+          modifier = Modifier.fillMaxWidth()
+        )
+      }
+      PillButton(
+        onClick = onTestTalkBackVoice,
+        primary = true,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .testTag("settings_test_talkback_button")
+      ) {
+        Text("Test Voice", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+      }
+    }
+
+    val voiceOptions = remember(availableTtsVoices) {
+      availableTtsVoices.ifEmpty {
+        listOf(TtsVoiceOption("", "System Default (Auto)", false))
+      }
+    }
+    val selectedVoiceLabel = remember(voiceOptions, settings.talkBackVoiceName) {
+      voiceOptions.find { it.voiceName == settings.talkBackVoiceName }?.label
+        ?: voiceOptions.find { it.voiceName.equals(settings.talkBackVoiceName, ignoreCase = true) }?.label
+        ?: if (settings.talkBackVoiceName == DEFAULT_TALKBACK_VOICE_NAME) {
+          voiceOptions.find { it.label == DEFAULT_TALKBACK_VOICE_LABEL }?.label
+            ?: voiceOptions.find { it.label.startsWith("fil-PH", ignoreCase = true) && !it.isNetworkRequired }?.label
+            ?: if (voiceOptions.size <= 1) DEFAULT_TALKBACK_VOICE_LABEL else voiceOptions.first().label
+        } else {
+          voiceOptions.first().label
+        }
+    }
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+      Text("Device TTS Voice", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.muted)
+      EnumDropdownSelector(
+        selectedLabel = selectedVoiceLabel,
+        options = voiceOptions.map { it.voiceName to it.label },
+        onSelect = { voiceName ->
+          onUpdateSettings { it.copy(talkBackVoiceName = voiceName) }
+        },
+        testTag = "settings_talkback_voice_dropdown",
+        modifier = Modifier.fillMaxWidth()
+      )
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text("Pitch (${"%.2f".format(settings.talkBackPitch)}x)", fontSize = 11.sp, color = palette.muted)
+        StyledSlider(
+          value = settings.talkBackPitch,
+          onValueChange = { v ->
+            onUpdateSettings {
+              it.copy(
+                talkBackPreset = VoiceTalkBackPreset.CUSTOM,
+                talkBackPitch = v.coerceIn(0.6f, 1.6f)
+              )
+            }
+          },
+          valueRange = 0.6f..1.6f,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_talkback_pitch_slider")
+        )
+      }
+      Column(modifier = Modifier.weight(1f)) {
+        Text("Speed (${"%.2f".format(settings.talkBackSpeed)}x)", fontSize = 11.sp, color = palette.muted)
+        StyledSlider(
+          value = settings.talkBackSpeed,
+          onValueChange = { v ->
+            onUpdateSettings {
+              it.copy(
+                talkBackPreset = VoiceTalkBackPreset.CUSTOM,
+                talkBackSpeed = v.coerceIn(0.7f, 1.6f)
+              )
+            }
+          },
+          valueRange = 0.7f..1.6f,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_talkback_speed_slider")
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun EqBandSlider(
+  label: String,
+  valueDb: Float,
+  onValueChange: (Float) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val palette = LocalPlayerPalette.current
+  Column(
+    modifier = modifier,
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(2.dp)
+  ) {
+    Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.text)
+    StyledSlider(
+      value = valueDb,
+      onValueChange = onValueChange,
+      valueRange = -12f..12f,
+      modifier = Modifier.fillMaxWidth()
+    )
+    Text(
+      text = "${"%.1f".format(valueDb)} dB",
+      fontSize = 10.5.sp,
+      fontWeight = FontWeight.Bold,
+      color = palette.accent
+    )
+  }
+}
+
+private sealed interface LyricsFontDropdownChoice {
+  data class BuiltIn(val option: LyricsFontOption) : LyricsFontDropdownChoice
+  data class Custom(val fontId: String) : LyricsFontDropdownChoice
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LyricsAndVisualizerTab(
+  settings: AppSettings,
+  onImportLyricsFont: () -> Unit,
+  onRemoveLyricsFont: (String) -> Unit,
+  onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val ls = settings.lyrics
+  val vs = settings.visualizer
+  val previewFontFamily = remember(ls.font, ls.activeCustomFontId, ls.customFonts) {
+    resolveLyricsFontFamily(ls)
+  }
+  val activeFontName = remember(ls.font, ls.activeCustomFontId, ls.customFonts) {
+    activeLyricsFontLabel(ls)
+  }
+
+  SettingsGroupCard(title = "Karaoke & Duet Lyrics") {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text("Animation", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.muted)
+        EnumDropdownSelector(
+          selectedLabel = ls.style.label,
+          options = LyricsAnimStyle.entries.map { it to it.label },
+          onSelect = { chosen -> onUpdateSettings { it.copy(lyrics = it.lyrics.copy(style = chosen)) } },
+          testTag = "lyrics_style_dropdown",
+          modifier = Modifier.fillMaxWidth()
+        )
+      }
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text("Font", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.muted)
+        val fontChoices = remember(ls.customFonts) {
+          buildList<Pair<LyricsFontDropdownChoice, String>> {
+            LyricsFontOption.entries.forEach { add(LyricsFontDropdownChoice.BuiltIn(it) to it.label) }
+            ls.customFonts.forEach { cf ->
+              add(LyricsFontDropdownChoice.Custom(cf.id) to "Custom • ${cf.name}")
+            }
+          }
+        }
+        EnumDropdownSelector(
+          selectedLabel = activeFontName,
+          options = fontChoices,
+          onSelect = { chosen ->
+            when (chosen) {
+              is LyricsFontDropdownChoice.BuiltIn -> onUpdateSettings {
+                it.copy(lyrics = it.lyrics.copy(font = chosen.option, activeCustomFontId = ""))
+              }
+              is LyricsFontDropdownChoice.Custom -> onUpdateSettings {
+                it.copy(lyrics = it.lyrics.copy(activeCustomFontId = chosen.fontId))
+              }
+            }
+          },
+          testTag = "lyrics_font_dropdown",
+          modifier = Modifier.fillMaxWidth()
+        )
+      }
+    }
+
+    FlowRow(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      PillButton(
+        onClick = onImportLyricsFont,
+        primary = ls.customFonts.isEmpty(),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+        modifier = Modifier.testTag("lyrics_import_font_button")
+      ) {
+        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("Import Font (.TTF/.OTF)", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+      }
+
+      ls.customFonts.forEach { customFont ->
+        val isActive = ls.activeCustomFontId == customFont.id
+        Surface(
+          shape = CircleShape,
+          color = if (isActive) palette.accent.copy(alpha = 0.16f) else palette.card,
+          border = BorderStroke(
+            width = if (isActive) 1.5.dp else 1.dp,
+            color = if (isActive) palette.accent else palette.border
+          ),
+          modifier = Modifier
+            .clip(CircleShape)
+            .clickable {
+              onUpdateSettings {
+                it.copy(lyrics = it.lyrics.copy(activeCustomFontId = customFont.id))
+              }
+            }
+            .testTag("custom_lyrics_font_chip_${customFont.id}")
+        ) {
+          Row(
+            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+          ) {
+            Text(
+              text = customFont.name,
+              fontSize = 10.5.sp,
+              fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+              color = if (isActive) palette.accent else palette.text,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+            Box(
+              modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .clickable { onRemoveLyricsFont(customFont.id) }
+                .testTag("remove_lyrics_font_${customFont.id}"),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Remove ${customFont.name} font",
+                tint = palette.muted,
+                modifier = Modifier.size(13.dp)
+              )
+            }
+          }
+        }
+      }
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Text("Size (${ls.textSizeSp.roundToInt()}px)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+      StyledSlider(
+        value = ls.textSizeSp,
+        onValueChange = { v -> onUpdateSettings { it.copy(lyrics = it.lyrics.copy(textSizeSp = v)) } },
+        valueRange = 14f..60f,
+        modifier = Modifier.weight(1f)
+      )
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.weight(1f)
+      ) {
+        ColorSwatchButton("Vocal 1", ls.v1ColorHex) { hex ->
+          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(v1ColorHex = hex)) }
+        }
+        ColorSwatchButton("Vocal 2", ls.v2ColorHex) { hex ->
+          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(v2ColorHex = hex)) }
+        }
+        ColorSwatchButton("Duet", ls.duetColorHex) { hex ->
+          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(duetColorHex = hex)) }
+        }
+        ColorSwatchButton("Base", ls.baseColorHex) { hex ->
+          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(baseColorHex = hex)) }
+        }
+      }
+      PillButton(
+        onClick = {
+          onUpdateSettings {
+            it.copy(
+              lyrics = it.lyrics.copy(
+                v1ColorHex = it.lyrics.v2ColorHex,
+                v2ColorHex = it.lyrics.v1ColorHex
+              )
+            )
+          }
+        },
+        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp),
+        modifier = Modifier
+          .padding(start = 6.dp)
+          .testTag("lyrics_swap_duet_colors_button")
+      ) {
+        Text("Swap V1 / V2", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+      }
+    }
+
+    val previewShadow = if (ls.shadowEnabled) {
+      Shadow(
+        color = Color(ls.shadowColorHex).copy(alpha = ls.shadowOpacity.coerceIn(0f, 1f)),
+        offset = Offset(0f, ls.shadowOffsetYDp),
+        blurRadius = ls.shadowBlurDp
+      )
+    } else null
+    val previewStrokeWidth = if (ls.strokeEnabled) {
+      with(LocalDensity.current) { (ls.strokeWidthPx * 0.45f).coerceAtLeast(0.75f).dp.toPx() }
+    } else 0f
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(10.dp))
+        .background(Color(0xFF111827))
+        .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+        .padding(horizontal = 10.dp, vertical = 7.dp)
+        .testTag("duet_color_preview_box")
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+      ) {
+        PreviewStrokedText(
+          text = "P1 / Vocal 1 line",
+          fillColor = Color(ls.v1ColorHex),
+          strokeColor = Color(ls.highlightStrokeColorHex),
+          strokeWidthPx = previewStrokeWidth,
+          fontFamily = previewFontFamily,
+          fontWeight = FontWeight.Bold,
+          textAlign = TextAlign.Start,
+          shadow = previewShadow,
+          fillWidth = true,
+          modifier = Modifier.fillMaxWidth()
+        )
+        PreviewStrokedText(
+          text = "P2 / Vocal 2 line",
+          fillColor = Color(ls.v2ColorHex),
+          strokeColor = Color(ls.highlightStrokeColorHex),
+          strokeWidthPx = previewStrokeWidth,
+          fontFamily = previewFontFamily,
+          fontWeight = FontWeight.Bold,
+          textAlign = TextAlign.End,
+          shadow = previewShadow,
+          fillWidth = true,
+          modifier = Modifier.fillMaxWidth()
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.Center,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          PreviewStrokedText(
+            text = "Duet / P3 ",
+            fillColor = Color(ls.duetColorHex),
+            strokeColor = Color(ls.highlightStrokeColorHex),
+            strokeWidthPx = previewStrokeWidth,
+            fontFamily = previewFontFamily,
+            fontWeight = FontWeight.ExtraBold,
+            textAlign = TextAlign.Center,
+            shadow = previewShadow,
+            fillWidth = false
+          )
+          PreviewStrokedText(
+            text = "• Unsung",
+            fillColor = Color(ls.baseColorHex),
+            strokeColor = Color(ls.baseStrokeColorHex),
+            strokeWidthPx = previewStrokeWidth,
+            fontFamily = previewFontFamily,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            shadow = previewShadow,
+            fillWidth = false
+          )
+        }
+      }
+    }
+
+    HorizontalDivider(color = palette.border)
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.weight(1f)
+      ) {
+        Text(
+          "Text Stroke",
+          fontSize = 12.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = palette.text,
+          modifier = Modifier.align(Alignment.CenterVertically)
+        )
+        ColorSwatchButton("Base", ls.baseStrokeColorHex) { hex ->
+          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(baseStrokeColorHex = hex)) }
+        }
+        ColorSwatchButton("Highlight", ls.highlightStrokeColorHex) { hex ->
+          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(highlightStrokeColorHex = hex)) }
+        }
+      }
+      StyledSwitch(
+        checked = ls.strokeEnabled,
+        onCheckedChange = { checked -> onUpdateSettings { it.copy(lyrics = it.lyrics.copy(strokeEnabled = checked)) } },
+        modifier = Modifier.testTag("lyrics_stroke_switch")
+      )
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Text("Width (${ls.strokeWidthPx.roundToInt()}px)", fontSize = 10.5.sp, color = palette.muted)
+      StyledSlider(
+        value = ls.strokeWidthPx,
+        onValueChange = { v -> onUpdateSettings { it.copy(lyrics = it.lyrics.copy(strokeWidthPx = v)) } },
+        valueRange = 1f..12f,
+        modifier = Modifier
+          .weight(1f)
+          .testTag("lyrics_stroke_width_slider")
+      )
+    }
+
+    HorizontalDivider(color = palette.border)
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Drop Shadow", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        ColorSwatchButton("Color", ls.shadowColorHex) { hex ->
+          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(shadowColorHex = hex)) }
+        }
+      }
+      StyledSwitch(
+        checked = ls.shadowEnabled,
+        onCheckedChange = { checked -> onUpdateSettings { it.copy(lyrics = it.lyrics.copy(shadowEnabled = checked)) } }
+      )
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text("Blur ${ls.shadowBlurDp.roundToInt()}px", fontSize = 10.5.sp, color = palette.muted)
+        StyledSlider(
+          value = ls.shadowBlurDp,
+          onValueChange = { v -> onUpdateSettings { it.copy(lyrics = it.lyrics.copy(shadowBlurDp = v)) } },
+          valueRange = 0f..16f
+        )
+      }
+      Column(modifier = Modifier.weight(1f)) {
+        Text("Opacity ${(ls.shadowOpacity * 100).roundToInt()}%", fontSize = 10.5.sp, color = palette.muted)
+        StyledSlider(
+          value = ls.shadowOpacity,
+          onValueChange = { v -> onUpdateSettings { it.copy(lyrics = it.lyrics.copy(shadowOpacity = v)) } },
+          valueRange = 0f..1f
+        )
+      }
+      Column(modifier = Modifier.weight(1f)) {
+        Text("Offset ${ls.shadowOffsetYDp.roundToInt()}px", fontSize = 10.5.sp, color = palette.muted)
+        StyledSlider(
+          value = ls.shadowOffsetYDp,
+          onValueChange = { v -> onUpdateSettings { it.copy(lyrics = it.lyrics.copy(shadowOffsetYDp = v)) } },
+          valueRange = 0f..10f
+        )
+      }
+    }
+  }
+
+  SettingsGroupCard(
+    title = "Audio Visualizer",
+    trailing = {
+      StyledSwitch(
+        checked = vs.enabled,
+        onCheckedChange = { checked -> onUpdateSettings { it.copy(visualizer = it.visualizer.copy(enabled = checked)) } }
+      )
+    }
+  ) {
+    EnumDropdownSelector(
+      selectedLabel = vs.style.label,
+      options = VisualizerStyle.entries.map { it to it.label },
+      onSelect = { chosen -> onUpdateSettings { it.copy(visualizer = it.visualizer.copy(style = chosen)) } },
+      testTag = "visualizer_style_dropdown",
+      modifier = Modifier.fillMaxWidth()
+    )
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text("Width (${vs.widthPercent.roundToInt()}%)", fontSize = 11.sp, color = palette.muted)
+        StyledSlider(
+          value = vs.widthPercent,
+          onValueChange = { v -> onUpdateSettings { it.copy(visualizer = it.visualizer.copy(widthPercent = v)) } },
+          valueRange = 30f..100f
+        )
+      }
+      Column(modifier = Modifier.weight(1f)) {
+        Text("Sensitivity (${vs.heightPercent.roundToInt()}%)", fontSize = 11.sp, color = palette.muted)
+        StyledSlider(
+          value = vs.heightPercent,
+          onValueChange = { v -> onUpdateSettings { it.copy(visualizer = it.visualizer.copy(heightPercent = v)) } },
+          valueRange = 40f..180f
+        )
+      }
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        ColorSwatchButton("C1", vs.color1Hex) { hex ->
+          onUpdateSettings { it.copy(visualizer = it.visualizer.copy(color1Hex = hex)) }
+        }
+        ColorSwatchButton("C2", vs.color2Hex) { hex ->
+          onUpdateSettings { it.copy(visualizer = it.visualizer.copy(color2Hex = hex)) }
+        }
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.clickable {
+          onUpdateSettings { it.copy(visualizer = it.visualizer.copy(matchThemeColors = !vs.matchThemeColors)) }
+        }
+      ) {
+        Checkbox(
+          checked = vs.matchThemeColors,
+          onCheckedChange = { checked ->
+            onUpdateSettings { it.copy(visualizer = it.visualizer.copy(matchThemeColors = checked)) }
+          },
+          modifier = Modifier.scale(0.85f).size(24.dp),
+          colors = CheckboxDefaults.colors(checkedColor = palette.accent)
+        )
+        Text("Theme Colors", fontSize = 11.sp, color = palette.text)
+      }
+    }
+  }
+}
+
+@Composable
+private fun MotionAndUiTab(
+  settings: AppSettings,
+  onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+
+  SettingsGroupCard(title = "Cover Disc Motion") {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      EnumDropdownSelector(
+        selectedLabel = settings.coverAnim.label,
+        options = CoverAnimStyle.entries.map { it to it.label },
+        onSelect = { chosen -> onUpdateSettings { it.copy(coverAnim = chosen) } },
+        testTag = "cover_anim_dropdown",
+        modifier = Modifier.weight(1f)
+      )
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Bounce", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        StyledSwitch(
+          checked = settings.coverBeatBounce,
+          onCheckedChange = { checked ->
+            onUpdateSettings {
+              it.copy(
+                coverBeatBounce = checked,
+                coverBounceIntensity = if (checked && it.coverBounceIntensity <= 0.01f) 1.0f else it.coverBounceIntensity
+              )
+            }
+          },
+          modifier = Modifier.testTag("cover_bounce_switch")
+        )
+      }
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Text("Speed (${"%.1f".format(settings.coverAnimSpeed)}x)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+      StyledSlider(
+        value = settings.coverAnimSpeed,
+        onValueChange = { v -> onUpdateSettings { it.copy(coverAnimSpeed = v) } },
+        valueRange = 0.4f..2.2f,
+        modifier = Modifier
+          .weight(1f)
+          .testTag("cover_speed_slider")
+      )
+    }
+
+    val effectiveBouncePct = if (settings.coverBeatBounce) (settings.coverBounceIntensity * 100f).roundToInt() else 0
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Text("Bounce ($effectiveBouncePct%)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+      StyledSlider(
+        value = if (settings.coverBeatBounce) settings.coverBounceIntensity else 0f,
+        onValueChange = { v ->
+          onUpdateSettings {
+            it.copy(
+              coverBounceIntensity = v,
+              coverBeatBounce = v > 0.01f
+            )
+          }
+        },
+        valueRange = 0f..2.0f,
+        modifier = Modifier
+          .weight(1f)
+          .testTag("cover_bounce_slider")
+      )
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Text("Size (${settings.coverDiscSizePercent.roundToInt()}%)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+      StyledSlider(
+        value = settings.coverDiscSizePercent,
+        onValueChange = { v -> onUpdateSettings { it.copy(coverDiscSizePercent = v) } },
+        valueRange = 60f..130f,
+        modifier = Modifier
+          .weight(1f)
+          .testTag("cover_size_slider")
+      )
+    }
+  }
+
+  SettingsGroupCard(title = "Tabs & Corners") {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      EnumDropdownSelector(
+        selectedLabel = settings.tabTransition.label,
+        options = TabTransitionStyle.entries.map { it to it.label },
+        onSelect = { chosen -> onUpdateSettings { it.copy(tabTransition = chosen) } },
+        testTag = "tab_transition_dropdown",
+        modifier = Modifier.weight(1f)
+      )
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.clickable {
+          onUpdateSettings { it.copy(infiniteSwipe = !settings.infiniteSwipe) }
+        }
+      ) {
+        Checkbox(
+          checked = settings.infiniteSwipe,
+          onCheckedChange = { checked -> onUpdateSettings { it.copy(infiniteSwipe = checked) } },
+          modifier = Modifier.scale(0.85f).size(24.dp),
+          colors = CheckboxDefaults.colors(checkedColor = palette.accent)
+        )
+        Text("Infinite", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+      }
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Text("Corners (${settings.cornerRadiusDp.roundToInt()}px)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+      StyledSlider(
+        value = settings.cornerRadiusDp,
+        onValueChange = { v -> onUpdateSettings { it.copy(cornerRadiusDp = v) } },
+        valueRange = 4f..28f,
+        modifier = Modifier.weight(1f)
+      )
+    }
+  }
+}
+
+@Composable
+private fun <T> EnumDropdownSelector(
+  selectedLabel: String,
+  options: List<Pair<T, String>>,
+  onSelect: (T) -> Unit,
+  testTag: String,
+  modifier: Modifier = Modifier
+) {
+  val palette = LocalPlayerPalette.current
+  var expanded by remember { mutableStateOf(false) }
+
+  Box(modifier = modifier) {
+    Surface(
+      shape = CircleShape,
+      color = palette.card,
+      border = BorderStroke(1.dp, palette.border),
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(CircleShape)
+        .clickable { expanded = true }
+        .testTag(testTag)
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+      ) {
+        Text(
+          text = selectedLabel,
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = palette.text,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f)
+        )
+        Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = palette.text, modifier = Modifier.size(16.dp))
+      }
+    }
+
+    DropdownMenu(
+      expanded = expanded,
+      onDismissRequest = { expanded = false },
+      containerColor = palette.card,
+      shape = RoundedCornerShape(14.dp),
+      border = BorderStroke(1.dp, palette.border)
+    ) {
+      options.forEachIndexed { idx, (value, label) ->
+        if (idx > 0) {
+          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        }
+        val isSelected = label == selectedLabel
+        DropdownMenuItem(
+          text = {
+            Text(
+              text = label,
+              fontSize = 12.sp,
+              fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+              color = if (isSelected) palette.accent else palette.text
+            )
+          },
+          colors = MenuDefaults.itemColors(textColor = palette.text),
+          onClick = {
+            onSelect(value)
+            expanded = false
+          }
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun PreviewStrokedText(
+  text: String,
+  fillColor: Color,
+  strokeColor: Color,
+  strokeWidthPx: Float,
+  fontFamily: FontFamily,
+  fontWeight: FontWeight,
+  textAlign: TextAlign,
+  shadow: Shadow?,
+  fillWidth: Boolean = false,
+  modifier: Modifier = Modifier
+) {
+  val textModifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier
+  Box(modifier = modifier) {
+    if (strokeWidthPx > 0f) {
+      Text(
+        text = text,
+        style = TextStyle(
+          fontFamily = fontFamily,
+          fontSize = 12.sp,
+          fontWeight = fontWeight,
+          color = strokeColor,
+          textAlign = textAlign,
+          drawStyle = Stroke(width = strokeWidthPx, join = StrokeJoin.Round)
+        ),
+        modifier = textModifier
+      )
+    }
+    Text(
+      text = text,
+      style = TextStyle(
+        fontFamily = fontFamily,
+        fontSize = 12.sp,
+        fontWeight = fontWeight,
+        color = fillColor,
+        shadow = shadow,
+        textAlign = textAlign
+      ),
+      modifier = textModifier
+    )
+  }
+}

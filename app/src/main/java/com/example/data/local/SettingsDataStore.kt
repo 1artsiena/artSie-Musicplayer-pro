@@ -1,0 +1,527 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AppSettings
+import com.example.model.CoverAnimStyle
+import com.example.model.CustomLyricsFont
+import com.example.model.EqSettings
+import com.example.model.LyricsAnimStyle
+import com.example.model.LyricsFontOption
+import com.example.model.LyricsSettings
+import com.example.model.MainTab
+import com.example.model.PlayerSheetTab
+import com.example.model.PlaylistSubTab
+import com.example.model.RepeatMode
+import com.example.model.SortOrder
+import com.example.model.TabTransitionStyle
+import com.example.model.ThemeConfig
+import com.example.model.VisualizerSettings
+import com.example.model.VisualizerStyle
+import com.example.model.VoiceDuckingBehavior
+import com.example.model.VoiceTalkBackPreset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class PersistedSessionState(
+  val sortOrder: SortOrder = SortOrder.ADDED_DESC,
+  val volume: Float = 1.0f,
+  val shuffleEnabled: Boolean = false,
+  val repeatMode: RepeatMode = RepeatMode.OFF,
+  val activeTab: MainTab = MainTab.PLAYLISTS,
+  val playlistSubTab: PlaylistSubTab = PlaylistSubTab.LAST_ADDED,
+  val activePlayerTab: PlayerSheetTab = PlayerSheetTab.NOW_PLAYING,
+  val isLibraryPaneHidden: Boolean = false,
+  val lastTrackId: String = "",
+  val lastPositionMs: Long = 0L
+)
+
+private val Context.musicDataStore by preferencesDataStore(name = "music_player_pro_prefs")
+
+class SettingsDataStore(private val context: Context) {
+
+  private object Keys {
+    // Theme
+    val THEME_NAME = stringPreferencesKey("theme_name")
+    val BG_HEX = longPreferencesKey("bg_hex")
+    val CARD_HEX = longPreferencesKey("card_hex")
+    val TEXT_HEX = longPreferencesKey("text_hex")
+    val ACCENT_HEX = longPreferencesKey("accent_hex")
+    val TEAL_HEX = longPreferencesKey("teal_hex")
+    val USE_COVER_BG = booleanPreferencesKey("use_cover_bg")
+    val SHOW_BG_IN_LANDSCAPE = booleanPreferencesKey("show_bg_in_landscape")
+    val CUSTOM_BG_PATH = stringPreferencesKey("custom_bg_path")
+    val CUSTOM_BG_VIDEO_PATH = stringPreferencesKey("custom_bg_video_path")
+    val CUSTOM_FALLBACK_COVER = stringPreferencesKey("custom_fallback_cover")
+    val BG_BLUR = floatPreferencesKey("bg_blur")
+    val BG_DIM = floatPreferencesKey("bg_dim")
+    val GLASS_ENABLED = booleanPreferencesKey("glass_enabled")
+    val GLASS_BLUR = floatPreferencesKey("glass_blur")
+    val GLASS_CARD_TINT = longPreferencesKey("glass_card_tint")
+    val GLASS_CARD_OPACITY = floatPreferencesKey("glass_card_opacity")
+    val GLASS_TILE_TINT = longPreferencesKey("glass_tile_tint")
+    val GLASS_TILE_OPACITY = floatPreferencesKey("glass_tile_opacity")
+    val GLASS_OFF_DEFAULT_MIGRATED = booleanPreferencesKey("glass_off_default_migrated")
+
+    // Audio & EQ
+    val CROSSFADE = booleanPreferencesKey("crossfade")
+    val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+    val EQ_BASS = floatPreferencesKey("eq_bass")
+    val EQ_MID = floatPreferencesKey("eq_mid")
+    val EQ_TREBLE = floatPreferencesKey("eq_treble")
+    val STUDIO_CLARITY = booleanPreferencesKey("studio_clarity")
+    val BASS_BOOST = intPreferencesKey("bass_boost")
+    val LOUDNESS_MB = intPreferencesKey("loudness_mb")
+
+    // Lyrics
+    val LYRICS_STYLE = stringPreferencesKey("lyrics_style")
+    val LYRICS_FONT = stringPreferencesKey("lyrics_font")
+    val LYRICS_CUSTOM_FONTS_JSON = stringPreferencesKey("lyrics_custom_fonts_json")
+    val LYRICS_ACTIVE_CUSTOM_FONT_ID = stringPreferencesKey("lyrics_active_custom_font_id")
+    val LYRICS_SIZE = floatPreferencesKey("lyrics_size")
+    val LYRICS_V1_HEX = longPreferencesKey("lyrics_v1_hex")
+    val LYRICS_V2_HEX = longPreferencesKey("lyrics_v2_hex")
+    val LYRICS_DUET_HEX = longPreferencesKey("lyrics_duet_hex")
+    val LYRICS_BASE_HEX = longPreferencesKey("lyrics_base_hex")
+    val LYRICS_STROKE_EN = booleanPreferencesKey("lyrics_stroke_en")
+    val LYRICS_STROKE_WIDTH = floatPreferencesKey("lyrics_stroke_width")
+    val LYRICS_BASE_STROKE_HEX = longPreferencesKey("lyrics_base_stroke_hex")
+    val LYRICS_HIGHLIGHT_STROKE_HEX = longPreferencesKey("lyrics_highlight_stroke_hex")
+    val LYRICS_SHADOW_EN = booleanPreferencesKey("lyrics_shadow_en")
+    val LYRICS_SHADOW_HEX = longPreferencesKey("lyrics_shadow_hex")
+    val LYRICS_SHADOW_BLUR = floatPreferencesKey("lyrics_shadow_blur")
+    val LYRICS_SHADOW_OPACITY = floatPreferencesKey("lyrics_shadow_opacity")
+    val LYRICS_SHADOW_OFFSET_Y = floatPreferencesKey("lyrics_shadow_offset_y")
+    val LYRICS_SIZE_BASE_DEFAULT_MIGRATED = booleanPreferencesKey("lyrics_size_base_default_migrated")
+    val LYRICS_TAB_DEFAULT_V2_MIGRATED = booleanPreferencesKey("lyrics_tab_default_v2_migrated")
+
+    // Visualizer
+    val VIS_ENABLED = booleanPreferencesKey("vis_enabled")
+    val VIS_STYLE = stringPreferencesKey("vis_style")
+    val VIS_WIDTH = floatPreferencesKey("vis_width")
+    val VIS_HEIGHT = floatPreferencesKey("vis_height")
+    val VIS_C1_HEX = longPreferencesKey("vis_c1_hex")
+    val VIS_C2_HEX = longPreferencesKey("vis_c2_hex")
+    val VIS_MATCH_THEME = booleanPreferencesKey("vis_match_theme")
+    val VIS_NEBULA_MIGRATED = booleanPreferencesKey("vis_nebula_wave_migrated")
+
+    // Motion & UI & Sync
+    val COVER_ANIM = stringPreferencesKey("cover_anim")
+    val COVER_SPEED = floatPreferencesKey("cover_speed")
+    val COVER_BEAT_BOUNCE = booleanPreferencesKey("cover_beat_bounce")
+    val COVER_BOUNCE_INTENSITY = floatPreferencesKey("cover_bounce_intensity")
+    val COVER_DISC_SIZE_PERCENT = floatPreferencesKey("cover_disc_size_percent")
+    val TAB_TRANSITION = stringPreferencesKey("tab_transition")
+    val INFINITE_SWIPE = booleanPreferencesKey("infinite_swipe")
+    val CORNER_RADIUS = floatPreferencesKey("corner_radius")
+    val MOTION_UI_DEFAULT_MIGRATED = booleanPreferencesKey("motion_ui_default_migrated")
+    val AUTO_SYNC = booleanPreferencesKey("auto_sync")
+    val PRUNE_DELETED = booleanPreferencesKey("prune_deleted")
+    val HAS_COMPLETED_SYNC_ONBOARDING = booleanPreferencesKey("has_completed_sync_onboarding")
+    val HAS_COMPLETED_QUICK_TUTORIAL = booleanPreferencesKey("has_completed_quick_tutorial")
+    val MEDIASTORE_AUTO_SCAN = booleanPreferencesKey("mediastore_auto_scan")
+    val SKIP_SHORT_CLIPS_15S = booleanPreferencesKey("skip_short_clips_15s")
+    val TALKBACK_ENABLED = booleanPreferencesKey("talkback_enabled")
+    val TALKBACK_ANNOUNCE_TRACKS = booleanPreferencesKey("talkback_announce_tracks")
+    val TALKBACK_VOLUME = floatPreferencesKey("talkback_volume")
+    val TALKBACK_PRESET = stringPreferencesKey("talkback_preset")
+    val TALKBACK_VOICE_NAME = stringPreferencesKey("talkback_voice_name")
+    val TALKBACK_PITCH = floatPreferencesKey("talkback_pitch")
+    val TALKBACK_SPEED = floatPreferencesKey("talkback_speed")
+    val TALKBACK_FIL_DEFAULT_MIGRATED = booleanPreferencesKey("talkback_fil_default_migrated")
+    val TALKBACK_DUCKING_BEHAVIOR = stringPreferencesKey("talkback_ducking_behavior")
+    val TALKBACK_DUCK_LEVEL = floatPreferencesKey("talkback_duck_level")
+    val OFF_DEFAULTS_V1_MIGRATED = booleanPreferencesKey("off_defaults_v1_migrated")
+    val CUSTOM_SOUNDFONT_PATH = stringPreferencesKey("custom_soundfont_path")
+    val CUSTOM_SOUNDFONT_NAME = stringPreferencesKey("custom_soundfont_name")
+    val LAST_SYNC_AT = longPreferencesKey("last_sync_at")
+    val LAST_SYNC_DIFF = stringPreferencesKey("last_sync_diff")
+
+    // Session & Playback State
+    val SORT_ORDER = stringPreferencesKey("session_sort_order")
+    val PLAYBACK_VOLUME = floatPreferencesKey("session_playback_volume")
+    val SHUFFLE_ENABLED = booleanPreferencesKey("session_shuffle_enabled")
+    val REPEAT_MODE = stringPreferencesKey("session_repeat_mode")
+    val ACTIVE_MAIN_TAB = stringPreferencesKey("session_active_main_tab")
+    val PLAYLIST_SUB_TAB = stringPreferencesKey("session_playlist_sub_tab")
+    val ACTIVE_PLAYER_TAB = stringPreferencesKey("session_active_player_tab")
+    val LIBRARY_PANE_HIDDEN = booleanPreferencesKey("session_library_pane_hidden")
+    val LAST_TRACK_ID = stringPreferencesKey("session_last_track_id")
+    val LAST_POSITION_MS = longPreferencesKey("session_last_position_ms")
+  }
+
+  val sessionStateFlow: Flow<PersistedSessionState> = context.musicDataStore.data.map { p ->
+    val d = PersistedSessionState()
+    PersistedSessionState(
+      sortOrder = safeEnum(p[Keys.SORT_ORDER], d.sortOrder),
+      volume = (p[Keys.PLAYBACK_VOLUME] ?: d.volume).coerceIn(0f, 1f),
+      shuffleEnabled = p[Keys.SHUFFLE_ENABLED] ?: d.shuffleEnabled,
+      repeatMode = safeEnum(p[Keys.REPEAT_MODE], d.repeatMode),
+      activeTab = safeEnum(p[Keys.ACTIVE_MAIN_TAB], d.activeTab),
+      playlistSubTab = safeEnum(p[Keys.PLAYLIST_SUB_TAB], d.playlistSubTab),
+      activePlayerTab = safeEnum(p[Keys.ACTIVE_PLAYER_TAB], d.activePlayerTab),
+      isLibraryPaneHidden = p[Keys.LIBRARY_PANE_HIDDEN] ?: d.isLibraryPaneHidden,
+      lastTrackId = p[Keys.LAST_TRACK_ID] ?: d.lastTrackId,
+      lastPositionMs = (p[Keys.LAST_POSITION_MS] ?: d.lastPositionMs).coerceAtLeast(0L)
+    )
+  }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+  val themeConfigFlow: Flow<ThemeConfig> = context.musicDataStore.data.map { p ->
+    val d = ThemeConfig()
+    ThemeConfig(
+      name = p[Keys.THEME_NAME] ?: d.name,
+      bgHex = p[Keys.BG_HEX] ?: d.bgHex,
+      cardHex = p[Keys.CARD_HEX] ?: d.cardHex,
+      textHex = p[Keys.TEXT_HEX] ?: d.textHex,
+      accentHex = p[Keys.ACCENT_HEX] ?: d.accentHex,
+      tealHex = p[Keys.TEAL_HEX] ?: d.tealHex,
+      useCoverBg = p[Keys.USE_COVER_BG] ?: d.useCoverBg,
+      showBgInLandscape = p[Keys.SHOW_BG_IN_LANDSCAPE] ?: d.showBgInLandscape,
+      customBgPath = p[Keys.CUSTOM_BG_PATH] ?: d.customBgPath,
+      customBgVideoPath = p[Keys.CUSTOM_BG_VIDEO_PATH] ?: d.customBgVideoPath,
+      customFallbackCoverPath = p[Keys.CUSTOM_FALLBACK_COVER] ?: d.customFallbackCoverPath,
+      bgBlurDp = p[Keys.BG_BLUR] ?: d.bgBlurDp,
+      bgDimAlpha = p[Keys.BG_DIM] ?: d.bgDimAlpha,
+      glassEnabled = if (p[Keys.GLASS_OFF_DEFAULT_MIGRATED] != true) d.glassEnabled else (p[Keys.GLASS_ENABLED] ?: d.glassEnabled),
+      glassBlurDp = p[Keys.GLASS_BLUR] ?: d.glassBlurDp,
+      glassCardTintHex = p[Keys.GLASS_CARD_TINT] ?: d.glassCardTintHex,
+      glassCardOpacity = p[Keys.GLASS_CARD_OPACITY] ?: d.glassCardOpacity,
+      glassTileTintHex = p[Keys.GLASS_TILE_TINT] ?: d.glassTileTintHex,
+      glassTileOpacity = p[Keys.GLASS_TILE_OPACITY] ?: d.glassTileOpacity
+    )
+  }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+  val appSettingsFlow: Flow<AppSettings> = context.musicDataStore.data.map { p ->
+    val d = AppSettings()
+    AppSettings(
+      crossfade = p[Keys.CROSSFADE] ?: d.crossfade,
+      playbackSpeed = p[Keys.PLAYBACK_SPEED] ?: d.playbackSpeed,
+      eq = EqSettings(
+        bassDb = p[Keys.EQ_BASS] ?: d.eq.bassDb,
+        midDb = p[Keys.EQ_MID] ?: d.eq.midDb,
+        trebleDb = p[Keys.EQ_TREBLE] ?: d.eq.trebleDb,
+        studioClarityEnabled = p[Keys.STUDIO_CLARITY] ?: d.eq.studioClarityEnabled,
+        bassBoostStrength = p[Keys.BASS_BOOST] ?: d.eq.bassBoostStrength,
+        loudnessGainMb = p[Keys.LOUDNESS_MB] ?: d.eq.loudnessGainMb
+      ),
+      lyrics = LyricsSettings(
+        style = safeEnum(p[Keys.LYRICS_STYLE], d.lyrics.style),
+        font = if (p[Keys.LYRICS_TAB_DEFAULT_V2_MIGRATED] != true) {
+          d.lyrics.font
+        } else {
+          safeEnum(p[Keys.LYRICS_FONT], d.lyrics.font)
+        },
+        customFonts = decodeCustomFonts(p[Keys.LYRICS_CUSTOM_FONTS_JSON]),
+        activeCustomFontId = p[Keys.LYRICS_ACTIVE_CUSTOM_FONT_ID] ?: d.lyrics.activeCustomFontId,
+        textSizeSp = if (p[Keys.LYRICS_SIZE_BASE_DEFAULT_MIGRATED] != true) {
+          d.lyrics.textSizeSp
+        } else {
+          (p[Keys.LYRICS_SIZE] ?: d.lyrics.textSizeSp).coerceIn(14f, 60f)
+        },
+        v1ColorHex = p[Keys.LYRICS_V1_HEX] ?: d.lyrics.v1ColorHex,
+        v2ColorHex = p[Keys.LYRICS_V2_HEX] ?: d.lyrics.v2ColorHex,
+        duetColorHex = p[Keys.LYRICS_DUET_HEX] ?: d.lyrics.duetColorHex,
+        baseColorHex = if (p[Keys.LYRICS_SIZE_BASE_DEFAULT_MIGRATED] != true) {
+          d.lyrics.baseColorHex
+        } else {
+          p[Keys.LYRICS_BASE_HEX] ?: d.lyrics.baseColorHex
+        },
+        strokeEnabled = p[Keys.LYRICS_STROKE_EN] ?: d.lyrics.strokeEnabled,
+        strokeWidthPx = if (p[Keys.LYRICS_TAB_DEFAULT_V2_MIGRATED] != true) {
+          d.lyrics.strokeWidthPx
+        } else {
+          (p[Keys.LYRICS_STROKE_WIDTH] ?: d.lyrics.strokeWidthPx).coerceIn(1f, 12f)
+        },
+        baseStrokeColorHex = p[Keys.LYRICS_BASE_STROKE_HEX] ?: d.lyrics.baseStrokeColorHex,
+        highlightStrokeColorHex = p[Keys.LYRICS_HIGHLIGHT_STROKE_HEX] ?: d.lyrics.highlightStrokeColorHex,
+        shadowEnabled = if (p[Keys.LYRICS_TAB_DEFAULT_V2_MIGRATED] != true) {
+          d.lyrics.shadowEnabled
+        } else {
+          p[Keys.LYRICS_SHADOW_EN] ?: d.lyrics.shadowEnabled
+        },
+        shadowColorHex = p[Keys.LYRICS_SHADOW_HEX] ?: d.lyrics.shadowColorHex,
+        shadowBlurDp = p[Keys.LYRICS_SHADOW_BLUR] ?: d.lyrics.shadowBlurDp,
+        shadowOpacity = p[Keys.LYRICS_SHADOW_OPACITY] ?: d.lyrics.shadowOpacity,
+        shadowOffsetYDp = p[Keys.LYRICS_SHADOW_OFFSET_Y] ?: d.lyrics.shadowOffsetYDp
+      ),
+      visualizer = VisualizerSettings(
+        enabled = if (p[Keys.OFF_DEFAULTS_V1_MIGRATED] != true) d.visualizer.enabled else (p[Keys.VIS_ENABLED] ?: d.visualizer.enabled),
+        style = if (p[Keys.VIS_NEBULA_MIGRATED] != true) {
+          VisualizerStyle.NEBULA_WAVE
+        } else {
+          safeEnum(p[Keys.VIS_STYLE], d.visualizer.style)
+        },
+        widthPercent = p[Keys.VIS_WIDTH] ?: d.visualizer.widthPercent,
+        heightPercent = p[Keys.VIS_HEIGHT] ?: d.visualizer.heightPercent,
+        color1Hex = p[Keys.VIS_C1_HEX] ?: d.visualizer.color1Hex,
+        color2Hex = p[Keys.VIS_C2_HEX] ?: d.visualizer.color2Hex,
+        matchThemeColors = p[Keys.VIS_MATCH_THEME] ?: d.visualizer.matchThemeColors
+      ),
+      coverAnim = if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true) {
+        d.coverAnim
+      } else {
+        safeEnum(p[Keys.COVER_ANIM], d.coverAnim)
+      },
+      coverAnimSpeed = if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true) {
+        d.coverAnimSpeed
+      } else {
+        p[Keys.COVER_SPEED] ?: d.coverAnimSpeed
+      },
+      coverBeatBounce = if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true) {
+        d.coverBeatBounce
+      } else {
+        p[Keys.COVER_BEAT_BOUNCE] ?: d.coverBeatBounce
+      },
+      coverBounceIntensity = (
+        if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true) d.coverBounceIntensity
+        else p[Keys.COVER_BOUNCE_INTENSITY] ?: d.coverBounceIntensity
+        ).coerceIn(0f, 2f),
+      coverDiscSizePercent = (
+        if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true) d.coverDiscSizePercent
+        else p[Keys.COVER_DISC_SIZE_PERCENT] ?: d.coverDiscSizePercent
+        ).coerceIn(60f, 130f),
+      tabTransition = if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true || p[Keys.LYRICS_TAB_DEFAULT_V2_MIGRATED] != true) {
+        d.tabTransition
+      } else {
+        safeEnum(p[Keys.TAB_TRANSITION], d.tabTransition)
+      },
+      infiniteSwipe = if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true) {
+        d.infiniteSwipe
+      } else {
+        p[Keys.INFINITE_SWIPE] ?: d.infiniteSwipe
+      },
+      cornerRadiusDp = if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true) {
+        d.cornerRadiusDp
+      } else {
+        p[Keys.CORNER_RADIUS] ?: d.cornerRadiusDp
+      },
+      autoSyncOnStart = p[Keys.AUTO_SYNC] ?: d.autoSyncOnStart,
+      pruneDeletedOnSync = p[Keys.PRUNE_DELETED] ?: d.pruneDeletedOnSync,
+      hasCompletedSyncOnboarding = p[Keys.HAS_COMPLETED_SYNC_ONBOARDING] ?: d.hasCompletedSyncOnboarding,
+      hasCompletedQuickTutorial = p[Keys.HAS_COMPLETED_QUICK_TUTORIAL] ?: d.hasCompletedQuickTutorial,
+      mediaStoreAutoScanEnabled = p[Keys.MEDIASTORE_AUTO_SCAN] ?: d.mediaStoreAutoScanEnabled,
+      skipShortClipsUnder15s = p[Keys.SKIP_SHORT_CLIPS_15S] ?: d.skipShortClipsUnder15s,
+      talkBackEnabled = if (p[Keys.OFF_DEFAULTS_V1_MIGRATED] != true) d.talkBackEnabled else (p[Keys.TALKBACK_ENABLED] ?: d.talkBackEnabled),
+      talkBackAnnounceTracks = if (p[Keys.OFF_DEFAULTS_V1_MIGRATED] != true) d.talkBackAnnounceTracks else (p[Keys.TALKBACK_ANNOUNCE_TRACKS] ?: d.talkBackAnnounceTracks),
+      talkBackVolume = (p[Keys.TALKBACK_VOLUME] ?: d.talkBackVolume).coerceIn(0f, 1f),
+      talkBackPreset = if (p[Keys.TALKBACK_FIL_DEFAULT_MIGRATED] != true) {
+        d.talkBackPreset
+      } else {
+        safeEnum(p[Keys.TALKBACK_PRESET], d.talkBackPreset)
+      },
+      talkBackVoiceName = if (p[Keys.TALKBACK_FIL_DEFAULT_MIGRATED] != true) {
+        d.talkBackVoiceName
+      } else {
+        p[Keys.TALKBACK_VOICE_NAME] ?: d.talkBackVoiceName
+      },
+      talkBackPitch = (
+        if (p[Keys.TALKBACK_FIL_DEFAULT_MIGRATED] != true) d.talkBackPitch
+        else p[Keys.TALKBACK_PITCH] ?: d.talkBackPitch
+        ).coerceIn(0.6f, 1.6f),
+      talkBackSpeed = (
+        if (p[Keys.TALKBACK_FIL_DEFAULT_MIGRATED] != true) d.talkBackSpeed
+        else p[Keys.TALKBACK_SPEED] ?: d.talkBackSpeed
+        ).coerceIn(0.7f, 1.6f),
+      talkBackDuckingBehavior = safeEnum(p[Keys.TALKBACK_DUCKING_BEHAVIOR], d.talkBackDuckingBehavior),
+      talkBackDuckLevel = (p[Keys.TALKBACK_DUCK_LEVEL] ?: d.talkBackDuckLevel).coerceIn(0.05f, 0.70f),
+      customSoundFontPath = p[Keys.CUSTOM_SOUNDFONT_PATH] ?: d.customSoundFontPath,
+      customSoundFontName = p[Keys.CUSTOM_SOUNDFONT_NAME] ?: d.customSoundFontName,
+      lastSyncAt = p[Keys.LAST_SYNC_AT] ?: d.lastSyncAt,
+      lastSyncDiff = p[Keys.LAST_SYNC_DIFF] ?: d.lastSyncDiff
+    )
+  }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+  suspend fun saveThemeConfig(t: ThemeConfig) {
+    context.musicDataStore.edit { p ->
+      p[Keys.THEME_NAME] = t.name
+      p[Keys.BG_HEX] = t.bgHex
+      p[Keys.CARD_HEX] = t.cardHex
+      p[Keys.TEXT_HEX] = t.textHex
+      p[Keys.ACCENT_HEX] = t.accentHex
+      p[Keys.TEAL_HEX] = t.tealHex
+      p[Keys.USE_COVER_BG] = t.useCoverBg
+      p[Keys.SHOW_BG_IN_LANDSCAPE] = t.showBgInLandscape
+      p[Keys.CUSTOM_BG_PATH] = t.customBgPath
+      p[Keys.CUSTOM_BG_VIDEO_PATH] = t.customBgVideoPath
+      p[Keys.CUSTOM_FALLBACK_COVER] = t.customFallbackCoverPath
+      p[Keys.BG_BLUR] = t.bgBlurDp
+      p[Keys.BG_DIM] = t.bgDimAlpha
+      p[Keys.GLASS_ENABLED] = t.glassEnabled
+      p[Keys.GLASS_BLUR] = t.glassBlurDp
+      p[Keys.GLASS_CARD_TINT] = t.glassCardTintHex
+      p[Keys.GLASS_CARD_OPACITY] = t.glassCardOpacity
+      p[Keys.GLASS_TILE_TINT] = t.glassTileTintHex
+      p[Keys.GLASS_TILE_OPACITY] = t.glassTileOpacity
+      p[Keys.GLASS_OFF_DEFAULT_MIGRATED] = true
+    }
+  }
+
+  suspend fun saveAppSettings(s: AppSettings) {
+    context.musicDataStore.edit { p ->
+      p[Keys.CROSSFADE] = s.crossfade
+      p[Keys.PLAYBACK_SPEED] = s.playbackSpeed
+      p[Keys.EQ_BASS] = s.eq.bassDb
+      p[Keys.EQ_MID] = s.eq.midDb
+      p[Keys.EQ_TREBLE] = s.eq.trebleDb
+      p[Keys.STUDIO_CLARITY] = s.eq.studioClarityEnabled
+      p[Keys.BASS_BOOST] = s.eq.bassBoostStrength
+      p[Keys.LOUDNESS_MB] = s.eq.loudnessGainMb
+
+      p[Keys.LYRICS_STYLE] = s.lyrics.style.name
+      p[Keys.LYRICS_FONT] = s.lyrics.font.name
+      p[Keys.LYRICS_CUSTOM_FONTS_JSON] = encodeCustomFonts(s.lyrics.customFonts)
+      p[Keys.LYRICS_ACTIVE_CUSTOM_FONT_ID] = s.lyrics.activeCustomFontId
+      p[Keys.LYRICS_SIZE] = s.lyrics.textSizeSp
+      p[Keys.LYRICS_V1_HEX] = s.lyrics.v1ColorHex
+      p[Keys.LYRICS_V2_HEX] = s.lyrics.v2ColorHex
+      p[Keys.LYRICS_DUET_HEX] = s.lyrics.duetColorHex
+      p[Keys.LYRICS_BASE_HEX] = s.lyrics.baseColorHex
+      p[Keys.LYRICS_STROKE_EN] = s.lyrics.strokeEnabled
+      p[Keys.LYRICS_STROKE_WIDTH] = s.lyrics.strokeWidthPx.coerceIn(1f, 12f)
+      p[Keys.LYRICS_BASE_STROKE_HEX] = s.lyrics.baseStrokeColorHex
+      p[Keys.LYRICS_HIGHLIGHT_STROKE_HEX] = s.lyrics.highlightStrokeColorHex
+      p[Keys.LYRICS_SHADOW_EN] = s.lyrics.shadowEnabled
+      p[Keys.LYRICS_SHADOW_HEX] = s.lyrics.shadowColorHex
+      p[Keys.LYRICS_SHADOW_BLUR] = s.lyrics.shadowBlurDp
+      p[Keys.LYRICS_SHADOW_OPACITY] = s.lyrics.shadowOpacity
+      p[Keys.LYRICS_SHADOW_OFFSET_Y] = s.lyrics.shadowOffsetYDp
+      p[Keys.LYRICS_SIZE_BASE_DEFAULT_MIGRATED] = true
+      p[Keys.LYRICS_TAB_DEFAULT_V2_MIGRATED] = true
+
+      p[Keys.VIS_ENABLED] = s.visualizer.enabled
+      p[Keys.VIS_STYLE] = s.visualizer.style.name
+      p[Keys.VIS_WIDTH] = s.visualizer.widthPercent
+      p[Keys.VIS_HEIGHT] = s.visualizer.heightPercent
+      p[Keys.VIS_C1_HEX] = s.visualizer.color1Hex
+      p[Keys.VIS_C2_HEX] = s.visualizer.color2Hex
+      p[Keys.VIS_MATCH_THEME] = s.visualizer.matchThemeColors
+      p[Keys.VIS_NEBULA_MIGRATED] = true
+
+      p[Keys.COVER_ANIM] = s.coverAnim.name
+      p[Keys.COVER_SPEED] = s.coverAnimSpeed
+      p[Keys.COVER_BEAT_BOUNCE] = s.coverBeatBounce
+      p[Keys.COVER_BOUNCE_INTENSITY] = s.coverBounceIntensity.coerceIn(0f, 2f)
+      p[Keys.COVER_DISC_SIZE_PERCENT] = s.coverDiscSizePercent.coerceIn(60f, 130f)
+      p[Keys.TAB_TRANSITION] = s.tabTransition.name
+      p[Keys.INFINITE_SWIPE] = s.infiniteSwipe
+      p[Keys.CORNER_RADIUS] = s.cornerRadiusDp
+      p[Keys.MOTION_UI_DEFAULT_MIGRATED] = true
+      p[Keys.AUTO_SYNC] = s.autoSyncOnStart
+      p[Keys.PRUNE_DELETED] = s.pruneDeletedOnSync
+      p[Keys.HAS_COMPLETED_SYNC_ONBOARDING] = s.hasCompletedSyncOnboarding
+      p[Keys.HAS_COMPLETED_QUICK_TUTORIAL] = s.hasCompletedQuickTutorial
+      p[Keys.MEDIASTORE_AUTO_SCAN] = s.mediaStoreAutoScanEnabled
+      p[Keys.SKIP_SHORT_CLIPS_15S] = s.skipShortClipsUnder15s
+      p[Keys.TALKBACK_ENABLED] = s.talkBackEnabled
+      p[Keys.TALKBACK_ANNOUNCE_TRACKS] = s.talkBackAnnounceTracks
+      p[Keys.TALKBACK_VOLUME] = s.talkBackVolume.coerceIn(0f, 1f)
+      p[Keys.TALKBACK_PRESET] = s.talkBackPreset.name
+      p[Keys.TALKBACK_VOICE_NAME] = s.talkBackVoiceName
+      p[Keys.TALKBACK_PITCH] = s.talkBackPitch.coerceIn(0.6f, 1.6f)
+      p[Keys.TALKBACK_SPEED] = s.talkBackSpeed.coerceIn(0.7f, 1.6f)
+      p[Keys.TALKBACK_FIL_DEFAULT_MIGRATED] = true
+      p[Keys.TALKBACK_DUCKING_BEHAVIOR] = s.talkBackDuckingBehavior.name
+      p[Keys.TALKBACK_DUCK_LEVEL] = s.talkBackDuckLevel.coerceIn(0.05f, 0.70f)
+      p[Keys.OFF_DEFAULTS_V1_MIGRATED] = true
+      p[Keys.CUSTOM_SOUNDFONT_PATH] = s.customSoundFontPath
+      p[Keys.CUSTOM_SOUNDFONT_NAME] = s.customSoundFontName
+      p[Keys.LAST_SYNC_AT] = s.lastSyncAt
+      p[Keys.LAST_SYNC_DIFF] = s.lastSyncDiff
+    }
+  }
+
+  suspend fun saveSyncStats(lastSyncAt: Long, lastSyncDiff: String) {
+    context.musicDataStore.edit { p ->
+      p[Keys.LAST_SYNC_AT] = lastSyncAt
+      p[Keys.LAST_SYNC_DIFF] = lastSyncDiff
+    }
+  }
+
+  suspend fun saveSortOrder(sortOrder: SortOrder) {
+    context.musicDataStore.edit { p ->
+      p[Keys.SORT_ORDER] = sortOrder.name
+    }
+  }
+
+  suspend fun saveVolume(volume: Float) {
+    context.musicDataStore.edit { p ->
+      p[Keys.PLAYBACK_VOLUME] = volume.coerceIn(0f, 1f)
+    }
+  }
+
+  suspend fun savePlaybackMode(shuffleEnabled: Boolean, repeatMode: RepeatMode) {
+    context.musicDataStore.edit { p ->
+      p[Keys.SHUFFLE_ENABLED] = shuffleEnabled
+      p[Keys.REPEAT_MODE] = repeatMode.name
+    }
+  }
+
+  suspend fun saveNavigationState(
+    activeTab: MainTab,
+    playlistSubTab: PlaylistSubTab,
+    activePlayerTab: PlayerSheetTab,
+    isLibraryPaneHidden: Boolean
+  ) {
+    context.musicDataStore.edit { p ->
+      p[Keys.ACTIVE_MAIN_TAB] = activeTab.name
+      p[Keys.PLAYLIST_SUB_TAB] = playlistSubTab.name
+      p[Keys.ACTIVE_PLAYER_TAB] = activePlayerTab.name
+      p[Keys.LIBRARY_PANE_HIDDEN] = isLibraryPaneHidden
+    }
+  }
+
+  suspend fun saveLastPlaybackPosition(trackId: String, positionMs: Long) {
+    context.musicDataStore.edit { p ->
+      p[Keys.LAST_TRACK_ID] = trackId
+      p[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
+    }
+  }
+
+  private inline fun <reified T : Enum<T>> safeEnum(name: String?, fallback: T): T {
+    if (name.isNullOrBlank()) return fallback
+    return runCatching { enumValueOf<T>(name) }.getOrDefault(fallback)
+  }
+
+  private fun encodeCustomFonts(list: List<CustomLyricsFont>): String {
+    if (list.isEmpty()) return ""
+    val arr = JSONArray()
+    list.forEach { font ->
+      val obj = JSONObject().apply {
+        put("id", font.id)
+        put("name", font.name)
+        put("filePath", font.filePath)
+      }
+      arr.put(obj)
+    }
+    return arr.toString()
+  }
+
+  private fun decodeCustomFonts(raw: String?): List<CustomLyricsFont> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+      val arr = JSONArray(raw)
+      buildList(arr.length()) {
+        for (i in 0 until arr.length()) {
+          val obj = arr.optJSONObject(i) ?: continue
+          val id = obj.optString("id", "").trim()
+          val name = obj.optString("name", "").trim()
+          val filePath = obj.optString("filePath", "").trim()
+          if (id.isNotEmpty() && name.isNotEmpty() && filePath.isNotEmpty()) {
+            add(CustomLyricsFont(id = id, name = name, filePath = filePath))
+          }
+        }
+      }
+    }.getOrDefault(emptyList())
+  }
+}

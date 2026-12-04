@@ -1,0 +1,6 @@
+{
+  "name": "Music Player Pro",
+  "description": "Offline local music player with Media3 playback, 5-band Equalizer & Bass Boost, frosted glass theming, synced karaoke duet lyrics, and real-time audio visualizer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Music Player Pro</string>
+    <string name="volume_slider_label">Volume</string>
+    <string name="volume_mute_toggle">Toggle mute</string>
+    <string name="voice_mic_cd">Voice command artSie</string>
+    <string name="lyrics_empty_stage_hint">No lyrics available for this track</string>
+    <string name="donation_button_cd">Buy me a coffee donation QR</string>
+    <string name="donation_modal_title">Buy Me a Coffee</string>
+    <string name="donation_qr_cd">InstaPay QR code for voluntary developer support</string>
+</resources>

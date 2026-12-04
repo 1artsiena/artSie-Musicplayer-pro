@@ -1,0 +1,294 @@
+package com.example.player
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.example.MainActivity
+import com.example.data.local.SettingsDataStore
+import com.example.model.EqSettings
+import com.example.voice.ArtCVoiceCoordinator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+
+  private var mediaSession: MediaSession? = null
+  private var exoPlayer: ExoPlayer? = null
+  private val audioEnhancer = AudioEnhancerManager()
+  private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+  private val audioManager by lazy {
+    getSystemService(Context.AUDIO_SERVICE) as AudioManager
+  }
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private var audioFocusRequest: AudioFocusRequest? = null
+  private var hasAudioFocus: Boolean = false
+  private var resumeOnFocusGain: Boolean = false
+  private var externalDuckApplied: Boolean = false
+  private var preExternalDuckVolume: Float = 1.0f
+
+  private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      handleAudioFocusChange(focusChange)
+    } else {
+      mainHandler.post { handleAudioFocusChange(focusChange) }
+    }
+  }
+
+  override fun onCreate() {
+    super.onCreate()
+
+    val renderersFactory = object : DefaultRenderersFactory(this) {
+      override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean
+      ): AudioSink {
+        return DefaultAudioSink.Builder(context)
+          .setAudioProcessors(
+            arrayOf(
+              TeeAudioProcessor(SpectrumAudioSink)
+            )
+          )
+          .setEnableFloatOutput(enableFloatOutput)
+          .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+          .build()
+      }
+    }
+
+    val audioAttributes = AudioAttributes.Builder()
+      .setUsage(C.USAGE_MEDIA)
+      .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+      .build()
+
+    val player = ExoPlayer.Builder(this, renderersFactory)
+      .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ false)
+      .setHandleAudioBecomingNoisy(true)
+      .setWakeMode(C.WAKE_MODE_LOCAL)
+      .build()
+
+    val settingsStore = SettingsDataStore(this)
+    var latestEqSettings = EqSettings()
+    var hasAttachedEnhancer = false
+
+    fun attachEnhancerIfNeeded(sessionId: Int = player.audioSessionId) {
+      if (sessionId == 0) return
+      hasAttachedEnhancer = true
+      audioEnhancer.attachToAudioSession(sessionId, latestEqSettings)
+    }
+
+    serviceScope.launch {
+      settingsStore.appSettingsFlow
+        .map { it.eq }
+        .distinctUntilChanged()
+        .collect { eq ->
+          latestEqSettings = eq
+          if (hasAttachedEnhancer || player.playWhenReady || player.isPlaying) {
+            attachEnhancerIfNeeded()
+          }
+        }
+    }
+
+    player.addListener(object : Player.Listener {
+      override fun onAudioSessionIdChanged(audioSessionId: Int) {
+        if (hasAttachedEnhancer || player.playWhenReady || player.isPlaying) {
+          attachEnhancerIfNeeded(audioSessionId)
+        }
+      }
+
+      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (playWhenReady) {
+          attachEnhancerIfNeeded()
+          if (!hasAudioFocus && !requestAudioFocus()) {
+            player.pause()
+          }
+        } else if (!resumeOnFocusGain) {
+          abandonAudioFocus()
+        }
+      }
+
+      override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (!isPlaying) {
+          SpectrumAudioSink.reset()
+        } else {
+          attachEnhancerIfNeeded()
+          if (!hasAudioFocus) {
+            requestAudioFocus()
+          }
+        }
+      }
+    })
+
+    exoPlayer = player
+
+    val openAppIntent = Intent(this, MainActivity::class.java).apply {
+      flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    val sessionActivityPendingIntent = PendingIntent.getActivity(
+      this,
+      0,
+      openAppIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    mediaSession = MediaSession.Builder(this, player)
+      .setSessionActivity(sessionActivityPendingIntent)
+      .build()
+
+    setMediaNotificationProvider(
+      DefaultMediaNotificationProvider.Builder(this).build()
+    )
+  }
+
+  private fun requestAudioFocus(): Boolean {
+    if (hasAudioFocus) return true
+    val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val platformAttrs = android.media.AudioAttributes.Builder()
+        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
+      val request = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(platformAttrs)
+        .setAcceptsDelayedFocusGain(true)
+        .setWillPauseWhenDucked(false)
+        .setOnAudioFocusChangeListener(focusChangeListener, mainHandler)
+        .build()
+        .also { audioFocusRequest = it }
+      audioManager.requestAudioFocus(request)
+    } else {
+      @Suppress("DEPRECATION")
+      audioManager.requestAudioFocus(
+        focusChangeListener,
+        AudioManager.STREAM_MUSIC,
+        AudioManager.AUDIOFOCUS_GAIN
+      )
+    }
+
+    return when (result) {
+      AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+        hasAudioFocus = true
+        resumeOnFocusGain = false
+        true
+      }
+      AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
+        hasAudioFocus = false
+        resumeOnFocusGain = true
+        false
+      }
+      else -> {
+        hasAudioFocus = false
+        resumeOnFocusGain = false
+        false
+      }
+    }
+  }
+
+  private fun abandonAudioFocus() {
+    hasAudioFocus = false
+    resumeOnFocusGain = false
+    if (externalDuckApplied) {
+      externalDuckApplied = false
+      exoPlayer?.volume = preExternalDuckVolume
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+    } else {
+      @Suppress("DEPRECATION")
+      audioManager.abandonAudioFocus(focusChangeListener)
+    }
+  }
+
+  private fun handleAudioFocusChange(focusChange: Int) {
+    val player = exoPlayer ?: return
+    when (focusChange) {
+      AudioManager.AUDIOFOCUS_GAIN -> {
+        hasAudioFocus = true
+        if (externalDuckApplied) {
+          externalDuckApplied = false
+          player.volume = preExternalDuckVolume
+        }
+        if (resumeOnFocusGain) {
+          resumeOnFocusGain = false
+          player.play()
+        }
+      }
+      AudioManager.AUDIOFOCUS_LOSS -> {
+        hasAudioFocus = false
+        resumeOnFocusGain = false
+        if (externalDuckApplied) {
+          externalDuckApplied = false
+          player.volume = preExternalDuckVolume
+        }
+        player.pause()
+        abandonAudioFocus()
+      }
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+        if (ArtCVoiceCoordinator.isInternalRecognitionActive()) {
+          return
+        }
+        hasAudioFocus = false
+        resumeOnFocusGain = player.playWhenReady
+        player.pause()
+      }
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+        if (ArtCVoiceCoordinator.isInternalRecognitionActive()) {
+          return
+        }
+        if (!externalDuckApplied) {
+          preExternalDuckVolume = player.volume
+          externalDuckApplied = true
+          player.volume = (preExternalDuckVolume * 0.25f).coerceAtLeast(0.05f)
+        }
+      }
+    }
+  }
+
+  override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+    return mediaSession
+  }
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    val player = mediaSession?.player
+    if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+      stopSelf()
+    }
+  }
+
+  override fun onDestroy() {
+    abandonAudioFocus()
+    mediaSession?.run {
+      player.release()
+      release()
+      mediaSession = null
+    }
+    exoPlayer = null
+    audioEnhancer.release()
+    SpectrumAudioSink.reset()
+    serviceScope.cancel()
+    super.onDestroy()
+  }
+}

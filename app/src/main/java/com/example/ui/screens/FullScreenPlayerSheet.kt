@@ -1,0 +1,2442 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.PlayArrow
+import com.example.ui.icons.AppIcons
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import com.example.R
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import com.example.model.AppSettings
+import com.example.model.CoverAnimStyle
+import com.example.model.DuetPart
+import com.example.model.LyricLine
+import com.example.model.LyricsAnimStyle
+import com.example.model.PlaybackSource
+import com.example.model.PlayerSheetTab
+import com.example.model.RepeatMode
+import com.example.model.ThemeConfig
+import com.example.model.Track
+import com.example.player.PlaybackUiState
+import com.example.player.SpectrumFrame
+import com.example.ui.components.AudioVisualizerCanvas
+import com.example.ui.components.BackgroundVideoPlayer
+import com.example.ui.components.CoverArtImage
+import com.example.ui.components.computePagerTabSelectionWeight
+import com.example.ui.components.drawPagerSlidingPill
+import com.example.ui.components.formatMillis
+import com.example.ui.components.interactiveTap
+import com.example.ui.theme.DarkPlayerBottom
+import com.example.ui.theme.DarkPlayerMid
+import com.example.ui.theme.DarkPlayerTop
+import com.example.ui.theme.DefaultTeal
+import com.example.ui.theme.FavoritePink
+import com.example.ui.theme.LocalPlayerPalette
+import com.example.ui.theme.resolveLyricsFontFamily
+import com.example.voice.VoiceListeningMode
+import com.example.voice.VoiceUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+@Composable
+fun FullScreenPlayerSheet(
+  track: Track?,
+  allTracks: List<Track>,
+  upNextTracks: List<Track>,
+  playbackState: PlaybackUiState,
+  spectrum: SpectrumFrame,
+  lyrics: List<LyricLine>,
+  isFavorite: Boolean,
+  favoriteCount: Int,
+  activeTab: PlayerSheetTab,
+  isSplitPane: Boolean = false,
+  isLandscape: Boolean = false,
+  isBackdropVideoVisible: Boolean = true,
+  sleepTimerRemainingSec: Long?,
+  sleepTimerEndOfTrack: Boolean,
+  themeConfig: ThemeConfig,
+  settings: AppSettings,
+  onClose: () -> Unit,
+  onSelectTab: (PlayerSheetTab) -> Unit,
+  onOpenSleepTimer: () -> Unit,
+  onTogglePlayPause: () -> Unit,
+  onPrev: () -> Unit,
+  onNext: () -> Unit,
+  onSeekBy: (Long) -> Unit,
+  onSeekTo: (Long) -> Unit,
+  onSetVolume: (Float) -> Unit,
+  onToggleShuffle: () -> Unit,
+  onCycleRepeat: () -> Unit,
+  onToggleFavorite: () -> Unit,
+  onEditTrack: () -> Unit,
+  onEditLyrics: () -> Unit,
+  onImportLrc: () -> Unit,
+  onAddToPlaylist: () -> Unit,
+  onOpenSettings: () -> Unit,
+  onShuffleAll: () -> Unit,
+  onShuffleFavorites: () -> Unit,
+  onReshuffleUpNext: () -> Unit,
+  onAddRandomToQueue: () -> Unit,
+  onSaveQueueAsPlaylist: () -> Unit,
+  onClearUpNext: () -> Unit,
+  onSkipToQueueTrack: (Track) -> Unit,
+  onPlayTrackNextInQueue: (Track) -> Unit,
+  onReorderUpNextQueue: (List<Track>) -> Unit,
+  onRemoveFromQueue: (Track) -> Unit,
+  onPickAudioFiles: () -> Unit,
+  onSwitchPlaybackSource: (PlaybackSource) -> Unit = {},
+  voiceState: VoiceUiState = VoiceUiState(),
+  onMicTap: () -> Unit = {},
+  modifier: Modifier = Modifier
+) {
+  val palette = LocalPlayerPalette.current
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+
+  var showMoreMenu by remember { mutableStateOf(false) }
+  var landscapePlayerControlsHidden by remember { mutableStateOf(true) }
+  var canvasOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+  var discCenterInRoot by remember { mutableStateOf<Offset?>(null) }
+  var discRadiusPx by remember { mutableFloatStateOf(0f) }
+
+  val tabs = PlayerSheetTab.entries
+  val tabCount = tabs.size
+  val loopMultiplier = 10_000
+  val virtualPageCount = tabCount * loopMultiplier
+  val centerBase = tabCount * (loopMultiplier / 2)
+
+  val playerPagerState = rememberPagerState(
+    initialPage = centerBase + tabs.indexOf(activeTab).coerceAtLeast(0),
+    pageCount = { virtualPageCount }
+  )
+
+  fun shortestTargetPage(targetTab: PlayerSheetTab): Int {
+    val current = playerPagerState.currentPage
+    val currMod = ((current % tabCount) + tabCount) % tabCount
+    val targetMod = tabs.indexOf(targetTab).coerceAtLeast(0)
+    var delta = targetMod - currMod
+    if (delta > tabCount / 2) delta -= tabCount
+    if (delta < -tabCount / 2) delta += tabCount
+    return (current + delta).coerceIn(0, virtualPageCount - 1)
+  }
+
+  LaunchedEffect(activeTab) {
+    val targetMod = tabs.indexOf(activeTab).coerceAtLeast(0)
+    val currTargetMod = ((playerPagerState.targetPage % tabCount) + tabCount) % tabCount
+    if (currTargetMod != targetMod) {
+      playerPagerState.animateScrollToPage(shortestTargetPage(activeTab))
+    }
+  }
+
+  LaunchedEffect(playerPagerState.targetPage) {
+    val targetMod = ((playerPagerState.targetPage % tabCount) + tabCount) % tabCount
+    val targetTab = tabs[targetMod]
+    if (targetTab != activeTab) {
+      onSelectTab(targetTab)
+    }
+  }
+
+  // Respect background image / video BGV settings without using Music Cover or landscape wallpaper if toggled off
+  val backdropSuppressed = (isSplitPane || isLandscape) && !themeConfig.showBgInLandscape
+  val bgFile by produceState<File?>(
+    initialValue = null,
+    themeConfig.customBgPath,
+    themeConfig.customBgVideoPath,
+    themeConfig.useCoverBg,
+    backdropSuppressed,
+    track?.artworkPath
+  ) {
+    value = if (backdropSuppressed) {
+      null
+    } else {
+      withContext(Dispatchers.IO) {
+        val artPath = track?.artworkPath
+        when {
+          themeConfig.useCoverBg && !artPath.isNullOrBlank() -> File(artPath)
+          themeConfig.customBgVideoPath.isNotBlank() && File(themeConfig.customBgVideoPath).exists() -> null
+          themeConfig.customBgPath.isNotBlank() -> File(themeConfig.customBgPath)
+          else -> null
+        }?.takeIf { it.exists() }
+      }
+    }
+  }
+  val bgVideoFile by produceState<File?>(
+    initialValue = null,
+    themeConfig.customBgVideoPath,
+    themeConfig.useCoverBg,
+    backdropSuppressed,
+    track?.artworkPath
+  ) {
+    value = if (backdropSuppressed || (themeConfig.useCoverBg && !track?.artworkPath.isNullOrBlank())) {
+      null
+    } else {
+      withContext(Dispatchers.IO) {
+        if (themeConfig.customBgVideoPath.isNotBlank()) {
+          File(themeConfig.customBgVideoPath).takeIf { it.exists() }
+        } else {
+          null
+        }
+      }
+    }
+  }
+  val hasAnyBackdrop = bgFile != null || bgVideoFile != null
+
+  val visualizerAlpha by animateFloatAsState(
+    targetValue = if (activeTab == PlayerSheetTab.NOW_PLAYING) 1f else 0.34f,
+    animationSpec = tween(260),
+    label = "visualizerAlpha"
+  )
+
+  val containerModifier = when {
+    !isSplitPane -> modifier
+      .fillMaxSize()
+      .background(
+        Brush.verticalGradient(
+          colors = listOf(DarkPlayerTop, DarkPlayerMid, DarkPlayerBottom)
+        )
+      )
+    hasAnyBackdrop -> modifier
+      .fillMaxSize()
+      .background(
+        Brush.horizontalGradient(
+          colorStops = arrayOf(
+            0.0f to Color.Transparent,
+            0.14f to Color.Black.copy(alpha = if (palette.isDark) 0.16f else 0.34f),
+            1.0f to Color.Black.copy(alpha = if (palette.isDark) 0.24f else 0.42f)
+          )
+        )
+      )
+    else -> modifier
+      .fillMaxSize()
+      .background(
+        Brush.horizontalGradient(
+          colorStops = arrayOf(
+            0.0f to Color.Transparent,
+            0.08f to DarkPlayerMid.copy(alpha = 0.88f),
+            1.0f to DarkPlayerBottom.copy(alpha = 0.94f)
+          )
+        )
+      )
+  }
+
+  Box(modifier = containerModifier) {
+    if (hasAnyBackdrop && !isSplitPane) {
+      if (bgFile != null) {
+        val sheetBackdropRequest = remember(context, bgFile) {
+          ImageRequest.Builder(context)
+            .data(bgFile)
+            .size(1080)
+            .precision(Precision.INEXACT)
+            .crossfade(true)
+            .build()
+        }
+        AsyncImage(
+          model = sheetBackdropRequest,
+          contentDescription = null,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier
+            .fillMaxSize()
+            .then(
+              if (themeConfig.bgBlurDp > 0.5f) {
+                Modifier.blur(themeConfig.bgBlurDp.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+              } else {
+                Modifier
+              }
+            )
+        )
+      } else {
+        val activeVideoFile = bgVideoFile
+        if (activeVideoFile != null && isBackdropVideoVisible) {
+          BackgroundVideoPlayer(
+            videoFile = activeVideoFile,
+            isPlayingAllowed = true,
+            blurDp = themeConfig.bgBlurDp,
+            modifier = Modifier.fillMaxSize()
+          )
+        }
+      }
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(Color.Black.copy(alpha = (0.35f + themeConfig.bgDimAlpha * 0.55f).coerceIn(0.25f, 0.88f)))
+      )
+    }
+
+    // Real-time Audio Visualizer Backdrop
+    AudioVisualizerCanvas(
+      spectrum = spectrum,
+      settings = settings.visualizer,
+      isPlaying = playbackState.isPlaying,
+      isLyricsMode = activeTab != PlayerSheetTab.NOW_PLAYING,
+      discCenterOffset = discCenterInRoot?.let { it - canvasOriginInRoot },
+      discRadiusPx = discRadiusPx,
+      modifier = Modifier
+        .fillMaxSize()
+        .alpha(visualizerAlpha)
+        .onGloballyPositioned { coords ->
+          canvasOriginInRoot = coords.positionInRoot()
+        }
+    )
+
+    val cutoutSides = if (isSplitPane) WindowInsetsSides.End else WindowInsetsSides.Horizontal
+    BoxWithConstraints(
+      modifier = Modifier
+        .fillMaxSize()
+        .statusBarsPadding()
+        .navigationBarsPadding()
+        .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
+    ) {
+      val landscapeMode = isLandscape || maxWidth > maxHeight
+      val isCompactHeight = maxHeight < 560.dp || isSplitPane && maxHeight < 640.dp
+
+      LaunchedEffect(landscapeMode) {
+        landscapePlayerControlsHidden = landscapeMode
+      }
+
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(
+            start = if (isCompactHeight) 14.dp else 18.dp,
+            end = if (isCompactHeight) 14.dp else 18.dp,
+            top = if (landscapeMode) 0.dp else if (isCompactHeight) 4.dp else 8.dp,
+            bottom = if (isCompactHeight) 4.dp else 8.dp
+          ),
+        verticalArrangement = Arrangement.SpaceBetween
+      ) {
+        FullScreenTopBar(
+          track = track,
+          activeTab = activeTab,
+          isSplitPane = isSplitPane,
+          isLandscape = landscapeMode,
+          compact = isCompactHeight,
+          activeSource = playbackState.activeSource,
+          hasMidiAttachment = playbackState.hasMidiAttachment,
+          attachedMidiName = playbackState.attachedMidiName,
+          voiceState = voiceState,
+          onMicTap = onMicTap,
+          onSwitchSource = onSwitchPlaybackSource,
+          showMoreMenu = showMoreMenu,
+          onShowMoreMenuChange = { showMoreMenu = it },
+          onClose = onClose,
+          onOpenSleepTimer = onOpenSleepTimer,
+          onEditTrack = onEditTrack,
+          onEditLyrics = onEditLyrics,
+          onImportLrc = onImportLrc,
+          onAddToPlaylist = onAddToPlaylist,
+          onOpenSettings = onOpenSettings
+        )
+
+        // Infinite-swiping Stage Pager: Now playing <-> Lyrics <-> Shuffle
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .padding(
+              top = if (landscapeMode) 0.dp else if (isCompactHeight) 2.dp else 6.dp,
+              bottom = if (isCompactHeight) 2.dp else 6.dp
+            )
+        ) {
+          HorizontalPager(
+            state = playerPagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize()
+          ) { virtualPage ->
+            val pageTab = tabs[((virtualPage % tabCount) + tabCount) % tabCount]
+            val pageOffset = (playerPagerState.currentPage - virtualPage) + playerPagerState.currentPageOffsetFraction
+            val absOff = abs(pageOffset).coerceIn(0f, 1f)
+
+            Box(
+              modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                  alpha = (1f - absOff * 0.35f).coerceIn(0f, 1f)
+                },
+              contentAlignment = Alignment.Center
+            ) {
+              when (pageTab) {
+                PlayerSheetTab.NOW_PLAYING -> {
+                  DiscCoverStage(
+                    track = track,
+                    isPlaying = playbackState.isPlaying,
+                    bassEnergy = spectrum.bassEnergy,
+                    isCompactHeight = isCompactHeight,
+                    settings = settings,
+                    onPositioned = { centerInRoot, radius ->
+                      if (absOff < 0.08f) {
+                        discCenterInRoot = centerInRoot
+                        discRadiusPx = radius
+                      }
+                    }
+                  )
+                }
+
+                PlayerSheetTab.LYRICS -> {
+                  KaraokeLyricsStage(
+                    lyrics = lyrics,
+                    currentPositionMs = playbackState.currentPositionMs,
+                    isPlaying = playbackState.isPlaying,
+                    playbackSpeed = playbackState.playbackSpeed,
+                    activeSource = playbackState.activeSource,
+                    hasMidiAttachment = playbackState.hasMidiAttachment,
+                    attachedMidiName = playbackState.attachedMidiName,
+                    showSourceToggle = !landscapeMode,
+                    isLandscape = landscapeMode,
+                    isSplitPane = isSplitPane,
+                    settings = settings,
+                    onSwitchSource = onSwitchPlaybackSource,
+                    onSeekToMs = onSeekTo
+                  )
+                }
+
+                PlayerSheetTab.SHUFFLE -> {
+                  NowPlayingShuffleTabContent(
+                    allTracks = allTracks,
+                    upNextTracks = upNextTracks,
+                    shuffleEnabled = playbackState.shuffleEnabled,
+                    favoriteCount = favoriteCount,
+                    compact = isCompactHeight,
+                    onToggleShuffle = onToggleShuffle,
+                    onShuffleAll = onShuffleAll,
+                    onShuffleFavorites = onShuffleFavorites,
+                    onReshuffleUpNext = onReshuffleUpNext,
+                    onAddRandomToQueue = onAddRandomToQueue,
+                    onSaveQueueAsPlaylist = onSaveQueueAsPlaylist,
+                    onClearUpNext = onClearUpNext,
+                    onSkipToTrack = onSkipToQueueTrack,
+                    onPlayTrackNext = onPlayTrackNextInQueue,
+                    onReorderQueue = onReorderUpNextQueue,
+                    onRemoveFromQueue = onRemoveFromQueue,
+                    onPickAudioFiles = onPickAudioFiles
+                  )
+                }
+              }
+            }
+          }
+
+          if (!landscapeMode) {
+            Box(
+              modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = 500.dp)
+                .fillMaxWidth()
+                .padding(bottom = if (isCompactHeight) 2.dp else 4.dp),
+              contentAlignment = Alignment.BottomStart
+            ) {
+              val isVoiceActive = voiceState.mode == VoiceListeningMode.ONE_SHOT
+              IconButton(
+                onClick = onMicTap,
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .size(if (isCompactHeight) 36.dp else 42.dp)
+                  .clip(CircleShape)
+                  .background(if (isVoiceActive) palette.accent else Color.White.copy(alpha = 0.14f))
+                  .then(
+                    if (isVoiceActive) Modifier.border(1.5.dp, Color.White, CircleShape) else Modifier
+                  )
+                  .testTag("fs_voice_mic_button")
+              ) {
+                Icon(
+                  imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
+                  contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
+                  tint = Color.White,
+                  modifier = Modifier.size(if (isCompactHeight) 18.dp else 20.dp)
+                )
+              }
+            }
+          }
+
+          StageVolumeOverlay(
+            visible = activeTab == PlayerSheetTab.NOW_PLAYING || activeTab == PlayerSheetTab.LYRICS,
+            volume = playbackState.volume,
+            onVolumeChange = onSetVolume,
+            compact = isCompactHeight,
+            accent = palette.accent,
+            teal = palette.teal,
+            modifier = Modifier
+              .align(Alignment.BottomEnd)
+              .padding(bottom = if (isCompactHeight) 2.dp else 4.dp)
+          )
+        }
+
+        Box(
+          modifier = Modifier.fillMaxWidth(),
+          contentAlignment = Alignment.Center
+        ) {
+          CompactPlayerControlsDeck(
+            track = track,
+            playbackState = playbackState,
+            isFavorite = isFavorite,
+            activeTab = activeTab,
+            playerPagerState = playerPagerState,
+            compact = isCompactHeight,
+            isLandscape = landscapeMode,
+            playerControlsHidden = landscapeMode && landscapePlayerControlsHidden,
+            onAddToPlaylist = onAddToPlaylist,
+            onToggleFavorite = onToggleFavorite,
+            onSeekTo = onSeekTo,
+            onSeekBy = onSeekBy,
+            onTogglePlayPause = onTogglePlayPause,
+            onPrev = onPrev,
+            onNext = onNext,
+            onToggleShuffle = onToggleShuffle,
+            onCycleRepeat = onCycleRepeat,
+            onSelectTab = { tab ->
+              if (landscapeMode && tab == activeTab) {
+                landscapePlayerControlsHidden = !landscapePlayerControlsHidden
+              } else if (tab == activeTab) {
+                val currTargetMod = ((playerPagerState.targetPage % tabCount) + tabCount) % tabCount
+                val wantedMod = tabs.indexOf(tab).coerceAtLeast(0)
+                if (currTargetMod != wantedMod) {
+                  scope.launch { playerPagerState.animateScrollToPage(shortestTargetPage(tab)) }
+                }
+              } else {
+                onSelectTab(tab)
+              }
+            },
+            modifier = Modifier.widthIn(max = 500.dp)
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun FullScreenTopBar(
+  track: Track?,
+  activeTab: PlayerSheetTab,
+  isSplitPane: Boolean,
+  isLandscape: Boolean,
+  compact: Boolean,
+  activeSource: PlaybackSource,
+  hasMidiAttachment: Boolean,
+  attachedMidiName: String,
+  voiceState: VoiceUiState,
+  onMicTap: () -> Unit,
+  onSwitchSource: (PlaybackSource) -> Unit,
+  showMoreMenu: Boolean,
+  onShowMoreMenuChange: (Boolean) -> Unit,
+  onClose: () -> Unit,
+  onOpenSleepTimer: () -> Unit,
+  onEditTrack: () -> Unit,
+  onEditLyrics: () -> Unit,
+  onImportLrc: () -> Unit,
+  onAddToPlaylist: () -> Unit,
+  onOpenSettings: () -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val btnSize = if (compact) 34.dp else 40.dp
+  val isVoiceActive = voiceState.mode == VoiceListeningMode.ONE_SHOT
+
+  @Composable
+  fun CollapseButton(modifier: Modifier = Modifier) {
+    IconButton(
+      onClick = onClose,
+      modifier = modifier
+        .minimumInteractiveComponentSize()
+        .size(btnSize)
+        .clip(CircleShape)
+        .background(Color.White.copy(alpha = 0.14f))
+        .testTag("fs_collapse_button")
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.KeyboardArrowDown,
+        contentDescription = "Minimize player",
+        tint = Color.White,
+        modifier = Modifier.size(if (compact) 20.dp else 24.dp)
+      )
+    }
+  }
+
+  @Composable
+  fun VoiceMicTopButton() {
+    IconButton(
+      onClick = onMicTap,
+      modifier = Modifier
+        .minimumInteractiveComponentSize()
+        .size(btnSize)
+        .clip(CircleShape)
+        .background(if (isVoiceActive) palette.accent else Color.White.copy(alpha = 0.14f))
+        .then(
+          if (isVoiceActive) Modifier.border(1.5.dp, Color.White, CircleShape) else Modifier
+        )
+        .testTag("fs_voice_mic_button")
+    ) {
+      Icon(
+        imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
+        contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
+        tint = Color.White,
+        modifier = Modifier.size(if (compact) 18.dp else 20.dp)
+      )
+    }
+  }
+
+  @Composable
+  fun MoreMenuButton() {
+    Box {
+      IconButton(
+        onClick = { onShowMoreMenuChange(true) },
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .size(btnSize)
+          .clip(CircleShape)
+          .background(Color.White.copy(alpha = 0.14f))
+          .testTag("fs_more_button")
+      ) {
+        Icon(
+          imageVector = AppIcons.MoreHoriz,
+          contentDescription = "More options",
+          tint = Color.White,
+          modifier = Modifier.size(if (compact) 19.dp else 21.dp)
+        )
+      }
+      val menuItemColors = MenuDefaults.itemColors(
+        textColor = palette.text,
+        leadingIconColor = palette.text
+      )
+      DropdownMenu(
+        expanded = showMoreMenu,
+        onDismissRequest = { onShowMoreMenuChange(false) },
+        containerColor = palette.card,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, palette.border)
+      ) {
+        if (track != null) {
+          DropdownMenuItem(
+            text = { Text("Edit Track Info") },
+            leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+            colors = menuItemColors,
+            onClick = {
+              onShowMoreMenuChange(false)
+              onEditTrack()
+            }
+          )
+          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+          DropdownMenuItem(
+            text = { Text("Edit / Paste Lyrics") },
+            leadingIcon = { Icon(AppIcons.Lyrics, contentDescription = null) },
+            colors = menuItemColors,
+            onClick = {
+              onShowMoreMenuChange(false)
+              onEditLyrics()
+            }
+          )
+          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+          DropdownMenuItem(
+            text = { Text("Import .LRC File") },
+            leadingIcon = { Icon(AppIcons.UploadFile, contentDescription = null) },
+            colors = menuItemColors,
+            onClick = {
+              onShowMoreMenuChange(false)
+              onImportLrc()
+            }
+          )
+          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+          DropdownMenuItem(
+            text = { Text("Add to Playlist") },
+            leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+            colors = menuItemColors,
+            onClick = {
+              onShowMoreMenuChange(false)
+              onAddToPlaylist()
+            }
+          )
+          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        }
+        DropdownMenuItem(
+          text = { Text("Sleep Timer") },
+          leadingIcon = { Icon(AppIcons.Bedtime, contentDescription = null) },
+          colors = menuItemColors,
+          onClick = {
+            onShowMoreMenuChange(false)
+            onOpenSleepTimer()
+          }
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        DropdownMenuItem(
+          text = { Text("Audio & Lyrics Settings") },
+          leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+          colors = menuItemColors,
+          onClick = {
+            onShowMoreMenuChange(false)
+            onOpenSettings()
+          }
+        )
+      }
+    }
+  }
+
+  if (isLandscape) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+      if (!isSplitPane) {
+        CollapseButton(modifier = Modifier.align(Alignment.TopStart))
+      }
+
+      Column(
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .padding(horizontal = if (isSplitPane) 82.dp else 86.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+      ) {
+        if (activeTab == PlayerSheetTab.LYRICS) {
+          LyricsPlaybackSourceToggle(
+            activeSource = activeSource,
+            hasMidiAttachment = hasMidiAttachment,
+            attachedMidiName = attachedMidiName,
+            accent = palette.accent,
+            teal = palette.teal,
+            onAccent = palette.onAccent,
+            onSwitchSource = onSwitchSource,
+            compact = true
+          )
+        } else {
+          Text(
+            text = when (activeTab) {
+              PlayerSheetTab.NOW_PLAYING -> "NOW PLAYING"
+              PlayerSheetTab.LYRICS -> "KARAOKE LYRICS"
+              PlayerSheetTab.SHUFFLE -> "NOW PLAYING SHUFFLE"
+            },
+            fontSize = if (compact) 9.5.sp else 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.1.sp,
+            color = Color.White.copy(alpha = 0.7f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          if (track != null && track.album.isNotBlank()) {
+            Text(
+              text = track.album,
+              fontSize = if (compact) 10.5.sp else 11.5.sp,
+              fontWeight = FontWeight.Medium,
+              color = Color.White.copy(alpha = 0.9f),
+              maxLines = 1,
+              modifier = Modifier.basicMarquee(
+                iterations = Int.MAX_VALUE,
+                repeatDelayMillis = 1200,
+                initialDelayMillis = 900,
+                velocity = 36.dp
+              )
+            )
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.align(Alignment.TopEnd),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+      ) {
+        VoiceMicTopButton()
+        MoreMenuButton()
+      }
+    }
+  } else {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      if (!isSplitPane) {
+        CollapseButton()
+      }
+
+      Column(
+        modifier = Modifier
+          .weight(1f)
+          .padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+      ) {
+        Text(
+          text = when (activeTab) {
+            PlayerSheetTab.NOW_PLAYING -> "NOW PLAYING"
+            PlayerSheetTab.LYRICS -> "KARAOKE LYRICS"
+            PlayerSheetTab.SHUFFLE -> "NOW PLAYING SHUFFLE"
+          },
+          fontSize = if (compact) 9.5.sp else 10.5.sp,
+          fontWeight = FontWeight.Bold,
+          letterSpacing = 1.1.sp,
+          color = Color.White.copy(alpha = 0.7f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+        if (track != null && track.album.isNotBlank()) {
+          Text(
+            text = track.album,
+            fontSize = if (compact) 10.5.sp else 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White.copy(alpha = 0.9f),
+            maxLines = 1,
+            modifier = Modifier.basicMarquee(
+              iterations = Int.MAX_VALUE,
+              repeatDelayMillis = 1200,
+              initialDelayMillis = 900,
+              velocity = 36.dp
+            )
+          )
+        }
+      }
+
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+      ) {
+        MoreMenuButton()
+      }
+    }
+  }
+}
+
+@Composable
+private fun CompactPlayerControlsDeck(
+  track: Track?,
+  playbackState: PlaybackUiState,
+  isFavorite: Boolean,
+  activeTab: PlayerSheetTab,
+  playerPagerState: PagerState,
+  compact: Boolean,
+  isLandscape: Boolean = false,
+  playerControlsHidden: Boolean = false,
+  onAddToPlaylist: () -> Unit,
+  onToggleFavorite: () -> Unit,
+  onSeekTo: (Long) -> Unit,
+  onSeekBy: (Long) -> Unit,
+  onTogglePlayPause: () -> Unit,
+  onPrev: () -> Unit,
+  onNext: () -> Unit,
+  onToggleShuffle: () -> Unit,
+  onCycleRepeat: () -> Unit,
+  onSelectTab: (PlayerSheetTab) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val palette = LocalPlayerPalette.current
+  val durationMs = playbackState.durationMs.takeIf { it > 0 } ?: track?.durationMs ?: 0L
+  val progress = if (durationMs > 0L) {
+    (playbackState.currentPositionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+  } else 0f
+
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 7.dp)
+  ) {
+    AnimatedVisibility(
+      visible = !isLandscape || !playerControlsHidden,
+      enter = expandVertically(expandFrom = Alignment.Bottom, animationSpec = tween(220)) + fadeIn(tween(180)),
+      exit = shrinkVertically(shrinkTowards = Alignment.Bottom, animationSpec = tween(180)) + fadeOut(tween(140)),
+      modifier = Modifier.testTag("fs_player_controls_body")
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 7.dp)
+      ) {
+        // Meta Row: [Add to Playlist] — Centered Title / Artist — [Favorite]
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+      IconButton(
+        onClick = onAddToPlaylist,
+        enabled = track != null,
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .size(if (compact) 36.dp else 42.dp)
+          .testTag("fs_add_to_playlist_button")
+      ) {
+        Icon(
+          imageVector = AppIcons.PlaylistAdd,
+          contentDescription = "Add to playlist",
+          tint = Color.White.copy(alpha = if (track != null) 0.85f else 0.45f),
+          modifier = Modifier.size(if (compact) 20.dp else 22.dp)
+        )
+      }
+
+      Column(
+        modifier = Modifier
+          .weight(1f)
+          .padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+      ) {
+        Text(
+          text = track?.title ?: "No track selected",
+          fontSize = if (compact) 15.5.sp else 18.sp,
+          fontWeight = FontWeight.Bold,
+          color = Color.White,
+          maxLines = 1,
+          textAlign = TextAlign.Center,
+          modifier = Modifier.basicMarquee(
+            iterations = Int.MAX_VALUE,
+            repeatDelayMillis = 1200,
+            initialDelayMillis = 900,
+            velocity = 36.dp
+          )
+        )
+        Text(
+          text = track?.artist ?: "Load local audio files to begin",
+          fontSize = if (compact) 11.5.sp else 13.sp,
+          color = Color.White.copy(alpha = 0.74f),
+          maxLines = 1,
+          textAlign = TextAlign.Center,
+          modifier = Modifier.basicMarquee(
+            iterations = Int.MAX_VALUE,
+            repeatDelayMillis = 1200,
+            initialDelayMillis = 900,
+            velocity = 36.dp
+          )
+        )
+      }
+
+      IconButton(
+        onClick = onToggleFavorite,
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .size(if (compact) 36.dp else 42.dp)
+          .testTag("fs_favorite_button")
+      ) {
+        Icon(
+          imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+          contentDescription = if (isFavorite) "Unfavorite" else "Favorite",
+          tint = if (isFavorite) FavoritePink else Color.White.copy(alpha = 0.85f),
+          modifier = Modifier.size(if (compact) 20.dp else 23.dp)
+        )
+      }
+    }
+
+    // Inline Adaptive-Density Studio Waveform Row: [1:07] [||||||] [3:32]
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Text(
+        text = formatMillis(playbackState.currentPositionMs),
+        style = TextStyle(
+          fontSize = if (compact) 11.sp else 12.sp,
+          color = Color.White.copy(alpha = 0.88f),
+          fontWeight = FontWeight.Medium,
+          fontFeatureSettings = "tnum"
+        )
+      )
+
+      WaveformScrubber(
+        progress = progress,
+        trackKey = track?.signature ?: "default",
+        accent = palette.accent,
+        teal = palette.teal,
+        barHeight = if (compact) 32.dp else 44.dp,
+        onScrubFraction = { frac ->
+          if (durationMs > 0L) onSeekTo((frac * durationMs).toLong())
+        },
+        modifier = Modifier
+          .weight(1f)
+          .testTag("fs_waveform_scrubber")
+      )
+
+      Text(
+        text = formatMillis(durationMs),
+        style = TextStyle(
+          fontSize = if (compact) 11.sp else 12.sp,
+          color = Color.White.copy(alpha = 0.88f),
+          fontWeight = FontWeight.Medium,
+          fontFeatureSettings = "tnum"
+        )
+      )
+    }
+
+    // Compact Transport Controls Row: [Shuffle]  [Prev] [-10] [Play] [+10] [Next]  [Repeat]
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+      IconButton(
+        onClick = onToggleShuffle,
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .size(if (compact) 36.dp else 42.dp)
+          .testTag("fs_shuffle_button")
+      ) {
+        Icon(
+          imageVector = AppIcons.Shuffle,
+          contentDescription = "Shuffle",
+          tint = if (playbackState.shuffleEnabled) palette.accent else Color.White.copy(alpha = 0.75f),
+          modifier = Modifier.size(if (compact) 18.dp else 21.dp)
+        )
+      }
+
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)
+      ) {
+        IconButton(
+          onClick = onPrev,
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(if (compact) 36.dp else 42.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.1f))
+            .testTag("fs_prev_button")
+        ) {
+          Icon(
+            imageVector = AppIcons.SkipPrevious,
+            contentDescription = "Previous",
+            tint = Color.White,
+            modifier = Modifier.size(if (compact) 20.dp else 24.dp)
+          )
+        }
+
+        IconButton(
+          onClick = { onSeekBy(-10_000L) },
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(if (compact) 34.dp else 40.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.08f))
+            .testTag("fs_back10_button")
+        ) {
+          Icon(
+            imageVector = AppIcons.Replay10,
+            contentDescription = "Back 10 seconds",
+            tint = Color.White,
+            modifier = Modifier.size(if (compact) 18.dp else 21.dp)
+          )
+        }
+
+        Box(
+          modifier = Modifier
+            .size(if (compact) 46.dp else 56.dp)
+            .clip(CircleShape)
+            .background(palette.accent)
+            .interactiveTap(onClick = onTogglePlayPause)
+            .testTag("fs_play_pause_button"),
+          contentAlignment = Alignment.Center
+        ) {
+          Icon(
+            imageVector = if (playbackState.isPlaying) AppIcons.Pause else Icons.Rounded.PlayArrow,
+            contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+            tint = palette.onAccent,
+            modifier = Modifier.size(if (compact) 24.dp else 30.dp)
+          )
+        }
+
+        IconButton(
+          onClick = { onSeekBy(10_000L) },
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(if (compact) 34.dp else 40.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.08f))
+            .testTag("fs_fwd10_button")
+        ) {
+          Icon(
+            imageVector = AppIcons.Forward10,
+            contentDescription = "Forward 10 seconds",
+            tint = Color.White,
+            modifier = Modifier.size(if (compact) 18.dp else 21.dp)
+          )
+        }
+
+        IconButton(
+          onClick = onNext,
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(if (compact) 36.dp else 42.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.1f))
+            .testTag("fs_next_button")
+        ) {
+          Icon(
+            imageVector = AppIcons.SkipNext,
+            contentDescription = "Next",
+            tint = Color.White,
+            modifier = Modifier.size(if (compact) 20.dp else 24.dp)
+          )
+        }
+      }
+
+      IconButton(
+        onClick = onCycleRepeat,
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .size(if (compact) 36.dp else 42.dp)
+          .testTag("fs_repeat_button")
+      ) {
+        Icon(
+          imageVector = if (playbackState.repeatMode == RepeatMode.ONE) AppIcons.RepeatOne else AppIcons.Repeat,
+          contentDescription = "Repeat",
+          tint = if (playbackState.repeatMode != RepeatMode.OFF) palette.accent else Color.White.copy(alpha = 0.75f),
+          modifier = Modifier.size(if (compact) 18.dp else 21.dp)
+        )
+      }
+    }
+      }
+    }
+
+    // Bottom Center 3-Tab Pill Switcher: Playing / Lyrics / Shuffle
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(top = if (compact) 1.dp else 2.dp),
+      contentAlignment = Alignment.Center
+    ) {
+      val sheetTabs = PlayerSheetTab.entries
+      val sheetTabCount = sheetTabs.size
+      val outerPad = 2.dp
+      val gapDp = 2.dp
+      val slotLefts = remember(sheetTabCount) { FloatArray(sheetTabCount) }
+      val slotWidths = remember(sheetTabCount) { FloatArray(sheetTabCount) }
+      var boundsVersion by remember(sheetTabCount) { mutableIntStateOf(0) }
+
+      Surface(
+        shape = CircleShape,
+        color = Color.White.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+        shadowElevation = 0.dp
+      ) {
+        Box(
+          modifier = Modifier
+            .padding(outerPad)
+            .clip(CircleShape)
+            .drawBehind {
+              @Suppress("UNUSED_VARIABLE")
+              val ver = boundsVersion
+              drawPagerSlidingPill(
+                pagerState = playerPagerState,
+                tabCount = sheetTabCount,
+                wrapAround = true,
+                slotLefts = slotLefts,
+                slotWidths = slotWidths,
+                gapPx = gapDp.toPx(),
+                accentColor = palette.accent
+              )
+            }
+        ) {
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(gapDp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            sheetTabs.forEachIndexed { idx, tabItem ->
+              PlayerSheetTabPillItem(
+                tabItem = tabItem,
+                tabIndex = idx,
+                tabCount = sheetTabCount,
+                pagerState = playerPagerState,
+                compact = compact,
+                onBoundsMeasured = { x, w ->
+                  if (slotLefts[idx] != x || slotWidths[idx] != w) {
+                    slotLefts[idx] = x
+                    slotWidths[idx] = w
+                    boundsVersion++
+                  }
+                },
+                onClick = { onSelectTab(tabItem) }
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun PlayerSheetTabPillItem(
+  tabItem: PlayerSheetTab,
+  tabIndex: Int,
+  tabCount: Int,
+  pagerState: PagerState,
+  compact: Boolean,
+  onBoundsMeasured: (Float, Float) -> Unit,
+  onClick: () -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val selectionWeight by remember(tabIndex, tabCount, pagerState) {
+    derivedStateOf {
+      computePagerTabSelectionWeight(
+        tabIdx = tabIndex,
+        pagerState = pagerState,
+        tabCount = tabCount,
+        wrapAround = true
+      )
+    }
+  }
+  val textColor = lerp(Color.White.copy(alpha = 0.78f), palette.onAccent, selectionWeight)
+
+  Box(
+    modifier = Modifier
+      .onPlaced { coords ->
+        onBoundsMeasured(coords.positionInParent().x, coords.size.width.toFloat())
+      }
+      .clip(CircleShape)
+      .interactiveTap(onClick = onClick)
+      .testTag("fs_tab_${tabItem.name.lowercase()}")
+      .padding(
+        horizontal = if (compact) 11.dp else 13.dp,
+        vertical = if (compact) 1.5.dp else 2.dp
+      ),
+    contentAlignment = Alignment.Center
+  ) {
+    Text(
+      text = tabItem.title,
+      style = TextStyle(
+        fontSize = if (compact) 10.sp else 10.5.sp,
+        lineHeight = if (compact) 12.sp else 13.sp,
+        fontWeight = if (selectionWeight >= 0.5f) FontWeight.Bold else FontWeight.SemiBold,
+        color = textColor,
+        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+      ),
+      maxLines = 1
+    )
+  }
+}
+
+@Composable
+private fun DiscCoverStage(
+  track: Track?,
+  isPlaying: Boolean,
+  bassEnergy: Float,
+  isCompactHeight: Boolean,
+  settings: AppSettings,
+  onPositioned: (Offset, Float) -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val speed = settings.coverAnimSpeed.coerceIn(0.4f, 2.5f)
+  val cycleMs = (14000f / speed).toInt().coerceAtLeast(2500)
+
+  val infinite = rememberInfiniteTransition(label = "discMotion")
+  val phase by infinite.animateFloat(
+    initialValue = 0f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable(tween(cycleMs, easing = LinearEasing), AnimRepeatMode.Restart),
+    label = "discPhase"
+  )
+
+  val bounceStrength = if (settings.coverBeatBounce) settings.coverBounceIntensity.coerceIn(0f, 2f) else 0f
+  val bounceTarget = if (isPlaying && bounceStrength > 0.01f) {
+    1f + (Math.pow(bassEnergy.toDouble(), 1.25).toFloat() * 0.22f * bounceStrength).coerceIn(0f, 0.36f)
+  } else 1f
+  val animatedBounce by animateFloatAsState(
+    targetValue = bounceTarget,
+    animationSpec = spring(stiffness = 480f, dampingRatio = 0.72f),
+    label = "bassBounce"
+  )
+
+  val c1 = if (settings.visualizer.matchThemeColors) palette.accent else Color(settings.visualizer.color1Hex)
+  val c2 = if (settings.visualizer.matchThemeColors) palette.teal else Color(settings.visualizer.color2Hex)
+  val glowAlpha = if (isPlaying && bounceStrength > 0.01f) {
+    ((0.32f + bassEnergy * 0.45f) * bounceStrength.coerceIn(0.35f, 1.35f)).coerceIn(0f, 0.90f)
+  } else 0f
+
+  BoxWithConstraints(
+    modifier = Modifier.fillMaxSize(),
+    contentAlignment = Alignment.Center
+  ) {
+    val availableMin = minOf(maxWidth, maxHeight)
+    val baseDiscDp = when {
+      isCompactHeight || availableMin < 240.dp -> (availableMin * 0.58f).coerceIn(84.dp, 210.dp)
+      else -> (availableMin * 0.66f).coerceIn(140.dp, 270.dp)
+    }
+    val sizeScale = (settings.coverDiscSizePercent / 100f).coerceIn(0.60f, 1.30f)
+    val discDp = (baseDiscDp * sizeScale).coerceIn(64.dp, (availableMin * 0.92f).coerceAtLeast(64.dp))
+
+    Box(
+      modifier = Modifier
+        .size(discDp)
+        .onGloballyPositioned { coords ->
+          val pos = coords.positionInRoot()
+          val w = coords.size.width.toFloat()
+          val h = coords.size.height.toFloat()
+          onPositioned(Offset(pos.x + w / 2f, pos.y + h / 2f), minOf(w, h) / 2f)
+        },
+      contentAlignment = Alignment.Center
+    ) {
+      if (glowAlpha > 0.02f) {
+        Canvas(
+          modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+              val haloScale = animatedBounce * (1.22f + bassEnergy * 0.18f)
+              scaleX = haloScale
+              scaleY = haloScale
+            }
+        ) {
+          val radius = size.minDimension / 2f
+          drawCircle(
+            brush = Brush.radialGradient(
+              colorStops = arrayOf(
+                0.55f to c1.copy(alpha = glowAlpha),
+                0.80f to c2.copy(alpha = glowAlpha * 0.55f),
+                1.0f to Color.Transparent
+              ),
+              center = center,
+              radius = radius
+            ),
+            radius = radius,
+            center = center
+          )
+        }
+      }
+
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .graphicsLayer {
+            scaleX = animatedBounce
+            scaleY = animatedBounce
+            if (isPlaying) {
+              when (settings.coverAnim) {
+                CoverAnimStyle.SPIN -> rotationZ = phase * 360f
+                CoverAnimStyle.PULSE -> {
+                  val p = 1f + 0.05f * sin(phase * 2f * PI.toFloat() * 4f)
+                  scaleX *= p
+                  scaleY *= p
+                }
+                CoverAnimStyle.FLOAT -> translationY = sin(phase * 2f * PI.toFloat() * 2f) * 14f
+                CoverAnimStyle.SWING -> rotationZ = sin(phase * 2f * PI.toFloat() * 2f) * 8f
+                CoverAnimStyle.TILT_3D -> {
+                  rotationY = sin(phase * 2f * PI.toFloat() * 2f) * 14f
+                  rotationX = sin(phase * 2f * PI.toFloat() * 2f + 1.2f) * 8f
+                  cameraDistance = 14f * density
+                }
+                CoverAnimStyle.NONE -> {}
+              }
+            }
+          }
+          .clip(CircleShape)
+          .border(3.dp, palette.accent.copy(alpha = 0.65f), CircleShape),
+        contentAlignment = Alignment.Center
+      ) {
+        CoverArtImage(
+          artworkPath = track?.artworkPath,
+          contentDescription = track?.title ?: "Now playing artwork",
+          thumbnailSizeDp = discDp,
+          modifier = Modifier
+            .fillMaxSize()
+            .clip(CircleShape)
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun KaraokeLyricsStage(
+  lyrics: List<LyricLine>,
+  currentPositionMs: Long,
+  isPlaying: Boolean,
+  playbackSpeed: Float,
+  activeSource: PlaybackSource,
+  hasMidiAttachment: Boolean,
+  attachedMidiName: String,
+  showSourceToggle: Boolean = true,
+  isLandscape: Boolean = false,
+  isSplitPane: Boolean = false,
+  settings: AppSettings,
+  onSwitchSource: (PlaybackSource) -> Unit,
+  onSeekToMs: (Long) -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val ls = settings.lyrics
+
+  // 60fps sub-frame smooth clock anchored to ExoPlayer/MIDI polls for buttery word-by-word wipe
+  var anchorPosMs by remember { mutableLongStateOf(currentPositionMs) }
+  var anchorWallMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  var smoothPosMs by remember { mutableLongStateOf(currentPositionMs) }
+
+  LaunchedEffect(currentPositionMs, isPlaying) {
+    anchorPosMs = currentPositionMs
+    anchorWallMs = System.currentTimeMillis()
+    if (!isPlaying) {
+      smoothPosMs = currentPositionMs
+    }
+  }
+
+  LaunchedEffect(isPlaying, playbackSpeed) {
+    if (!isPlaying) return@LaunchedEffect
+    while (isActive) {
+      withInfiniteAnimationFrameMillis {
+        val elapsed = (System.currentTimeMillis() - anchorWallMs).coerceIn(0L, 120L)
+        smoothPosMs = anchorPosMs + (elapsed * playbackSpeed).toLong()
+      }
+    }
+  }
+
+  val curSec = smoothPosMs / 1000f
+
+  val activeIndex = remember(lyrics, curSec) {
+    findActiveLyricIndex(lyrics, curSec)
+  }
+
+  val v1Color = Color(ls.v1ColorHex)
+  val v2Color = Color(ls.v2ColorHex)
+  val duetColor = Color(ls.duetColorHex)
+  val baseColor = Color(ls.baseColorHex)
+  val baseStrokeColor = Color(ls.baseStrokeColorHex)
+  val highlightStrokeColor = Color(ls.highlightStrokeColorHex)
+  val resolvedFontFamily = remember(ls.font, ls.activeCustomFontId, ls.customFonts) {
+    resolveLyricsFontFamily(ls)
+  }
+  val textShadow = if (ls.shadowEnabled) {
+    Shadow(
+      color = Color(ls.shadowColorHex).copy(alpha = ls.shadowOpacity.coerceIn(0f, 1f)),
+      offset = Offset(0f, ls.shadowOffsetYDp * 2f),
+      blurRadius = ls.shadowBlurDp * 2f
+    )
+  } else null
+
+  Column(
+    modifier = Modifier.fillMaxSize(),
+    horizontalAlignment = Alignment.CenterHorizontally
+  ) {
+    if (showSourceToggle) {
+      LyricsPlaybackSourceToggle(
+        activeSource = activeSource,
+        hasMidiAttachment = hasMidiAttachment,
+        attachedMidiName = attachedMidiName,
+        accent = palette.accent,
+        teal = palette.teal,
+        onAccent = palette.onAccent,
+        onSwitchSource = onSwitchSource,
+        modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
+      )
+    }
+
+    Box(
+      modifier = Modifier
+        .weight(1f)
+        .fillMaxWidth()
+        .padding(
+          start = if (isLandscape) 56.dp else 0.dp,
+          end = if (isLandscape) 56.dp else 0.dp,
+          bottom = 36.dp
+        ),
+      contentAlignment = Alignment.Center
+    ) {
+      if (lyrics.isEmpty()) {
+        Column(
+          modifier = Modifier
+            .padding(horizontal = 24.dp)
+            .testTag("lyrics_empty_stage"),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          Icon(
+            imageVector = AppIcons.Lyrics,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.55f),
+            modifier = Modifier.size(34.dp)
+          )
+          Text(
+            text = stringResource(R.string.lyrics_empty_stage_hint),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White.copy(alpha = 0.68f),
+            textAlign = TextAlign.Center
+          )
+        }
+      } else {
+        val clampedActive = activeIndex.coerceIn(0, lyrics.lastIndex)
+        val activeIsTop = (clampedActive % 2 == 0)
+        val topIndex = if (activeIsTop) clampedActive else (clampedActive + 1).takeIf { it < lyrics.size }
+        val bottomIndex = if (!activeIsTop) clampedActive else (clampedActive + 1).takeIf { it < lyrics.size }
+
+        Column(
+          modifier = Modifier
+            .then(if (isLandscape && !isSplitPane) Modifier.widthIn(max = 520.dp) else Modifier)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = if (isLandscape) 6.dp else 10.dp, vertical = 8.dp),
+          verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+          horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+          KaraokeSlotContainer(
+            slot = KaraokeSlot.TOP,
+            slotIndex = topIndex,
+            clampedActiveIndex = clampedActive,
+            lyrics = lyrics,
+            curSec = curSec,
+            ls = ls,
+            fontFamily = resolvedFontFamily,
+            v1Color = v1Color,
+            v2Color = v2Color,
+            duetColor = duetColor,
+            baseColor = baseColor,
+            baseStrokeColor = baseStrokeColor,
+            highlightStrokeColor = highlightStrokeColor,
+            textShadow = textShadow,
+            isDarkPalette = palette.isDark,
+            onSeekToMs = onSeekToMs
+          )
+
+          KaraokeSlotContainer(
+            slot = KaraokeSlot.BOTTOM,
+            slotIndex = bottomIndex,
+            clampedActiveIndex = clampedActive,
+            lyrics = lyrics,
+            curSec = curSec,
+            ls = ls,
+            fontFamily = resolvedFontFamily,
+            v1Color = v1Color,
+            v2Color = v2Color,
+            duetColor = duetColor,
+            baseColor = baseColor,
+            baseStrokeColor = baseStrokeColor,
+            highlightStrokeColor = highlightStrokeColor,
+            textShadow = textShadow,
+            isDarkPalette = palette.isDark,
+            onSeekToMs = onSeekToMs
+          )
+
+          if (isLandscape) {
+            Spacer(Modifier.height(80.dp))
+          }
+        }
+      }
+    }
+  }
+}
+
+private enum class KaraokeSlot {
+  TOP,
+  BOTTOM
+}
+
+@Composable
+private fun KaraokeSlotContainer(
+  slot: KaraokeSlot,
+  slotIndex: Int?,
+  clampedActiveIndex: Int,
+  lyrics: List<LyricLine>,
+  curSec: Float,
+  ls: com.example.model.LyricsSettings,
+  fontFamily: FontFamily,
+  v1Color: Color,
+  v2Color: Color,
+  duetColor: Color,
+  baseColor: Color,
+  baseStrokeColor: Color,
+  highlightStrokeColor: Color,
+  textShadow: Shadow?,
+  isDarkPalette: Boolean,
+  onSeekToMs: (Long) -> Unit
+) {
+  AnimatedContent(
+    targetState = slotIndex,
+    transitionSpec = {
+      val movingForward = (targetState ?: Int.MAX_VALUE) >= (initialState ?: 0)
+      val enter = slideInVertically(animationSpec = tween(220)) { h ->
+        if (movingForward) h / 5 else -h / 5
+      } + fadeIn(animationSpec = tween(200))
+      val exit = slideOutVertically(animationSpec = tween(170)) { h ->
+        if (movingForward) -h / 5 else h / 5
+      } + fadeOut(animationSpec = tween(150))
+      (enter togetherWith exit).using(SizeTransform(clip = false))
+    },
+    label = if (slot == KaraokeSlot.TOP) "karaokeTopSlotTransition" else "karaokeBottomSlotTransition"
+  ) { targetSlotIdx ->
+    val line = targetSlotIdx?.let { lyrics.getOrNull(it) }
+    if (line != null && targetSlotIdx != null) {
+      KaraokeLyricLineItem(
+        lineIndex = targetSlotIdx,
+        slot = slot,
+        line = line,
+        isCurrent = targetSlotIdx == clampedActiveIndex,
+        curSec = curSec,
+        ls = ls,
+        fontFamily = fontFamily,
+        v1Color = v1Color,
+        v2Color = v2Color,
+        duetColor = duetColor,
+        baseColor = baseColor,
+        baseStrokeColor = baseStrokeColor,
+        highlightStrokeColor = highlightStrokeColor,
+        textShadow = textShadow,
+        isDarkPalette = isDarkPalette,
+        onSeekToMs = onSeekToMs
+      )
+    } else {
+      Spacer(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height((ls.textSizeSp * 1.36f + 16f).dp)
+      )
+    }
+  }
+}
+
+private data class KaraokeLineRenderText(
+  val fillText: AnnotatedString,
+  val baseStrokeText: AnnotatedString?,
+  val highlightStrokeText: AnnotatedString?
+)
+
+@Composable
+private fun KaraokeLyricLineItem(
+  lineIndex: Int,
+  slot: KaraokeSlot,
+  line: LyricLine,
+  isCurrent: Boolean,
+  curSec: Float,
+  ls: com.example.model.LyricsSettings,
+  fontFamily: FontFamily,
+  v1Color: Color,
+  v2Color: Color,
+  duetColor: Color,
+  baseColor: Color,
+  baseStrokeColor: Color,
+  highlightStrokeColor: Color,
+  textShadow: Shadow?,
+  isDarkPalette: Boolean,
+  onSeekToMs: (Long) -> Unit
+) {
+  val partColor = when (line.part) {
+    DuetPart.V1 -> v1Color
+    DuetPart.V2 -> v2Color
+    DuetPart.BOTH -> duetColor
+    DuetPart.CENTER -> v1Color
+  }
+  val unsungLineColor = if (line.part != DuetPart.CENTER) {
+    lerp(baseColor, partColor, 0.45f).copy(alpha = 0.85f)
+  } else {
+    baseColor.copy(alpha = 0.74f)
+  }
+  val unsungWordColor = if (line.part != DuetPart.CENTER) {
+    lerp(baseColor, partColor, 0.42f).copy(alpha = 0.86f)
+  } else {
+    baseColor.copy(alpha = 0.74f)
+  }
+
+  val lineAlign = when {
+    line.part == DuetPart.BOTH -> TextAlign.Center
+    slot == KaraokeSlot.TOP -> TextAlign.Start
+    else -> TextAlign.End
+  }
+
+  val horAlign = when {
+    line.part == DuetPart.BOTH -> Alignment.CenterHorizontally
+    slot == KaraokeSlot.TOP -> Alignment.Start
+    else -> Alignment.End
+  }
+
+  val lineScale by animateFloatAsState(
+    targetValue = if (isCurrent) 1.03f else 0.94f,
+    animationSpec = spring(stiffness = 380f, dampingRatio = 0.78f),
+    label = "lyricLineScale"
+  )
+
+  val strokeEnabled = ls.strokeEnabled && ls.strokeWidthPx > 0f
+  val strokeWidthPx = if (strokeEnabled) {
+    val scaledDp = if (isCurrent) ls.strokeWidthPx else (ls.strokeWidthPx * 0.85f).coerceAtLeast(0.8f)
+    with(LocalDensity.current) { scaledDp.dp.toPx() }
+  } else 0f
+
+  val renderText: KaraokeLineRenderText = remember(
+    line,
+    curSec,
+    isCurrent,
+    ls,
+    partColor,
+    unsungLineColor,
+    unsungWordColor,
+    baseStrokeColor,
+    highlightStrokeColor,
+    strokeEnabled,
+    isDarkPalette
+  ) {
+    val fillBuilder = AnnotatedString.Builder()
+    val baseStrokeBuilder = if (strokeEnabled) AnnotatedString.Builder() else null
+    val highlightStrokeBuilder = if (strokeEnabled) AnnotatedString.Builder() else null
+    var hasBaseStroke = false
+    var hasHighlightStroke = false
+
+    fun appendSegment(
+      text: String,
+      isHighlighted: Boolean,
+      fillStyle: SpanStyle,
+      strokeFontWeight: FontWeight? = fillStyle.fontWeight,
+      strokeFontSize: androidx.compose.ui.unit.TextUnit = fillStyle.fontSize
+    ) {
+      fillBuilder.pushStyle(fillStyle)
+      fillBuilder.append(text)
+      fillBuilder.pop()
+      if (baseStrokeBuilder != null && highlightStrokeBuilder != null) {
+        if (isHighlighted) {
+          hasHighlightStroke = true
+          baseStrokeBuilder.pushStyle(
+            SpanStyle(color = Color.Transparent, fontWeight = strokeFontWeight, fontSize = strokeFontSize)
+          )
+          baseStrokeBuilder.append(text)
+          baseStrokeBuilder.pop()
+
+          highlightStrokeBuilder.pushStyle(
+            SpanStyle(color = highlightStrokeColor, fontWeight = strokeFontWeight, fontSize = strokeFontSize)
+          )
+          highlightStrokeBuilder.append(text)
+          highlightStrokeBuilder.pop()
+        } else {
+          hasBaseStroke = true
+          baseStrokeBuilder.pushStyle(
+            SpanStyle(color = baseStrokeColor, fontWeight = strokeFontWeight, fontSize = strokeFontSize)
+          )
+          baseStrokeBuilder.append(text)
+          baseStrokeBuilder.pop()
+
+          highlightStrokeBuilder.pushStyle(
+            SpanStyle(color = Color.Transparent, fontWeight = strokeFontWeight, fontSize = strokeFontSize)
+          )
+          highlightStrokeBuilder.append(text)
+          highlightStrokeBuilder.pop()
+        }
+      }
+    }
+
+    if (ls.style == LyricsAnimStyle.CLASSIC || !isCurrent) {
+      val col = if (isCurrent) partColor else unsungLineColor
+      appendSegment(
+        text = line.text,
+        isHighlighted = isCurrent,
+        fillStyle = SpanStyle(color = col)
+      )
+    } else if (line.wordTimings.isNotEmpty()) {
+      // Exact one-by-one word & character progression synchronized with WordTiming tokens
+      val glowShadow = Shadow(color = partColor.copy(alpha = 0.92f), blurRadius = 18f)
+      val activeEdgeColor = if (isDarkPalette) lerp(partColor, Color.White, 0.28f) else partColor
+
+      for (wt in line.wordTimings) {
+        val wordText = wt.text
+        if (curSec >= wt.endSec) {
+          appendSegment(
+            text = wordText,
+            isHighlighted = true,
+            fillStyle = SpanStyle(
+              color = partColor,
+              fontWeight = FontWeight.ExtraBold,
+              shadow = if (ls.style == LyricsAnimStyle.GLOW) glowShadow else textShadow
+            )
+          )
+        } else if (curSec >= wt.startSec) {
+          val wf = ((curSec - wt.startSec) / (wt.endSec - wt.startSec).coerceAtLeast(0.08f)).coerceIn(0f, 1f)
+          val litCount = (wordText.length * wf + 0.35f).toInt().coerceIn(0, wordText.length)
+          if (litCount > 0) {
+            val isPop = ls.style == LyricsAnimStyle.POP
+            appendSegment(
+              text = wordText.substring(0, litCount),
+              isHighlighted = true,
+              fillStyle = SpanStyle(
+                color = if (isPop || ls.style == LyricsAnimStyle.GLOW) activeEdgeColor else partColor,
+                fontWeight = FontWeight.Black,
+                fontSize = if (isPop) (ls.textSizeSp + 5f).sp else (ls.textSizeSp + 2.5f).sp,
+                shadow = if (isPop || ls.style == LyricsAnimStyle.GLOW) glowShadow else textShadow
+              )
+            )
+          }
+          if (litCount < wordText.length) {
+            appendSegment(
+              text = wordText.substring(litCount),
+              isHighlighted = false,
+              fillStyle = SpanStyle(color = unsungWordColor, shadow = textShadow)
+            )
+          }
+        } else {
+          appendSegment(
+            text = wordText,
+            isHighlighted = false,
+            fillStyle = SpanStyle(color = unsungWordColor, shadow = textShadow)
+          )
+        }
+      }
+    } else {
+      val chars = line.text
+      val spanSec = (line.endSec - line.timeSec).coerceAtLeast(0.4f)
+      val progress = ((curSec - line.timeSec) / spanSec).coerceIn(0f, 1f)
+      val activeCharCount = (chars.length * progress).toInt().coerceIn(0, chars.length)
+      if (activeCharCount > 0) {
+        appendSegment(
+          text = chars.substring(0, activeCharCount),
+          isHighlighted = true,
+          fillStyle = SpanStyle(
+            color = partColor,
+            fontWeight = FontWeight.ExtraBold,
+            shadow = if (ls.style == LyricsAnimStyle.GLOW) {
+              Shadow(color = partColor.copy(alpha = 0.9f), blurRadius = 18f)
+            } else textShadow
+          )
+        )
+      }
+      if (activeCharCount < chars.length) {
+        appendSegment(
+          text = chars.substring(activeCharCount),
+          isHighlighted = false,
+          fillStyle = SpanStyle(color = unsungWordColor, shadow = textShadow)
+        )
+      }
+    }
+
+    KaraokeLineRenderText(
+      fillText = fillBuilder.toAnnotatedString(),
+      baseStrokeText = if (hasBaseStroke) baseStrokeBuilder?.toAnnotatedString() else null,
+      highlightStrokeText = if (hasHighlightStroke) highlightStrokeBuilder?.toAnnotatedString() else null
+    )
+  }
+
+  val baseFontSize = (if (isCurrent) ls.textSizeSp + 2f else (ls.textSizeSp * 0.9f).coerceAtLeast(13f)).sp
+  val baseFontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+  val baseLineHeight = (ls.textSizeSp * 1.36f).sp
+
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .graphicsLayer {
+        scaleX = lineScale
+        scaleY = lineScale
+        alpha = if (isCurrent) 1f else 0.82f
+      }
+      .clip(RoundedCornerShape(12.dp))
+      .clickable { onSeekToMs((line.timeSec * 1000f).toLong()) }
+      .minimumInteractiveComponentSize()
+      .padding(horizontal = 10.dp, vertical = 8.dp)
+      .testTag("lyric_line_$lineIndex"),
+    horizontalAlignment = horAlign
+  ) {
+    if (line.label.isNotBlank()) {
+      Text(
+        text = line.label,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        color = partColor.copy(alpha = if (isCurrent) 0.94f else 0.72f),
+        letterSpacing = 0.6.sp
+      )
+    }
+    Box(modifier = Modifier.fillMaxWidth()) {
+      renderText.baseStrokeText?.let { baseStrokeAnnotated ->
+        Text(
+          text = baseStrokeAnnotated,
+          style = TextStyle(
+            fontFamily = fontFamily,
+            fontSize = baseFontSize,
+            fontWeight = baseFontWeight,
+            lineHeight = baseLineHeight,
+            textAlign = lineAlign,
+            drawStyle = Stroke(width = strokeWidthPx, join = StrokeJoin.Round)
+          ),
+          modifier = Modifier.fillMaxWidth()
+        )
+      }
+      renderText.highlightStrokeText?.let { highlightStrokeAnnotated ->
+        Text(
+          text = highlightStrokeAnnotated,
+          style = TextStyle(
+            fontFamily = fontFamily,
+            fontSize = baseFontSize,
+            fontWeight = baseFontWeight,
+            lineHeight = baseLineHeight,
+            textAlign = lineAlign,
+            drawStyle = Stroke(width = strokeWidthPx, join = StrokeJoin.Round)
+          ),
+          modifier = Modifier.fillMaxWidth()
+        )
+      }
+      Text(
+        text = renderText.fillText,
+        style = TextStyle(
+          fontFamily = fontFamily,
+          fontSize = baseFontSize,
+          fontWeight = baseFontWeight,
+          lineHeight = baseLineHeight,
+          textAlign = lineAlign,
+          shadow = textShadow
+        ),
+        modifier = Modifier.fillMaxWidth()
+      )
+    }
+  }
+}
+
+@Composable
+private fun LyricsPlaybackSourceToggle(
+  activeSource: PlaybackSource,
+  hasMidiAttachment: Boolean,
+  attachedMidiName: String,
+  accent: Color,
+  teal: Color,
+  onAccent: Color,
+  onSwitchSource: (PlaybackSource) -> Unit,
+  compact: Boolean = false,
+  modifier: Modifier = Modifier
+) {
+  Column(
+    modifier = modifier,
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 3.dp)
+  ) {
+    Surface(
+      shape = CircleShape,
+      color = Color.Black.copy(alpha = 0.36f),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+    ) {
+      Row(
+        modifier = Modifier.padding(if (compact) 2.dp else 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        val isAudio = activeSource == PlaybackSource.AUDIO
+        val isMidi = activeSource == PlaybackSource.MIDI
+        val pillHPad = if (compact) 11.dp else 14.dp
+        val pillVPad = if (compact) 4.dp else 6.dp
+        val iconSize = if (compact) 13.dp else 14.dp
+        val labelSize = if (compact) 10.5.sp else 11.5.sp
+
+        Row(
+          modifier = Modifier
+            .clip(CircleShape)
+            .background(if (isAudio) accent else Color.Transparent)
+            .clickable { onSwitchSource(PlaybackSource.AUDIO) }
+            .testTag("lyrics_source_audio_button")
+            .padding(horizontal = pillHPad, vertical = pillVPad),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Icon(
+            imageVector = AppIcons.GraphicEq,
+            contentDescription = "Audio playback",
+            tint = if (isAudio) onAccent else Color.White.copy(alpha = 0.78f),
+            modifier = Modifier.size(iconSize)
+          )
+          Text(
+            text = "Audio",
+            fontSize = labelSize,
+            fontWeight = FontWeight.Bold,
+            color = if (isAudio) onAccent else Color.White.copy(alpha = 0.85f),
+            maxLines = 1,
+            softWrap = false
+          )
+        }
+
+        Row(
+          modifier = Modifier
+            .clip(CircleShape)
+            .background(if (isMidi) teal else Color.Transparent)
+            .alpha(if (hasMidiAttachment || isMidi) 1f else 0.56f)
+            .clickable { onSwitchSource(PlaybackSource.MIDI) }
+            .testTag("lyrics_source_midi_button")
+            .padding(horizontal = pillHPad, vertical = pillVPad),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Icon(
+            imageVector = AppIcons.Piano,
+            contentDescription = "MIDI accompaniment",
+            tint = if (isMidi) Color.Black else Color.White.copy(alpha = 0.82f),
+            modifier = Modifier.size(iconSize)
+          )
+          Text(
+            text = "MIDI",
+            fontSize = labelSize,
+            fontWeight = FontWeight.Bold,
+            color = if (isMidi) Color.Black else Color.White.copy(alpha = 0.85f),
+            maxLines = 1,
+            softWrap = false
+          )
+        }
+      }
+    }
+
+    if (activeSource == PlaybackSource.MIDI && attachedMidiName.isNotBlank()) {
+      Text(
+        text = "MIDI: $attachedMidiName",
+        fontSize = if (compact) 9.sp else 10.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = teal.copy(alpha = 0.92f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+          .padding(horizontal = 24.dp)
+          .testTag("lyrics_midi_active_name")
+      )
+    }
+  }
+}
+
+@Composable
+private fun WaveformScrubber(
+  progress: Float,
+  trackKey: String,
+  accent: Color,
+  teal: Color,
+  barHeight: Dp = 44.dp,
+  onScrubFraction: (Float) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val density = LocalDensity.current
+  val currentOnScrub by rememberUpdatedState(onScrubFraction)
+  var dragFraction by remember { mutableStateOf<Float?>(null) }
+  val displayProgress = (dragFraction ?: progress).coerceIn(0f, 1f)
+
+  val playedStartColor = if (teal == DefaultTeal) Color(0xFF343BFF) else teal
+  val playedMidColor = if (teal == DefaultTeal) Color(0xFF911EFF) else lerp(teal, accent, 0.5f)
+
+  BoxWithConstraints(
+    modifier = modifier
+      .fillMaxWidth()
+      .height(barHeight)
+      .pointerInput(Unit) {
+        detectTapGestures { offset ->
+          val frac = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+          dragFraction = null
+          currentOnScrub(frac)
+        }
+      }
+      .pointerInput(Unit) {
+        detectHorizontalDragGestures(
+          onDragStart = { offset ->
+            val frac = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+            dragFraction = frac
+            currentOnScrub(frac)
+          },
+          onDragEnd = { dragFraction = null },
+          onDragCancel = { dragFraction = null },
+          onHorizontalDrag = { change, _ ->
+            change.consume()
+            val frac = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+            dragFraction = frac
+            currentOnScrub(frac)
+          }
+        )
+      }
+  ) {
+    val barW = with(density) { 2.1.dp.toPx() }
+    val gap = with(density) { 2.25.dp.toPx() }
+    val pitch = barW + gap
+    val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(pitch * 16f)
+    val count = ((widthPx + gap) / pitch).toInt().coerceIn(16, 160)
+    val barHeights = remember(trackKey, count) { buildWaveformProfile(trackKey, count) }
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val totalW = count * barW + (count - 1) * gap
+      val startX = ((size.width - totalW) / 2f).coerceAtLeast(0f)
+      val midY = size.height / 2f
+      val maxBarH = (size.height * 0.92f).coerceAtLeast(barW)
+      val playheadX = startX + totalW * displayProgress
+      val playedSpan = (playheadX - startX).coerceAtLeast(barW)
+
+      for (i in 0 until count) {
+        val amp = barHeights[i]
+        val bh = max(barW, maxBarH * amp)
+        val x = startX + i * pitch
+        val barCenterX = x + barW / 2f
+        val y = midY - bh / 2f
+        val isPlayed = displayProgress > 0f && (barCenterX <= playheadX || displayProgress >= 0.999f)
+        val color = if (isPlayed) {
+          val localT = ((barCenterX - startX) / playedSpan).coerceIn(0f, 1f)
+          if (localT < 0.5f) {
+            lerp(playedStartColor, playedMidColor, localT * 2f)
+          } else {
+            lerp(playedMidColor, accent, (localT - 0.5f) * 2f)
+          }
+        } else {
+          Color.White.copy(alpha = 0.90f)
+        }
+        drawRoundRect(
+          color = color,
+          topLeft = Offset(x, y),
+          size = Size(barW, bh),
+          cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+        )
+      }
+    }
+  }
+}
+
+private fun buildWaveformProfile(seedKey: String, count: Int): FloatArray {
+  val seed = seedKey.hashCode().toLong()
+  var state = (seed xor 0x5DEECE66DL) and ((1L shl 48) - 1L)
+  fun nextUnit(): Float {
+    state = (state * 0x5DEECE66DL + 0xBL) and ((1L shl 48) - 1L)
+    return ((state ushr 24).toInt() / 16777216f).coerceIn(0f, 1f)
+  }
+
+  val phaseA = nextUnit() * 6.28f
+  val phaseB = nextUnit() * 6.28f
+  val phaseC = nextUnit() * 6.28f
+
+  return FloatArray(count) { i ->
+    val p = i.toFloat() / (count - 1).coerceAtLeast(1)
+    // Multi-phrase dynamic envelope (quiet intros, choruses, dips)
+    val phrase = 0.34f + 0.66f * abs(sin(p * PI.toFloat() * 3.2f + phaseA))
+    val beat = 0.25f + 0.75f * abs(sin(p * PI.toFloat() * 11.5f + phaseB))
+    val micro = 0.30f + 0.70f * abs(sin(p * PI.toFloat() * 27f + phaseC))
+    val rand = nextUnit()
+    val raw = when {
+      rand < 0.14f -> 0.03f // crisp center dot rest
+      rand < 0.32f -> 0.14f + nextUnit() * 0.18f
+      rand > 0.87f -> (0.76f + nextUnit() * 0.24f) * (0.65f + 0.35f * phrase)
+      else -> (0.28f + 0.56f * phrase * beat * (0.55f + 0.45f * micro))
+    }
+    raw.coerceIn(0.03f, 1.0f)
+  }
+}
+
+@Composable
+private fun StageVolumeOverlay(
+  visible: Boolean,
+  volume: Float,
+  onVolumeChange: (Float) -> Unit,
+  compact: Boolean,
+  accent: Color,
+  teal: Color,
+  modifier: Modifier = Modifier
+) {
+  AnimatedVisibility(
+    visible = visible,
+    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)),
+    exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.92f, animationSpec = tween(140)),
+    modifier = modifier
+  ) {
+    VerticalVolumeSlider(
+      volume = volume,
+      onVolumeChange = onVolumeChange,
+      compact = compact,
+      accent = accent,
+      teal = teal
+    )
+  }
+}
+
+@Composable
+private fun VerticalVolumeSlider(
+  volume: Float,
+  onVolumeChange: (Float) -> Unit,
+  compact: Boolean,
+  accent: Color,
+  teal: Color,
+  modifier: Modifier = Modifier
+) {
+  val clampedVolume = volume.coerceIn(0f, 1f)
+  val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
+  var isDragging by remember { mutableStateOf(false) }
+  var lastNonZeroVolume by remember { mutableFloatStateOf(1.0f) }
+  if (clampedVolume > 0.02f) {
+    lastNonZeroVolume = clampedVolume
+  }
+
+  val animatedVol by animateFloatAsState(
+    targetValue = clampedVolume,
+    animationSpec = spring(stiffness = 600f, dampingRatio = 0.85f),
+    label = "verticalVolume"
+  )
+  val displayVol = if (isDragging) clampedVolume else animatedVol
+  val percentInt = (displayVol * 100).roundToInt().coerceIn(0, 100)
+  val volumeLabel = stringResource(R.string.volume_slider_label)
+  val muteToggleLabel = stringResource(R.string.volume_mute_toggle)
+
+  val sliderHeight = if (compact) 118.dp else 150.dp
+
+  Row(
+    modifier = modifier,
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp)
+  ) {
+    AnimatedVisibility(
+      visible = isDragging,
+      enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.88f, animationSpec = tween(120)),
+      exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.88f, animationSpec = tween(160))
+    ) {
+      Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color.Black.copy(alpha = 0.68f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+      ) {
+        Text(
+          text = "$percentInt%",
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.Bold,
+          color = Color.White,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+      }
+    }
+
+    Box(
+      modifier = Modifier
+        .width(48.dp)
+        .height(sliderHeight)
+        .semantics {
+          contentDescription = volumeLabel
+          stateDescription = "$percentInt%"
+        }
+        .testTag("fs_vertical_volume_slider"),
+      contentAlignment = Alignment.Center
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(top = 6.dp, bottom = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+      ) {
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .pointerInput(Unit) {
+              detectTapGestures { offset ->
+                val padPx = 6.dp.toPx()
+                val usableH = (size.height.toFloat() - padPx * 2f).coerceAtLeast(1f)
+                val next = (1f - ((offset.y - padPx) / usableH)).coerceIn(0f, 1f)
+                currentOnVolumeChange(next)
+              }
+            }
+            .pointerInput(Unit) {
+              detectVerticalDragGestures(
+                onDragStart = { offset ->
+                  isDragging = true
+                  val padPx = 6.dp.toPx()
+                  val usableH = (size.height.toFloat() - padPx * 2f).coerceAtLeast(1f)
+                  val next = (1f - ((offset.y - padPx) / usableH)).coerceIn(0f, 1f)
+                  currentOnVolumeChange(next)
+                },
+                onDragEnd = { isDragging = false },
+                onDragCancel = { isDragging = false },
+                onVerticalDrag = { change, _ ->
+                  change.consume()
+                  val padPx = 6.dp.toPx()
+                  val usableH = (size.height.toFloat() - padPx * 2f).coerceAtLeast(1f)
+                  val next = (1f - ((change.position.y - padPx) / usableH)).coerceIn(0f, 1f)
+                  currentOnVolumeChange(next)
+                }
+              )
+            },
+          contentAlignment = Alignment.Center
+        ) {
+          Canvas(
+            modifier = Modifier
+              .fillMaxSize()
+              .padding(vertical = 6.dp)
+          ) {
+            val trackW = 6.dp.toPx()
+            val trackH = size.height.coerceAtLeast(1f)
+            val left = (size.width - trackW) / 2f
+            val radius = trackW / 2f
+
+            // Inactive vertical rail
+            drawRoundRect(
+              color = Color.White.copy(alpha = 0.28f),
+              topLeft = Offset(left, 0f),
+              size = Size(trackW, trackH),
+              cornerRadius = CornerRadius(radius, radius)
+            )
+
+            // Active gradient fill from bottom up
+            val fillH = (trackH * displayVol).coerceIn(0f, trackH)
+            val thumbY = (trackH - fillH).coerceIn(0f, trackH)
+            if (fillH > 0.5f) {
+              drawRoundRect(
+                brush = Brush.verticalGradient(
+                  colors = listOf(teal, accent),
+                  startY = thumbY,
+                  endY = trackH
+                ),
+                topLeft = Offset(left, thumbY),
+                size = Size(trackW, fillH),
+                cornerRadius = CornerRadius(radius, radius)
+              )
+            }
+
+            // Thumb indicator
+            val thumbCenter = Offset(size.width / 2f, thumbY)
+            val glowRadius = (if (isDragging) 11.dp else 8.dp).toPx()
+            val thumbRadius = (if (isDragging) 6.5.dp else 5.dp).toPx()
+            drawCircle(
+              color = accent.copy(alpha = if (isDragging) 0.45f else 0.28f),
+              radius = glowRadius,
+              center = thumbCenter
+            )
+            drawCircle(
+              color = Color.White,
+              radius = thumbRadius,
+              center = thumbCenter
+            )
+          }
+        }
+
+        Box(
+          modifier = Modifier
+            .size(width = 48.dp, height = if (compact) 30.dp else 34.dp)
+            .clip(CircleShape)
+            .clickable {
+              if (clampedVolume > 0.01f) {
+                currentOnVolumeChange(0f)
+              } else {
+                currentOnVolumeChange(lastNonZeroVolume.coerceIn(0.2f, 1f))
+              }
+            }
+            .testTag("fs_volume_mute_button"),
+          contentAlignment = Alignment.Center
+        ) {
+          Icon(
+            imageVector = when {
+              displayVol <= 0.01f -> AppIcons.VolumeOff
+              displayVol < 0.5f -> AppIcons.VolumeDown
+              else -> AppIcons.VolumeUp
+            },
+            contentDescription = muteToggleLabel,
+            tint = if (displayVol <= 0.01f) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.92f),
+            modifier = Modifier.size(if (compact) 16.dp else 18.dp)
+          )
+        }
+      }
+    }
+  }
+}
+
+internal fun findActiveLyricIndex(lyrics: List<LyricLine>, curSec: Float): Int {
+  if (lyrics.isEmpty()) return 0
+  var low = 0
+  var high = lyrics.lastIndex
+  var ans = -1
+  while (low <= high) {
+    val mid = (low + high) ushr 1
+    if (curSec >= lyrics[mid].timeSec) {
+      ans = mid
+      low = mid + 1
+    } else {
+      high = mid - 1
+    }
+  }
+  return if (ans < 0) 0 else ans
+}
+

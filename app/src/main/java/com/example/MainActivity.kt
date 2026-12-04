@@ -1,0 +1,433 @@
+package com.example
+
+import android.Manifest
+import android.app.Activity
+import android.app.SearchManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.MediaStore
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.local.LocalLibraryRepository
+import com.example.data.local.TrackExportDraft
+import com.example.model.AttachedMidi
+import com.example.model.PlayerSheetTab
+import com.example.ui.screens.MainShellScreen
+import com.example.ui.theme.MyApplicationTheme
+import com.example.viewmodel.MusicPlayerViewModel
+import com.example.voice.VoiceListeningMode
+
+private class CreateDocumentWithMimeContract : ActivityResultContract<Pair<String, String>, Uri?>() {
+  override fun createIntent(context: Context, input: Pair<String, String>): Intent {
+    val (mimeType, suggestedName) = input
+    return Intent(Intent.ACTION_CREATE_DOCUMENT)
+      .addCategory(Intent.CATEGORY_OPENABLE)
+      .setType(mimeType)
+      .putExtra(Intent.EXTRA_TITLE, suggestedName)
+  }
+
+  override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
+    return intent.takeIf { resultCode == Activity.RESULT_OK }?.data
+  }
+}
+
+class MainActivity : ComponentActivity() {
+
+  private val pendingSearchIntentState = mutableStateOf<Intent?>(null)
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      splashScreen.setOnExitAnimationListener { splashScreenView ->
+        splashScreenView.remove()
+      }
+    }
+    enableEdgeToEdge()
+    if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+      pendingSearchIntentState.value = intent
+    }
+
+    setContent {
+      val viewModel: MusicPlayerViewModel = viewModel()
+      val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+      val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+      val themeConfig by viewModel.themeConfig.collectAsStateWithLifecycle()
+      val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+      val context = LocalContext.current
+      val lifecycleOwner = LocalLifecycleOwner.current
+
+      var pendingLrcCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
+      var pendingMidiCallback by remember { mutableStateOf<((AttachedMidi) -> Unit)?>(null) }
+      var pendingExportDraft by remember { mutableStateOf<TrackExportDraft?>(null) }
+      var audioDeniedInSession by remember { mutableStateOf(false) }
+      var micDeniedInSession by remember { mutableStateOf(false) }
+      var pendingOneShotMic by remember { mutableStateOf(false) }
+
+      val searchIntent = pendingSearchIntentState.value
+      LaunchedEffect(searchIntent) {
+        if (searchIntent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+          val extras = searchIntent.extras
+          viewModel.handleAssistantMediaSearch(
+            mediaFocus = extras?.getString(MediaStore.EXTRA_MEDIA_FOCUS),
+            query = extras?.getString(SearchManager.QUERY),
+            title = extras?.getString(MediaStore.EXTRA_MEDIA_TITLE),
+            artist = extras?.getString(MediaStore.EXTRA_MEDIA_ARTIST),
+            album = extras?.getString(MediaStore.EXTRA_MEDIA_ALBUM),
+            playlist = extras?.getString(MediaStore.EXTRA_MEDIA_PLAYLIST)
+          )
+          pendingSearchIntentState.value = null
+        }
+      }
+
+      // Zero-permission Storage Access Framework: Link Persistent Music Folder
+      val folderTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+      ) { uri ->
+        if (uri != null) {
+          runCatching {
+            contentResolver.takePersistableUriPermission(
+              uri,
+              Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+          }
+          viewModel.linkFolderAndSync(uri)
+        }
+      }
+
+      // Zero-permission SAF: Pick Multiple Local Audio Files
+      val audioFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+      ) { uris ->
+        if (uris.isNotEmpty()) {
+          uris.forEach { uri ->
+            runCatching {
+              contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+              )
+            }
+          }
+          viewModel.importAudioUris(uris)
+        }
+      }
+
+      // Zero-permission SAF: Pick .LRC Lyrics File
+      val lrcFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+      ) { uri ->
+        val cb = pendingLrcCallback
+        pendingLrcCallback = null
+        if (uri != null) {
+          val targetTrack = uiState.editingTrack ?: uiState.lyricsEditorTrack ?: viewModel.currentTrack.value
+          viewModel.importLrcUriForTrack(uri, targetTrack, cb)
+        }
+      }
+
+      // Zero-permission SAF: Pick Companion .MID File
+      val midiFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+      ) { uri ->
+        val cb = pendingMidiCallback
+        pendingMidiCallback = null
+        val targetTrack = uiState.editingTrack
+        if (uri != null && targetTrack != null && cb != null) {
+          viewModel.prepareMidiForTrack(uri, targetTrack, cb)
+        }
+      }
+
+      // Zero-permission SAF: Pick Custom .SF2 SoundFont
+      val soundFontLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+      ) { uri ->
+        if (uri != null) {
+          viewModel.importSoundFont(uri)
+        }
+      }
+
+      // Zero-permission SAF: Pick Custom .TTF / .OTF Lyrics Font
+      val lyricsFontLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+      ) { uri ->
+        if (uri != null) {
+          viewModel.importLyricsFont(uri)
+        }
+      }
+
+      // Zero-permission SAF: Save Safe Copy As (MP3/FLAC/WAV embedded or ZIP bundle)
+      val exportCopyLauncher = rememberLauncherForActivityResult(
+        contract = CreateDocumentWithMimeContract()
+      ) { uri ->
+        val draft = pendingExportDraft
+        pendingExportDraft = null
+        if (uri != null && draft != null) {
+          viewModel.exportTrackCopy(draft, uri)
+        }
+      }
+
+      // Zero-permission SAF Storage Browser for Wallpaper & BGV; Photo Picker for Default Cover
+      val wallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+      ) { uri ->
+        if (uri != null) viewModel.importWallpaperImage(uri)
+      }
+
+      val fallbackCoverPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+      ) { uri ->
+        if (uri != null) viewModel.importFallbackCoverImage(uri)
+      }
+
+      val bgVideoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+      ) { uri ->
+        if (uri != null) viewModel.importBgVideo(uri)
+      }
+
+      // Scoped Audio Read Permission (READ_MEDIA_AUDIO on API 33+, READ_EXTERNAL_STORAGE on API <= 32)
+      val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+      ) { granted ->
+        audioDeniedInSession = !granted
+        viewModel.onAudioPermissionResult(granted)
+      }
+
+      val requestAudioAccess: () -> Unit = {
+        val permission = LocalLibraryRepository.requiredAudioPermission()
+        when {
+          LocalLibraryRepository.hasAudioReadPermission(context) -> {
+            audioDeniedInSession = false
+            viewModel.onAudioPermissionResult(true)
+          }
+          audioDeniedInSession && !ActivityCompat.shouldShowRequestPermissionRationale(this@MainActivity, permission) -> {
+            // User previously chose "Don't ask again" — open App Settings so they can grant audio access if desired
+            val intent = Intent(
+              Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+              Uri.fromParts("package", packageName, null)
+            )
+            startActivity(intent)
+          }
+          else -> audioPermissionLauncher.launch(permission)
+        }
+      }
+
+      // Android 13+ Media Notification Permission (sequenced after first-launch sync onboarding)
+      val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+      ) { }
+
+      // Microphone Permission for Tap-to-Speak Voice Commands
+      val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+      ) { granted ->
+        micDeniedInSession = !granted
+        viewModel.onVoicePermissionResult(granted)
+        val shouldStart = pendingOneShotMic
+        pendingOneShotMic = false
+        if (granted && shouldStart) {
+          viewModel.startOneShotVoiceCommand()
+        }
+      }
+
+      val requestMicForCommand: () -> Unit = {
+        val granted = ContextCompat.checkSelfPermission(
+          context,
+          Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        when {
+          granted -> {
+            micDeniedInSession = false
+            viewModel.startOneShotVoiceCommand()
+          }
+          micDeniedInSession && !ActivityCompat.shouldShowRequestPermissionRationale(
+            this@MainActivity,
+            Manifest.permission.RECORD_AUDIO
+          ) -> {
+            viewModel.showToast("Enable Microphone permission in Settings for voice commands")
+            val intent = Intent(
+              Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+              Uri.fromParts("package", packageName, null)
+            )
+            startActivity(intent)
+          }
+          else -> {
+            pendingOneShotMic = true
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+          }
+        }
+      }
+
+      var askedNotificationsThisSession by remember { mutableStateOf(false) }
+      LaunchedEffect(
+        appSettings.hasCompletedSyncOnboarding,
+        uiState.showWelcomeSyncModal,
+        uiState.showQuickTutorialModal,
+        uiState.isSplashVisible
+      ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+          !uiState.isSplashVisible &&
+          appSettings.hasCompletedSyncOnboarding &&
+          !uiState.showWelcomeSyncModal &&
+          !uiState.showQuickTutorialModal &&
+          !askedNotificationsThisSession
+        ) {
+          askedNotificationsThisSession = true
+          val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+          ) == PackageManager.PERMISSION_GRANTED
+          if (!granted) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+          }
+        }
+      }
+
+      // Auto-sync MediaStore & linked folders on resume if enabled
+      val currentAutoSync by rememberUpdatedState(appSettings.autoSyncOnStart)
+      val currentSyncDenied by rememberUpdatedState(uiState.syncPermissionDenied)
+      DisposableEffect(lifecycleOwner) {
+        var firstResume = true
+        val observer = LifecycleEventObserver { _, event ->
+          when (event) {
+            Lifecycle.Event.ON_START -> viewModel.setAppForeground(true)
+            Lifecycle.Event.ON_STOP -> viewModel.setAppForeground(false)
+            Lifecycle.Event.ON_RESUME -> {
+              if (ContextCompat.checkSelfPermission(
+                  context,
+                  Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+              ) {
+                micDeniedInSession = false
+                viewModel.onVoicePermissionResult(true)
+              }
+              if (firstResume) {
+                firstResume = false
+              } else {
+                if (currentSyncDenied && LocalLibraryRepository.hasAudioReadPermission(context)) {
+                  audioDeniedInSession = false
+                  viewModel.onAudioPermissionResult(true)
+                } else if (currentAutoSync) {
+                  viewModel.syncLibrary(silentIfEmpty = true, force = false)
+                }
+              }
+            }
+            else -> Unit
+          }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+          viewModel.setAppForeground(false)
+          lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+      }
+
+      // Predictive Back Handling for Full-Screen Drawer, Sheet Tabs, and SubFilters
+      BackHandler(
+        enabled = uiState.isFullScreenOpen || uiState.subFilter != null
+      ) {
+        when {
+          uiState.isFullScreenOpen && uiState.activePlayerTab != PlayerSheetTab.NOW_PLAYING ->
+            viewModel.selectPlayerTab(PlayerSheetTab.NOW_PLAYING)
+          uiState.isFullScreenOpen -> viewModel.closeFullScreen()
+          uiState.subFilter != null -> viewModel.clearSubFilter()
+        }
+      }
+
+      MyApplicationTheme(
+        themeConfig = themeConfig,
+        appSettings = appSettings
+      ) {
+        MainShellScreen(
+          viewModel = viewModel,
+          onPickAudioFiles = {
+            audioFilesLauncher.launch(arrayOf("audio/*"))
+          },
+          onPickFolderTree = {
+            folderTreeLauncher.launch(null)
+          },
+          onRequestAudioPermission = requestAudioAccess,
+          onPickLrcFile = { onLoadedIntoEditor ->
+            pendingLrcCallback = onLoadedIntoEditor
+            lrcFileLauncher.launch(arrayOf("text/*", "application/octet-stream", "*/*"))
+          },
+          onPickMidiFile = { onPrepared ->
+            pendingMidiCallback = onPrepared
+            midiFileLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/octet-stream", "*/*"))
+          },
+          onPickSoundFont = {
+            soundFontLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+          },
+          onPickLyricsFont = {
+            lyricsFontLauncher.launch(
+              arrayOf(
+                "font/ttf",
+                "font/otf",
+                "application/x-font-ttf",
+                "application/x-font-opentype",
+                "application/font-sfnt",
+                "application/octet-stream",
+                "*/*"
+              )
+            )
+          },
+          onExportTrackCopy = { draft ->
+            pendingExportDraft = draft
+            val suggestion = viewModel.buildExportSuggestion(draft)
+            exportCopyLauncher.launch(suggestion.mimeType to suggestion.suggestedFileName)
+          },
+          onPickWallpaperImage = {
+            wallpaperPickerLauncher.launch(arrayOf("image/*"))
+          },
+          onPickFallbackCoverImage = {
+            fallbackCoverPickerLauncher.launch(
+              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+          },
+          onPickBgVideo = {
+            bgVideoPickerLauncher.launch(arrayOf("video/*"))
+          },
+          onMicTap = {
+            if (voiceState.mode == VoiceListeningMode.ONE_SHOT) {
+              viewModel.cancelVoiceListening()
+            } else {
+              requestMicForCommand()
+            }
+          }
+        )
+      }
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    if (intent.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+      pendingSearchIntentState.value = intent
+    }
+  }
+}
