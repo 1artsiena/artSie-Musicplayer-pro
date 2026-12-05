@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
@@ -43,7 +44,15 @@ private data class MediaStoreCandidate(
   val album: String,
   val durationMs: Long,
   val size: Long,
-  val albumId: Long
+  val albumId: Long,
+  val folderPath: String
+)
+
+private data class DiscoveredFolderAudio(
+  val doc: DocumentFile,
+  val fileName: String,
+  val folderId: String,
+  val folderPath: String
 )
 
 class LocalLibraryRepository(
@@ -56,6 +65,7 @@ class LocalLibraryRepository(
 
     private val AUDIO_EXT_REGEX = Regex("""\.(mp3|wav|ogg|flac|m4a|aac|opus|webm)$""", RegexOption.IGNORE_CASE)
     private val LRC_EXT_REGEX = Regex("""\.(lrc|txt)$""", RegexOption.IGNORE_CASE)
+    private val STORAGE_ROOT_PREFIX_REGEX = Regex("""^/(?:storage/emulated/\d+|storage/[^/]+|sdcard)(?:/|$)""", RegexOption.IGNORE_CASE)
 
     fun requiredAudioPermission(): String =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -81,6 +91,32 @@ class LocalLibraryRepository(
         return normalized.contains("/Music/", ignoreCase = true)
       }
       return false
+    }
+
+    fun normalizeMediaStoreFolderPath(relativePath: String?, legacyDataPath: String?): String {
+      if (!relativePath.isNullOrBlank()) {
+        val clean = relativePath.replace('\\', '/').trim().trim('/')
+        if (clean.isNotEmpty()) return clean
+      }
+      if (!legacyDataPath.isNullOrBlank()) {
+        val normalized = legacyDataPath.replace('\\', '/').trim()
+        val parent = normalized.substringBeforeLast('/', "").trim()
+        if (parent.isNotEmpty()) {
+          val stripped = parent.replace(STORAGE_ROOT_PREFIX_REGEX, "").trim('/')
+          return stripped.ifBlank { "Internal Storage" }
+        }
+      }
+      return "Internal Storage"
+    }
+
+    fun extractDocumentFolderPath(documentIdOrSegment: String?): String {
+      if (documentIdOrSegment.isNullOrBlank()) return ""
+      val decoded = runCatching { Uri.decode(documentIdOrSegment) }.getOrDefault(documentIdOrSegment)
+      val afterColon = decoded.substringAfter(':', "")
+      if (afterColon.isBlank()) return ""
+      val normalized = afterColon.replace('\\', '/').trim().trim('/')
+      val parent = normalized.substringBeforeLast('/', "").trim('/')
+      return parent
     }
   }
 
@@ -166,6 +202,7 @@ class LocalLibraryRepository(
           if (!existingSignatures.contains(sig)) {
             existingSignatures.add(sig)
             val fileSize = resolveFileSize(uri)
+            val resolvedFolder = resolveDocumentUriFolderPath(uri).ifBlank { "Imported Audio" }
             toUpsert.add(
               TrackEntity(
                 id = "trk_${baseTs + idx}_${UUID.randomUUID().toString().take(5)}",
@@ -181,7 +218,8 @@ class LocalLibraryRepository(
                 rawLyrics = meta.rawLyrics,
                 addedAt = baseTs + idx,
                 fileSize = fileSize,
-                folderId = null
+                folderId = null,
+                folderPath = resolvedFolder
               )
             )
             persistEmbeddedMidiIfMissing(sig, meta)
@@ -228,14 +266,15 @@ class LocalLibraryRepository(
       val folders = dao.getLinkedFoldersOnce()
       if (folders.isEmpty()) return@withContext SyncResult(0, 0, 0)
 
-      val discoveredAudio = mutableListOf<Triple<DocumentFile, String, String>>() // doc, name, folderId
+      val discoveredAudio = mutableListOf<DiscoveredFolderAudio>()
       val lrcEntities = mutableListOf<CachedLrcEntity>()
 
       for (folder in folders) {
         val treeUri = Uri.parse(folder.treeUri)
         val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: continue
         if (!rootDoc.canRead()) continue
-        collectDocumentFilesRecursive(rootDoc, folder.id, 0, discoveredAudio, lrcEntities)
+        val rootLabel = folder.name.ifBlank { rootDoc.name ?: "Music Folder" }
+        collectDocumentFilesRecursive(rootDoc, folder.id, rootLabel, 0, discoveredAudio, lrcEntities)
       }
 
       if (lrcEntities.isNotEmpty()) dao.upsertCachedLrc(lrcEntities)
@@ -250,7 +289,11 @@ class LocalLibraryRepository(
       var updatedCount = 0
       val baseTs = System.currentTimeMillis()
 
-      discoveredAudio.forEachIndexed { idx, (doc, fileName, folderId) ->
+      discoveredAudio.forEachIndexed { idx, item ->
+        val doc = item.doc
+        val fileName = item.fileName
+        val folderId = item.folderId
+        val folderPath = item.folderPath
         val fnLower = fileName.lowercase()
         seenFileNames.add(fnLower)
         val existing = existingByFileName[fnLower]
@@ -270,13 +313,20 @@ class LocalLibraryRepository(
                 artworkPath = meta.artworkPath ?: existing.artworkPath,
                 rawLyrics = meta.rawLyrics.ifBlank { existing.rawLyrics },
                 fileSize = size,
-                folderId = folderId
+                folderId = folderId,
+                folderPath = folderPath
               )
             )
             persistEmbeddedMidiIfMissing(existing.signature, meta)
             updatedCount++
-          } else if (existing.uriString != doc.uri.toString()) {
-            toUpsert.add(existing.copy(uriString = doc.uri.toString(), folderId = folderId))
+          } else if (existing.uriString != doc.uri.toString() || existing.folderPath != folderPath) {
+            toUpsert.add(
+              existing.copy(
+                uriString = doc.uri.toString(),
+                folderId = folderId,
+                folderPath = folderPath
+              )
+            )
           }
         } else {
           val meta = MetadataExtractor.extractAudioMetadata(context, doc.uri, fileName)
@@ -298,7 +348,8 @@ class LocalLibraryRepository(
                 rawLyrics = meta.rawLyrics,
                 addedAt = baseTs + idx,
                 fileSize = size,
-                folderId = folderId
+                folderId = folderId,
+                folderPath = folderPath
               )
             )
             persistEmbeddedMidiIfMissing(sig, meta)
@@ -401,11 +452,10 @@ class LocalLibraryRepository(
           val isNotif = if (notifCol >= 0) cursor.getInt(notifCol) == 1 else false
           if (isRingtone || isAlarm || isNotif) continue
 
-          if (musicFolderOnly) {
-            val relPath = if (relPathCol >= 0) cursor.getString(relPathCol) else null
-            val dataPath = if (dataCol >= 0) cursor.getString(dataCol) else null
-            if (!isInDeviceMusicFolder(relPath, dataPath)) continue
-          }
+          val relPath = if (relPathCol >= 0) cursor.getString(relPathCol) else null
+          @Suppress("DEPRECATION")
+          val dataPath = if (dataCol >= 0) cursor.getString(dataCol) else null
+          if (musicFolderOnly && !isInDeviceMusicFolder(relPath, dataPath)) continue
 
           val id = cursor.getLong(idCol)
           val msTitle = if (titleCol >= 0) cursor.getString(titleCol).orEmpty().trim() else ""
@@ -424,6 +474,7 @@ class LocalLibraryRepository(
           val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
           val albumId = if (albumIdCol >= 0) cursor.getLong(albumIdCol).coerceAtLeast(0L) else 0L
           val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+          val folderPath = normalizeMediaStoreFolderPath(relPath, dataPath)
 
           candidates.add(
             MediaStoreCandidate(
@@ -435,7 +486,8 @@ class LocalLibraryRepository(
               album = msAlbum,
               durationMs = msDuration,
               size = size,
-              albumId = albumId
+              albumId = albumId,
+              folderPath = folderPath
             )
           )
         }
@@ -494,11 +546,14 @@ class LocalLibraryRepository(
                 durationMs = if (finalDur > 0L) finalDur else existing.durationMs,
                 artworkPath = art,
                 rawLyrics = meta.rawLyrics.ifBlank { existing.rawLyrics },
-                fileSize = candidate.size
+                fileSize = candidate.size,
+                folderPath = candidate.folderPath.ifBlank { existing.folderPath }
               )
             )
             persistEmbeddedMidiIfMissing(existing.signature, meta)
             updatedCount++
+          } else if (existing.folderPath.isBlank() && candidate.folderPath.isNotBlank()) {
+            toUpsert.add(existing.copy(folderPath = candidate.folderPath))
           }
         }
         // If owned by SAF linked folder or manual import, leave ownership untouched to prevent duplicates.
@@ -540,7 +595,8 @@ class LocalLibraryRepository(
                 rawLyrics = meta.rawLyrics,
                 addedAt = baseTs + idx,
                 fileSize = candidate.size,
-                folderId = MEDIASTORE_SOURCE_ID
+                folderId = MEDIASTORE_SOURCE_ID,
+                folderPath = candidate.folderPath
               )
             )
             persistEmbeddedMidiIfMissing(sig, meta)
@@ -570,8 +626,9 @@ class LocalLibraryRepository(
   private fun collectDocumentFilesRecursive(
     dir: DocumentFile,
     folderId: String,
+    currentFolderPath: String,
     depth: Int,
-    outAudio: MutableList<Triple<DocumentFile, String, String>>,
+    outAudio: MutableList<DiscoveredFolderAudio>,
     outLrc: MutableList<CachedLrcEntity>
   ) {
     if (depth > 6) return
@@ -580,7 +637,8 @@ class LocalLibraryRepository(
       val name = entry.name ?: continue
       if (name.startsWith(".")) continue
       if (entry.isDirectory) {
-        collectDocumentFilesRecursive(entry, folderId, depth + 1, outAudio, outLrc)
+        val childPath = if (currentFolderPath.isBlank()) name else "$currentFolderPath/$name"
+        collectDocumentFilesRecursive(entry, folderId, childPath, depth + 1, outAudio, outLrc)
       } else if (entry.isFile) {
         if (name.endsWith(".lrc", ignoreCase = true)) {
           val txt = readTextFromUri(entry.uri)
@@ -588,10 +646,79 @@ class LocalLibraryRepository(
             outLrc.add(CachedLrcEntity(name.substringBeforeLast('.').lowercase(), txt))
           }
         } else if (isAudioFileName(name, entry.type)) {
-          outAudio.add(Triple(entry, name, folderId))
+          outAudio.add(DiscoveredFolderAudio(entry, name, folderId, currentFolderPath))
         }
       }
     }
+  }
+
+  suspend fun backfillMissingFolderPathsIfNeeded() = withContext(Dispatchers.IO) {
+    val allTracks = dao.getAllTracksOnce()
+    val missing = allTracks.filter { it.folderPath.isBlank() }
+    if (missing.isEmpty()) return@withContext
+
+    val mediaStoreFolders = HashMap<Long, String>()
+    if (hasAudioReadPermission(context) && missing.any { it.folderId == MEDIASTORE_SOURCE_ID }) {
+      @Suppress("DEPRECATION")
+      val proj = buildList {
+        add(MediaStore.Audio.Media._ID)
+        add(MediaStore.Audio.Media.DATA)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          add(MediaStore.Audio.Media.RELATIVE_PATH)
+        }
+      }.toTypedArray()
+      runCatching {
+        context.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj, null, null, null)?.use { cursor ->
+          val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+          @Suppress("DEPRECATION")
+          val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+          val relCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+          } else -1
+          while (cursor.moveToNext()) {
+            val id = cursor.getLong(idCol)
+            val rel = if (relCol >= 0) cursor.getString(relCol) else null
+            val data = if (dataCol >= 0) cursor.getString(dataCol) else null
+            mediaStoreFolders[id] = normalizeMediaStoreFolderPath(rel, data)
+          }
+        }
+      }
+    }
+
+    val linkedFolderNames = dao.getLinkedFoldersOnce().associate { it.id to it.name }
+    val updated = ArrayList<TrackEntity>(missing.size)
+
+    for (track in missing) {
+      val resolved = when {
+        track.folderId == MEDIASTORE_SOURCE_ID -> {
+          val mediaId = runCatching { ContentUris.parseId(Uri.parse(track.uriString)) }.getOrNull()
+          (mediaId?.let { mediaStoreFolders[it] })?.ifBlank { "Device Audio" } ?: "Device Audio"
+        }
+        track.folderId != null -> {
+          val docFolder = resolveDocumentUriFolderPath(Uri.parse(track.uriString))
+          docFolder.ifBlank { linkedFolderNames[track.folderId]?.ifBlank { "Linked Folder" } ?: "Linked Folder" }
+        }
+        else -> {
+          resolveDocumentUriFolderPath(Uri.parse(track.uriString)).ifBlank { "Imported Audio" }
+        }
+      }
+      if (resolved.isNotBlank()) {
+        updated.add(track.copy(folderPath = resolved))
+      }
+    }
+
+    if (updated.isNotEmpty()) {
+      dao.upsertTracks(updated)
+    }
+  }
+
+  private fun resolveDocumentUriFolderPath(uri: Uri): String {
+    val docId = runCatching {
+      if (DocumentsContract.isDocumentUri(context, uri)) DocumentsContract.getDocumentId(uri) else null
+    }.getOrNull()
+    val fromDocId = extractDocumentFolderPath(docId)
+    if (fromDocId.isNotBlank()) return fromDocId
+    return extractDocumentFolderPath(uri.lastPathSegment)
   }
 
   suspend fun saveTrackMetadata(
@@ -615,7 +742,8 @@ class LocalLibraryRepository(
       rawLyrics = newLyrics.trim(),
       addedAt = track.addedAt,
       fileSize = track.fileSize,
-      folderId = track.folderId
+      folderId = track.folderId,
+      folderPath = track.folderPath
     )
     dao.upsertTrack(updated)
     if (newLyrics.isNotBlank()) {
@@ -647,7 +775,8 @@ class LocalLibraryRepository(
           rawLyrics = "",
           addedAt = track.addedAt,
           fileSize = track.fileSize,
-          folderId = track.folderId
+          folderId = track.folderId,
+          folderPath = track.folderPath
         )
       )
     }
@@ -1074,6 +1203,7 @@ class LocalLibraryRepository(
     rawLyrics = rawLyrics,
     addedAt = addedAt,
     fileSize = fileSize,
-    folderId = folderId
+    folderId = folderId,
+    folderPath = folderPath
   )
 }

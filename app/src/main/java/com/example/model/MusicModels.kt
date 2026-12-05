@@ -13,7 +13,8 @@ enum class MainTab(val title: String) {
 enum class PlaylistSubTab(val title: String) {
   LAST_ADDED("Last added"),
   FAVORITES("Favorite ❤️"),
-  CUSTOM("Playlists")
+  CUSTOM("Playlists"),
+  FOLDERS("Folder")
 }
 
 enum class PlayerSheetTab(val title: String) {
@@ -161,7 +162,8 @@ data class Track(
   val rawLyrics: String = "",
   val addedAt: Long,
   val fileSize: Long = 0L,
-  val folderId: String? = null
+  val folderId: String? = null,
+  val folderPath: String = ""
 )
 
 @Immutable
@@ -213,6 +215,15 @@ data class MediaGroupSummary(
 data class PlaylistCardSummary(
   val playlist: Playlist,
   val songCount: Int,
+  val artworkPath: String?
+)
+
+@Immutable
+data class FolderGroupSummary(
+  val pathKey: String,
+  val displayName: String,
+  val parentPath: String,
+  val count: Int,
   val artworkPath: String?
 )
 

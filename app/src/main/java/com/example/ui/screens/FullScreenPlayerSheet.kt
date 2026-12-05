@@ -153,6 +153,7 @@ import com.example.ui.components.computePagerTabSelectionWeight
 import com.example.ui.components.drawPagerSlidingPill
 import com.example.ui.components.formatMillis
 import com.example.ui.components.interactiveTap
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.DarkPlayerBottom
 import com.example.ui.theme.DarkPlayerMid
 import com.example.ui.theme.DarkPlayerTop
@@ -1079,129 +1080,159 @@ private fun CompactPlayerControlsDeck(
     }
 
     // Compact Transport Controls Row: [Shuffle]  [Prev] [-10] [Play] [+10] [Next]  [Repeat]
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-      IconButton(
-        onClick = onToggleShuffle,
-        modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .size(if (compact) 36.dp else 42.dp)
-          .testTag("fs_shuffle_button")
-      ) {
-        Icon(
-          imageVector = AppIcons.Shuffle,
-          contentDescription = "Shuffle",
-          tint = if (playbackState.shuffleEnabled) palette.accent else Color.White.copy(alpha = 0.75f),
-          modifier = Modifier.size(if (compact) 18.dp else 21.dp)
-        )
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+      val basePlay = if (compact) 46.dp else 54.dp
+      val baseSkip = if (compact) 36.dp else 42.dp
+      val baseJump = if (compact) 34.dp else 38.dp
+      val baseEdge = if (compact) 34.dp else 36.dp
+      val baseGap = if (compact) 4.dp else 6.dp
+      val minRowWidth = baseEdge * 2 + baseSkip * 2 + baseJump * 2 + basePlay + baseGap * 6
+      val fitScale = if (maxWidth < minRowWidth) {
+        (maxWidth / minRowWidth).coerceIn(0.74f, 1f)
+      } else {
+        1f
       }
+      val playSize = basePlay * fitScale
+      val skipSize = baseSkip * fitScale
+      val jumpSize = baseJump * fitScale
+      val edgeSize = baseEdge * fitScale
+      val innerGap = if (fitScale < 1f) {
+        baseGap * fitScale
+      } else {
+        val extra = ((maxWidth - minRowWidth) / 6f).coerceIn(0.dp, 4.dp)
+        baseGap + extra
+      }
+      val edgeIconSize = (if (compact) 18.dp else 21.dp) * fitScale
+      val skipIconSize = (if (compact) 20.dp else 23.dp) * fitScale
+      val jumpIconSize = (if (compact) 18.dp else 21.dp) * fitScale
+      val playIconSize = (if (compact) 24.dp else 29.dp) * fitScale
 
       Row(
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
       ) {
-        IconButton(
-          onClick = onPrev,
+        Box(
           modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(if (compact) 36.dp else 42.dp)
+            .size(width = edgeSize, height = if (compact) 38.dp else 44.dp)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.1f))
-            .testTag("fs_prev_button")
+            .interactiveTap(focusShape = CircleShape, onClick = onToggleShuffle)
+            .testTag("fs_shuffle_button"),
+          contentAlignment = Alignment.Center
         ) {
           Icon(
-            imageVector = AppIcons.SkipPrevious,
-            contentDescription = "Previous",
-            tint = Color.White,
-            modifier = Modifier.size(if (compact) 20.dp else 24.dp)
+            imageVector = AppIcons.Shuffle,
+            contentDescription = "Shuffle",
+            tint = if (playbackState.shuffleEnabled) palette.accent else Color.White.copy(alpha = 0.75f),
+            modifier = Modifier.size(edgeIconSize)
           )
         }
 
-        IconButton(
-          onClick = { onSeekBy(-10_000L) },
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(if (compact) 34.dp else 40.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.08f))
-            .testTag("fs_back10_button")
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(innerGap)
         ) {
-          Icon(
-            imageVector = AppIcons.Replay10,
-            contentDescription = "Back 10 seconds",
-            tint = Color.White,
-            modifier = Modifier.size(if (compact) 18.dp else 21.dp)
-          )
+          Box(
+            modifier = Modifier
+              .size(skipSize)
+              .clip(CircleShape)
+              .background(Color.White.copy(alpha = 0.1f))
+              .interactiveTap(focusShape = CircleShape, onClick = onPrev)
+              .testTag("fs_prev_button"),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = AppIcons.SkipPrevious,
+              contentDescription = "Previous",
+              tint = Color.White,
+              modifier = Modifier.size(skipIconSize)
+            )
+          }
+
+          Box(
+            modifier = Modifier
+              .size(jumpSize)
+              .clip(CircleShape)
+              .background(Color.White.copy(alpha = 0.08f))
+              .interactiveTap(focusShape = CircleShape, onClick = { onSeekBy(-10_000L) })
+              .testTag("fs_back10_button"),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = AppIcons.Replay10,
+              contentDescription = "Back 10 seconds",
+              tint = Color.White,
+              modifier = Modifier.size(jumpIconSize)
+            )
+          }
+
+          Box(
+            modifier = Modifier
+              .size(playSize)
+              .clip(CircleShape)
+              .background(palette.accent)
+              .interactiveTap(focusShape = CircleShape, onClick = onTogglePlayPause)
+              .testTag("fs_play_pause_button"),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = if (playbackState.isPlaying) AppIcons.Pause else Icons.Rounded.PlayArrow,
+              contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+              tint = palette.onAccent,
+              modifier = Modifier.size(playIconSize)
+            )
+          }
+
+          Box(
+            modifier = Modifier
+              .size(jumpSize)
+              .clip(CircleShape)
+              .background(Color.White.copy(alpha = 0.08f))
+              .interactiveTap(focusShape = CircleShape, onClick = { onSeekBy(10_000L) })
+              .testTag("fs_fwd10_button"),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = AppIcons.Forward10,
+              contentDescription = "Forward 10 seconds",
+              tint = Color.White,
+              modifier = Modifier.size(jumpIconSize)
+            )
+          }
+
+          Box(
+            modifier = Modifier
+              .size(skipSize)
+              .clip(CircleShape)
+              .background(Color.White.copy(alpha = 0.1f))
+              .interactiveTap(focusShape = CircleShape, onClick = onNext)
+              .testTag("fs_next_button"),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = AppIcons.SkipNext,
+              contentDescription = "Next",
+              tint = Color.White,
+              modifier = Modifier.size(skipIconSize)
+            )
+          }
         }
 
         Box(
           modifier = Modifier
-            .size(if (compact) 46.dp else 56.dp)
+            .size(width = edgeSize, height = if (compact) 38.dp else 44.dp)
             .clip(CircleShape)
-            .background(palette.accent)
-            .interactiveTap(onClick = onTogglePlayPause)
-            .testTag("fs_play_pause_button"),
+            .interactiveTap(focusShape = CircleShape, onClick = onCycleRepeat)
+            .testTag("fs_repeat_button"),
           contentAlignment = Alignment.Center
         ) {
           Icon(
-            imageVector = if (playbackState.isPlaying) AppIcons.Pause else Icons.Rounded.PlayArrow,
-            contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-            tint = palette.onAccent,
-            modifier = Modifier.size(if (compact) 24.dp else 30.dp)
+            imageVector = if (playbackState.repeatMode == RepeatMode.ONE) AppIcons.RepeatOne else AppIcons.Repeat,
+            contentDescription = "Repeat",
+            tint = if (playbackState.repeatMode != RepeatMode.OFF) palette.accent else Color.White.copy(alpha = 0.75f),
+            modifier = Modifier.size(edgeIconSize)
           )
         }
-
-        IconButton(
-          onClick = { onSeekBy(10_000L) },
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(if (compact) 34.dp else 40.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.08f))
-            .testTag("fs_fwd10_button")
-        ) {
-          Icon(
-            imageVector = AppIcons.Forward10,
-            contentDescription = "Forward 10 seconds",
-            tint = Color.White,
-            modifier = Modifier.size(if (compact) 18.dp else 21.dp)
-          )
-        }
-
-        IconButton(
-          onClick = onNext,
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(if (compact) 36.dp else 42.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.1f))
-            .testTag("fs_next_button")
-        ) {
-          Icon(
-            imageVector = AppIcons.SkipNext,
-            contentDescription = "Next",
-            tint = Color.White,
-            modifier = Modifier.size(if (compact) 20.dp else 24.dp)
-          )
-        }
-      }
-
-      IconButton(
-        onClick = onCycleRepeat,
-        modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .size(if (compact) 36.dp else 42.dp)
-          .testTag("fs_repeat_button")
-      ) {
-        Icon(
-          imageVector = if (playbackState.repeatMode == RepeatMode.ONE) AppIcons.RepeatOne else AppIcons.Repeat,
-          contentDescription = "Repeat",
-          tint = if (playbackState.repeatMode != RepeatMode.OFF) palette.accent else Color.White.copy(alpha = 0.75f),
-          modifier = Modifier.size(if (compact) 18.dp else 21.dp)
-        )
       }
     }
       }
@@ -2025,6 +2056,7 @@ private fun LyricsPlaybackSourceToggle(
           modifier = Modifier
             .clip(CircleShape)
             .background(if (isAudio) accent else Color.Transparent)
+            .tvFocusHighlight(shape = CircleShape)
             .clickable { onSwitchSource(PlaybackSource.AUDIO) }
             .testTag("lyrics_source_audio_button")
             .padding(horizontal = pillHPad, vertical = pillVPad),
@@ -2052,6 +2084,7 @@ private fun LyricsPlaybackSourceToggle(
             .clip(CircleShape)
             .background(if (isMidi) teal else Color.Transparent)
             .alpha(if (hasMidiAttachment || isMidi) 1f else 0.56f)
+            .tvFocusHighlight(shape = CircleShape)
             .clickable { onSwitchSource(PlaybackSource.MIDI) }
             .testTag("lyrics_source_midi_button")
             .padding(horizontal = pillHPad, vertical = pillVPad),

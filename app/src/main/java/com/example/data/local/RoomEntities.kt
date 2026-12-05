@@ -28,7 +28,8 @@ data class TrackEntity(
   val rawLyrics: String,
   val addedAt: Long,
   val fileSize: Long,
-  val folderId: String?
+  val folderId: String?,
+  val folderPath: String = ""
 )
 
 @Entity(tableName = "playlists")

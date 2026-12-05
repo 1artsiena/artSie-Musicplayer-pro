@@ -123,6 +123,8 @@ import com.example.ui.components.BackgroundVideoPlayer
 import com.example.ui.components.PillButton
 import com.example.ui.components.computePagerTabSelectionWeight
 import com.example.ui.components.drawPagerSlidingPill
+import com.example.ui.components.isTvDevice
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.modals.DonationDialog
 import com.example.ui.modals.EditTrackDialog
 import com.example.ui.modals.LocalSyncDialog
@@ -274,7 +276,8 @@ fun MainShellScreen(
       .background(palette.bg)
   ) {
     val containerMaxHeight = maxHeight
-    val isWideTablet = maxWidth >= 840.dp
+    val isTv = remember(context) { isTvDevice(context) }
+    val isWideTablet = maxWidth >= 840.dp || isTv
     val isLandscape = maxWidth > maxHeight || isWideTablet
     val showBackdrop = (bgImageFile != null || bgVideoFile != null) && (!isLandscape || themeConfig.showBgInLandscape)
 
@@ -339,11 +342,17 @@ fun MainShellScreen(
       val navPadding = WindowInsets.navigationBars.asPaddingValues()
       val navStartDp = navPadding.calculateStartPadding(layoutDirection)
       val navBottomDp = navPadding.calculateBottomPadding()
-      val landscapeLeftReduction = if (isLandscape) 25.dp else 0.dp
+      val landscapeLeftReduction = if (isLandscape && !isTv) 25.dp else 0.dp
+      val tvHPadding = if (isTv) 24.dp else 0.dp
+      val tvVPadding = if (isTv) 16.dp else 0.dp
 
       if (isWideTablet) {
-        // Adaptive Split-Pane Layout for Tablets / Landscape
-        Row(modifier = Modifier.fillMaxSize()) {
+        // Adaptive Split-Pane Layout for Tablets / Landscape / Android TV
+        Row(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = tvHPadding, vertical = tvVPadding)
+        ) {
           if (!uiState.isLibraryPaneHidden) {
             Column(
               modifier = Modifier
@@ -402,6 +411,7 @@ fun MainShellScreen(
                   isLandscape = isLandscape,
                   viewModel = viewModel,
                   onPickAudioFiles = onPickAudioFiles,
+                  onLinkFolder = onPickFolderTree,
                   modifier = Modifier.weight(1f)
                 )
               } else {
@@ -449,6 +459,7 @@ fun MainShellScreen(
                 .align(Alignment.CenterStart)
                 .padding(start = 6.dp)
                 .clip(CircleShape)
+                .tvFocusHighlight(shape = CircleShape)
                 .clickable { viewModel.toggleLibraryPaneHidden() }
                 .testTag("toggle_library_pane_button")
             ) {
@@ -574,6 +585,7 @@ fun MainShellScreen(
                 isLandscape = isLandscape,
                 viewModel = viewModel,
                 onPickAudioFiles = onPickAudioFiles,
+                onLinkFolder = onPickFolderTree,
                 modifier = Modifier.weight(1f)
               )
             } else {
@@ -960,6 +972,7 @@ private fun AppHeaderSection(
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
+            .tvFocusHighlight(shape = CircleShape)
             .clickable(onClick = onMicTap)
             .testTag("header_voice_mic_button")
         ) {
@@ -996,6 +1009,7 @@ private fun AppHeaderSection(
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
+            .tvFocusHighlight(shape = CircleShape)
             .clickable(onClick = onOpenDonation)
             .semantics { contentDescription = donationCd }
             .testTag("header_donation_button")
@@ -1023,6 +1037,7 @@ private fun AppHeaderSection(
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
+            .tvFocusHighlight(shape = CircleShape)
             .clickable(onClick = onOpenPolicy)
             .testTag("header_policy_button")
         ) {
@@ -1068,7 +1083,7 @@ private fun AppHeaderSection(
               .background(palette.teal)
           )
           Text(
-            text = "$songCount song${if (songCount == 1) "" else "s"} loaded",
+            text = "$songCount song${if (songCount == 1) "" else "s"}",
             style = TextStyle(
               fontSize = if (isLandscape) 10.sp else 11.5.sp,
               lineHeight = if (isLandscape) 11.sp else 14.sp,
@@ -1305,6 +1320,7 @@ private fun MainTabPillItem(
         onBoundsMeasured(coords.positionInParent().x, coords.size.width.toFloat())
       }
       .clip(CircleShape)
+      .tvFocusHighlight(shape = CircleShape)
       .clickable(onClick = onClick)
       .testTag("main_tab_${tab.name.lowercase()}")
       .padding(vertical = if (isLandscape) 1.dp else 2.dp, horizontal = 2.dp),
@@ -1520,6 +1536,7 @@ private fun LibraryPagerContent(
   isLandscape: Boolean,
   viewModel: MusicPlayerViewModel,
   onPickAudioFiles: () -> Unit,
+  onLinkFolder: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val scrollStates = rememberLibraryScrollStates()
@@ -1583,6 +1600,7 @@ private fun LibraryPagerContent(
           val favoriteTracks by viewModel.favoriteTracks.collectAsStateWithLifecycle()
           val playlists by viewModel.playlists.collectAsStateWithLifecycle()
           val playlistCards by viewModel.playlistCards.collectAsStateWithLifecycle()
+          val folderGroups by viewModel.folderGroups.collectAsStateWithLifecycle()
           val subFilterTracks by viewModel.subFilterTracks.collectAsStateWithLifecycle()
 
           LibraryTabHost(
@@ -1597,6 +1615,7 @@ private fun LibraryPagerContent(
             artistGroups = emptyList(),
             albumGroups = emptyList(),
             genreGroups = emptyList(),
+            folderGroups = folderGroups,
             subFilterTracks = subFilterTracks,
             favorites = favorites,
             currentTrackId = activeTrackPlayback.first,
@@ -1622,7 +1641,8 @@ private fun LibraryPagerContent(
             onRemoveFromPlaylist = { pl, track -> viewModel.removeTrackFromPlaylist(pl, track) },
             onDeletePlaylist = { viewModel.deletePlaylist(it) },
             onShuffleAll = { viewModel.shuffleAllTracks() },
-            onPickAudioFiles = onPickAudioFiles
+            onPickAudioFiles = onPickAudioFiles,
+            onLinkFolder = onLinkFolder
           )
         }
 

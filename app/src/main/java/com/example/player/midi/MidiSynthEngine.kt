@@ -6,6 +6,7 @@ import android.media.AudioTrack
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import com.example.player.SpectrumAudioSink
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,10 +27,11 @@ import kotlin.math.tanh
 class MidiSynthEngine(
   private val onPositionChanged: (positionMs: Long, durationMs: Long) -> Unit,
   private val onIsPlayingChanged: (Boolean) -> Unit,
-  private val onCompleted: () -> Unit
+  private val onCompleted: () -> Unit,
+  private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
 ) {
 
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+  private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
 
   @Volatile private var song: MidiSong? = null
   @Volatile private var soundFont: SoundFontBank? = null
@@ -42,9 +44,16 @@ class MidiSynthEngine(
   @Volatile private var masterVolume: Float = 1.0f
   @Volatile private var playbackSpeed: Float = 1.0f
   @Volatile private var soundFontRevision: Int = 0
+  @Volatile private var seekRevision: Int = 0
 
   private var renderJob: Job? = null
   private val renderLock = Any()
+
+  internal class RenderCursorState(
+    var posFractionMs: Double,
+    var lastAppliedSeekRevision: Int,
+    var lastUiReportMs: Long = -1L
+  )
 
   private class ChannelState {
     var bankMsb = 0
@@ -132,6 +141,7 @@ class MidiSynthEngine(
       loadedMidiPath = if (parsed != null) filePath else null
       songDurationMs = parsed?.durationMs ?: 0L
       currentPosMs = 0L
+      seekRevision++
       resetSynthState()
     }
     onPositionChanged(0L, songDurationMs)
@@ -145,6 +155,7 @@ class MidiSynthEngine(
       loadedMidiPath = null
       songDurationMs = 0L
       currentPosMs = 0L
+      seekRevision++
       resetSynthState()
     }
   }
@@ -212,6 +223,7 @@ class MidiSynthEngine(
       }
       eventCursor = idx
       currentPosMs = clamped
+      seekRevision++
     }
     onPositionChanged(clamped, activeSong.durationMs)
   }
@@ -286,25 +298,34 @@ class MidiSynthEngine(
       val mixL = FloatArray(BLOCK_FRAMES)
       val mixR = FloatArray(BLOCK_FRAMES)
 
-      var posFractionMs = currentPosMs.toDouble()
+      val cursor = synchronized(renderLock) {
+        RenderCursorState(
+          posFractionMs = currentPosMs.toDouble(),
+          lastAppliedSeekRevision = seekRevision
+        )
+      }
       val blockMsBase = (BLOCK_FRAMES * 1000.0) / SAMPLE_RATE
-      var lastUiReportMs = -1L
       var smoothedGain = masterVolume.coerceIn(0f, 1f)
 
       try {
         track.play()
         while (isActive && isPlayingFlag) {
           val activeSong = song ?: break
-          val events = activeSong.events
-          val targetPosMs = posFractionMs.toLong()
+          val (didSeek, iterSeekRevision) = renderMixedBlockLocked(
+            cursor = cursor,
+            activeSong = activeSong,
+            mixL = mixL,
+            mixR = mixR,
+            frames = BLOCK_FRAMES
+          )
 
-          synchronized(renderLock) {
-            while (eventCursor < events.size && events[eventCursor].timeMs <= targetPosMs) {
-              applyChannelCommand(events[eventCursor].command, allowNotes = true)
-              eventCursor++
+          if (didSeek) {
+            runCatching {
+              track.pause()
+              track.flush()
+              track.play()
             }
-            mixBlock(mixL, mixR, BLOCK_FRAMES)
-            currentPosMs = targetPosMs.coerceIn(0L, activeSong.durationMs.coerceAtLeast(0L))
+            smoothedGain = masterVolume.coerceIn(0f, 1f)
           }
 
           val targetGain = masterVolume.coerceIn(0f, 1f)
@@ -321,25 +342,28 @@ class MidiSynthEngine(
           }
           smoothedGain = targetGain
 
+          if (seekRevision != iterSeekRevision) {
+            continue
+          }
+
           byteBuffer.position(0)
           byteBuffer.limit(pcmBytes.size)
           SpectrumAudioSink.handleBuffer(byteBuffer)
 
           track.write(pcmShorts, 0, pcmShorts.size)
 
-          posFractionMs += blockMsBase * playbackSpeed.toDouble()
-          val reportedNow = posFractionMs.toLong().coerceIn(0L, activeSong.durationMs.coerceAtLeast(0L))
-          if (reportedNow != lastUiReportMs) {
-            lastUiReportMs = reportedNow
-            onPositionChanged(reportedNow, activeSong.durationMs)
+          if (seekRevision != iterSeekRevision) {
+            continue
           }
 
-          val finishedSong = eventCursor >= events.size &&
-            reportedNow >= activeSong.durationMs &&
-            !hasAudibleActiveVoices()
+          val (reportedNow, finishedSong) = advanceCursorAfterBlock(
+            cursor = cursor,
+            activeSong = activeSong,
+            blockMs = blockMsBase * playbackSpeed.toDouble()
+          )
           if (finishedSong || (activeSong.durationMs > 0L && reportedNow >= activeSong.durationMs + 450L)) {
             isPlayingFlag = false
-            scope.launch(Dispatchers.Main.immediate) {
+            scope.launch(mainDispatcher) {
               SpectrumAudioSink.reset()
               onIsPlayingChanged(false)
               onCompleted()
@@ -355,6 +379,63 @@ class MidiSynthEngine(
         }
       }
     }
+  }
+
+  internal fun createCursorStateForTest(): RenderCursorState = synchronized(renderLock) {
+    RenderCursorState(
+      posFractionMs = currentPosMs.toDouble(),
+      lastAppliedSeekRevision = seekRevision
+    )
+  }
+
+  internal fun currentSeekRevisionForTest(): Int = seekRevision
+
+  internal fun renderMixedBlockLocked(
+    cursor: RenderCursorState,
+    activeSong: MidiSong,
+    mixL: FloatArray,
+    mixR: FloatArray,
+    frames: Int
+  ): Pair<Boolean, Int> {
+    val events = activeSong.events
+    var didSeek = false
+    val iterSeekRevision: Int
+    synchronized(renderLock) {
+      if (cursor.lastAppliedSeekRevision != seekRevision) {
+        cursor.lastAppliedSeekRevision = seekRevision
+        cursor.posFractionMs = currentPosMs.toDouble()
+        cursor.lastUiReportMs = -1L
+        didSeek = true
+      }
+      iterSeekRevision = cursor.lastAppliedSeekRevision
+      val targetPosMs = cursor.posFractionMs.toLong()
+      while (eventCursor < events.size && events[eventCursor].timeMs <= targetPosMs) {
+        applyChannelCommand(events[eventCursor].command, allowNotes = true)
+        eventCursor++
+      }
+      mixBlock(mixL, mixR, frames)
+      currentPosMs = targetPosMs.coerceIn(0L, activeSong.durationMs.coerceAtLeast(0L))
+    }
+    return didSeek to iterSeekRevision
+  }
+
+  internal fun advanceCursorAfterBlock(
+    cursor: RenderCursorState,
+    activeSong: MidiSong,
+    blockMs: Double
+  ): Pair<Long, Boolean> {
+    cursor.posFractionMs += blockMs
+    val reportedNow = cursor.posFractionMs.toLong().coerceIn(0L, activeSong.durationMs.coerceAtLeast(0L))
+    if (reportedNow != cursor.lastUiReportMs) {
+      cursor.lastUiReportMs = reportedNow
+      onPositionChanged(reportedNow, activeSong.durationMs)
+    }
+    val finishedSong = synchronized(renderLock) {
+      eventCursor >= activeSong.events.size &&
+        reportedNow >= activeSong.durationMs &&
+        !hasAudibleActiveVoices()
+    }
+    return reportedNow to finishedSong
   }
 
   private fun hasAudibleActiveVoices(): Boolean {

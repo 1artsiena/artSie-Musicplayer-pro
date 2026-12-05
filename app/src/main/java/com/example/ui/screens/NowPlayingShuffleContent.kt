@@ -69,6 +69,7 @@ import com.example.model.Track
 import com.example.ui.components.CoverArtImage
 import com.example.ui.components.formatMillis
 import com.example.ui.components.interactiveTap
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.FavoritePink
 import com.example.ui.theme.LocalAppSettings
 import com.example.ui.theme.LocalPlayerPalette
@@ -434,6 +435,7 @@ private fun DarkGlassActionChip(
     shadowElevation = 0.dp,
     modifier = modifier
       .clip(CircleShape)
+      .tvFocusHighlight(shape = CircleShape)
       .clickable(onClick = onClick)
   ) {
     Row(

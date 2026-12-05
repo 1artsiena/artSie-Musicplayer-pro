@@ -5,9 +5,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,6 +21,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -53,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.DateTrackGroup
+import com.example.model.FolderGroupSummary
 import com.example.model.MainTab
 import com.example.model.MediaGroupSummary
 import com.example.model.Playlist
@@ -88,6 +94,7 @@ import com.example.ui.components.CoverArtImage
 import com.example.ui.components.PillButton
 import com.example.ui.components.formatMillis
 import com.example.ui.components.interactiveTap
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.FavoritePink
 import com.example.ui.theme.LocalAppSettings
@@ -102,6 +109,8 @@ class LibraryScrollStates {
   val favoritesListState = LazyListState()
   val customPlaylistTracksState = LazyListState()
   val customPlaylistsGridState = LazyGridState()
+  val foldersListState = LazyListState()
+  val folderTracksState = LazyListState()
   val songsListState = LazyListState()
   val artistsGridState = LazyGridState()
   val artistsTracksState = LazyListState()
@@ -128,6 +137,7 @@ fun LibraryTabHost(
   artistGroups: List<MediaGroupSummary>,
   albumGroups: List<MediaGroupSummary>,
   genreGroups: List<MediaGroupSummary>,
+  folderGroups: List<FolderGroupSummary> = emptyList(),
   subFilterTracks: List<Track>,
   favorites: Set<String>,
   currentTrackId: String?,
@@ -154,6 +164,7 @@ fun LibraryTabHost(
   onDeletePlaylist: (String) -> Unit,
   onShuffleAll: () -> Unit,
   onPickAudioFiles: () -> Unit,
+  onLinkFolder: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val palette = LocalPlayerPalette.current
@@ -180,6 +191,7 @@ fun LibraryTabHost(
           favoriteTracks = favoriteTracks,
           playlists = playlists,
           playlistCards = playlistCards,
+          folderGroups = folderGroups,
           subFilterTracks = subFilterTracks,
           favorites = favorites,
           currentTrackId = currentTrackId,
@@ -198,7 +210,8 @@ fun LibraryTabHost(
           onCreatePlaylist = onCreatePlaylist,
           onRemoveFromPlaylist = onRemoveFromPlaylist,
           onDeletePlaylist = onDeletePlaylist,
-          onPickAudioFiles = onPickAudioFiles
+          onPickAudioFiles = onPickAudioFiles,
+          onLinkFolder = onLinkFolder
         )
 
         MainTab.SONGS -> SongsTabContent(
@@ -298,6 +311,7 @@ private fun PlaylistsTabContent(
   favoriteTracks: List<Track>,
   playlists: List<Playlist>,
   playlistCards: List<PlaylistCardSummary>,
+  folderGroups: List<FolderGroupSummary>,
   subFilterTracks: List<Track>,
   favorites: Set<String>,
   currentTrackId: String?,
@@ -316,9 +330,19 @@ private fun PlaylistsTabContent(
   onCreatePlaylist: (String) -> Unit,
   onRemoveFromPlaylist: (Playlist, Track) -> Unit,
   onDeletePlaylist: (String) -> Unit,
-  onPickAudioFiles: () -> Unit
+  onPickAudioFiles: () -> Unit,
+  onLinkFolder: () -> Unit
 ) {
   val palette = LocalPlayerPalette.current
+  val subTabScrollState = rememberScrollState()
+
+  LaunchedEffect(subTab) {
+    when (subTab) {
+      PlaylistSubTab.LAST_ADDED -> subTabScrollState.animateScrollTo(0)
+      PlaylistSubTab.FOLDERS -> subTabScrollState.animateScrollTo(subTabScrollState.maxValue)
+      else -> Unit
+    }
+  }
 
   Column(
     modifier = Modifier
@@ -326,74 +350,88 @@ private fun PlaylistsTabContent(
       .padding(horizontal = 12.dp, vertical = if (isLandscape) 8.dp else 12.dp),
     verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 12.dp)
   ) {
-    // Sub-Tab Pill Bar (Last added / Favorite ❤️ / Playlists) — 45% shorter in landscape
+    // Sub-Tab Pill Bar (Last added / Favorite ❤️ / Playlists / Folder)
     Surface(
       shape = CircleShape,
       color = palette.glassTileSurface,
       border = BorderStroke(1.dp, palette.glassBorder),
       modifier = Modifier.fillMaxWidth()
     ) {
-      Row(
+      BoxWithConstraints(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(if (isLandscape) 2.dp else 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 2.dp else 4.dp)
+          .padding(if (isLandscape) 2.dp else 3.dp)
       ) {
-        PlaylistSubTab.entries.forEach { tabItem ->
-          val active = subTab == tabItem
-          val count = when (tabItem) {
-            PlaylistSubTab.LAST_ADDED -> recentTracks.size
-            PlaylistSubTab.FAVORITES -> favoriteTracks.size
-            PlaylistSubTab.CUSTOM -> playlists.size
-          }
-          Box(
-            modifier = Modifier
-              .weight(1f)
-              .clip(CircleShape)
-              .background(if (active) palette.accent else Color.Transparent)
-              .interactiveTap { onSelectSubTab(tabItem) }
-              .testTag("subtab_${tabItem.name.lowercase()}")
-              .padding(vertical = if (isLandscape) 2.5.dp else 8.dp, horizontal = 4.dp),
-            contentAlignment = Alignment.Center
+        val barWidth = maxWidth
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(subTabScrollState)
+        ) {
+          Row(
+            modifier = Modifier.widthIn(min = barWidth),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 3.dp else 5.dp)
-            ) {
-              Text(
-                text = tabItem.title,
-                style = TextStyle(
-                  fontSize = if (isLandscape) 10.5.sp else 12.sp,
-                  lineHeight = if (isLandscape) 12.sp else 15.sp,
-                  fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                  color = if (active) palette.onAccent else palette.muted,
-                  platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-              )
+            PlaylistSubTab.entries.forEach { tabItem ->
+              val active = subTab == tabItem
+              val count = when (tabItem) {
+                PlaylistSubTab.LAST_ADDED -> recentTracks.size
+                PlaylistSubTab.FAVORITES -> favoriteTracks.size
+                PlaylistSubTab.CUSTOM -> playlists.size
+                PlaylistSubTab.FOLDERS -> folderGroups.size
+              }
               Box(
                 modifier = Modifier
                   .clip(CircleShape)
-                  .background(
-                    if (active) Color.White.copy(alpha = 0.26f)
-                    else palette.muted.copy(alpha = 0.14f)
-                  )
+                  .background(if (active) palette.accent else Color.Transparent)
+                  .interactiveTap(focusShape = CircleShape) { onSelectSubTab(tabItem) }
+                  .testTag("subtab_${tabItem.name.lowercase()}")
                   .padding(
-                    horizontal = if (isLandscape) 5.dp else 6.dp,
-                    vertical = if (isLandscape) 0.5.dp else 1.dp
-                  )
+                    vertical = if (isLandscape) 3.dp else 7.dp,
+                    horizontal = if (isLandscape) 7.dp else 8.dp
+                  ),
+                contentAlignment = Alignment.Center
               ) {
-                Text(
-                  text = "$count",
-                  style = TextStyle(
-                    fontSize = if (isLandscape) 9.sp else 10.sp,
-                    lineHeight = if (isLandscape) 10.sp else 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (active) palette.onAccent else palette.muted,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 3.dp else 4.dp)
+                ) {
+                  Text(
+                    text = tabItem.title,
+                    style = TextStyle(
+                      fontSize = if (isLandscape) 10.sp else 11.sp,
+                      lineHeight = if (isLandscape) 11.5.sp else 13.5.sp,
+                      fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                      color = if (active) palette.onAccent else palette.muted,
+                      platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    maxLines = 1
                   )
-                )
+                  Box(
+                    modifier = Modifier
+                      .clip(CircleShape)
+                      .background(
+                        if (active) Color.White.copy(alpha = 0.26f)
+                        else palette.muted.copy(alpha = 0.14f)
+                      )
+                      .padding(
+                        horizontal = if (isLandscape) 4.dp else 5.dp,
+                        vertical = if (isLandscape) 0.5.dp else 1.dp
+                      )
+                  ) {
+                    Text(
+                      text = "$count",
+                      style = TextStyle(
+                        fontSize = if (isLandscape) 8.5.sp else 9.5.sp,
+                        lineHeight = if (isLandscape) 10.sp else 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (active) palette.onAccent else palette.muted,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                      )
+                    )
+                  }
+                }
               }
             }
           }
@@ -722,6 +760,232 @@ private fun PlaylistsTabContent(
           }
         }
       }
+
+      PlaylistSubTab.FOLDERS -> {
+        val activeFolderPath = if (subFilter?.type == "folder") subFilter.value else null
+        if (activeFolderPath != null) {
+          val folderTracks = subFilterTracks
+          val folderDisplay = activeFolderPath.substringAfterLast('/').ifBlank { activeFolderPath }
+          val folderParent = if (activeFolderPath.contains('/')) activeFolderPath.substringBeforeLast('/') else ""
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.weight(1f)
+            ) {
+              PillButton(
+                onClick = onClearSubFilter,
+                modifier = Modifier.testTag("folder_back_button")
+              ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Back", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+              }
+              Column {
+                Text(
+                  text = folderDisplay,
+                  fontSize = 16.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = palette.text,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                  text = if (folderParent.isNotBlank()) {
+                    "$folderParent • ${folderTracks.size} song${if (folderTracks.size == 1) "" else "s"}"
+                  } else {
+                    "${folderTracks.size} song${if (folderTracks.size == 1) "" else "s"}"
+                  },
+                  fontSize = 11.sp,
+                  color = palette.muted,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+              }
+            }
+            if (folderTracks.isNotEmpty()) {
+              PillButton(
+                onClick = { onPlayTrack(folderTracks.first(), folderTracks) },
+                primary = true,
+                modifier = Modifier.testTag("play_folder_button")
+              ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("Play All", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+              }
+            }
+          }
+
+          if (folderTracks.isEmpty()) {
+            DashedEmptyState(
+              icon = AppIcons.FolderOpen,
+              title = "Folder is Empty",
+              subtitle = "No audio files are currently in this folder.",
+              actionLabel = null,
+              onAction = {},
+              modifier = Modifier.weight(1f)
+            )
+          } else {
+            LazyColumn(
+              state = scrollStates.folderTracksState,
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+              contentPadding = PaddingValues(bottom = 12.dp)
+            ) {
+              items(
+                items = folderTracks,
+                key = { t -> "fld_${activeFolderPath}_${t.id}" },
+                contentType = { _ -> "track_row" }
+              ) { track ->
+                TrackRow(
+                  track = track,
+                  isActive = track.id == currentTrackId,
+                  isPlaying = isPlaying && track.id == currentTrackId,
+                  isFavorite = favorites.contains(track.signature),
+                  onClick = { onPlayTrack(track, folderTracks) },
+                  onToggleFavorite = { onToggleFavorite(track) },
+                  onEdit = { onEditTrack(track) },
+                  onAddToPlaylist = { onPickPlaylistForTrack(track) }
+                )
+              }
+            }
+          }
+        } else {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              Text(
+                text = "Folder",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.text
+              )
+              CountBadgePill(text = "${folderGroups.size} folder${if (folderGroups.size == 1) "" else "s"}")
+            }
+            PillButton(
+              onClick = onLinkFolder,
+              primary = true,
+              modifier = Modifier.testTag("folder_link_button")
+            ) {
+              Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(3.dp))
+              Text("Link Folder", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+          }
+
+          if (folderGroups.isEmpty()) {
+            DashedEmptyState(
+              icon = AppIcons.FolderOpen,
+              title = "No Song Folders Detected",
+              subtitle = "Sync device audio or link a music folder to browse detected song folders here.",
+              actionLabel = "Link Folder",
+              onAction = onLinkFolder,
+              modifier = Modifier.weight(1f)
+            )
+          } else {
+            LazyColumn(
+              state = scrollStates.foldersListState,
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+              contentPadding = PaddingValues(bottom = 12.dp)
+            ) {
+              items(
+                items = folderGroups,
+                key = { g -> "folder_group_${g.pathKey}" },
+                contentType = { _ -> "folder_row" }
+              ) { group ->
+                FolderRowCard(
+                  group = group,
+                  onClick = { onOpenSubFilter("folder", group.pathKey) }
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun FolderRowCard(
+  group: FolderGroupSummary,
+  onClick: () -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val settings = LocalAppSettings.current
+  val radius = (settings.cornerRadiusDp * 0.72f).coerceAtLeast(6f).dp
+
+  Surface(
+    shape = RoundedCornerShape(radius),
+    color = palette.glassTileSurface,
+    border = BorderStroke(1.dp, palette.glassBorder),
+    shadowElevation = 0.dp,
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(radius))
+      .interactiveTap(onClick = onClick)
+      .testTag("folder_row_${group.displayName.lowercase().replace(" ", "_")}")
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 10.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Box(
+        modifier = Modifier
+          .size(44.dp)
+          .clip(RoundedCornerShape((radius * 0.65f).coerceAtLeast(6.dp)))
+          .background(palette.accentSoft)
+          .border(1.dp, palette.accent.copy(alpha = 0.24f), RoundedCornerShape((radius * 0.65f).coerceAtLeast(6.dp))),
+        contentAlignment = Alignment.Center
+      ) {
+        Icon(
+          imageVector = AppIcons.Folder,
+          contentDescription = null,
+          tint = palette.accent,
+          modifier = Modifier.size(22.dp)
+        )
+      }
+
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+      ) {
+        Text(
+          text = group.displayName,
+          fontSize = 14.sp,
+          fontWeight = FontWeight.Bold,
+          color = palette.text,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+        Text(
+          text = if (group.parentPath.isNotBlank()) {
+            "${group.parentPath} • ${group.count} song${if (group.count == 1) "" else "s"}"
+          } else {
+            "${group.count} song${if (group.count == 1) "" else "s"}"
+          },
+          fontSize = 11.sp,
+          color = palette.muted,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+      }
+
+      CountBadgePill(text = "${group.count}")
     }
   }
 }
@@ -1216,6 +1480,7 @@ fun TrackRow(
             modifier = Modifier
               .size(26.dp)
               .clip(CircleShape)
+              .tvFocusHighlight(shape = CircleShape)
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(bounded = false, radius = 16.dp),
@@ -1241,6 +1506,7 @@ fun TrackRow(
             modifier = Modifier
               .size(26.dp)
               .clip(CircleShape)
+              .tvFocusHighlight(shape = CircleShape)
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(bounded = false, radius = 16.dp),
@@ -1260,6 +1526,7 @@ fun TrackRow(
             modifier = Modifier
               .size(26.dp)
               .clip(CircleShape)
+              .tvFocusHighlight(shape = CircleShape)
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(bounded = false, radius = 16.dp),

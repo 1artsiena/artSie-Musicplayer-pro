@@ -19,6 +19,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,6 +28,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -38,6 +46,7 @@ import com.example.data.local.LocalLibraryRepository
 import com.example.data.local.TrackExportDraft
 import com.example.model.AttachedMidi
 import com.example.model.PlayerSheetTab
+import com.example.ui.components.isTvDevice
 import com.example.ui.screens.MainShellScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.MusicPlayerViewModel
@@ -63,9 +72,11 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      splashScreen.setOnExitAnimationListener { splashScreenView ->
-        splashScreenView.remove()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isTvDevice(this)) {
+      runCatching {
+        splashScreen.setOnExitAnimationListener { splashScreenView ->
+          splashScreenView.remove()
+        }
       }
     }
     enableEdgeToEdge()
@@ -76,11 +87,18 @@ class MainActivity : ComponentActivity() {
     setContent {
       val viewModel: MusicPlayerViewModel = viewModel()
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+      val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
       val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
       val themeConfig by viewModel.themeConfig.collectAsStateWithLifecycle()
       val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
       val context = LocalContext.current
       val lifecycleOwner = LocalLifecycleOwner.current
+
+      fun safeLaunch(unavailableMsg: String, block: () -> Unit) {
+        runCatching(block).onFailure {
+          viewModel.showToast(unavailableMsg)
+        }
+      }
 
       var pendingLrcCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
       var pendingMidiCallback by remember { mutableStateOf<((AttachedMidi) -> Unit)?>(null) }
@@ -269,15 +287,19 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.RECORD_AUDIO
           ) -> {
             viewModel.showToast("Enable Microphone permission in Settings for voice commands")
-            val intent = Intent(
-              Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-              Uri.fromParts("package", packageName, null)
-            )
-            startActivity(intent)
+            safeLaunch("App Settings screen unavailable on this device") {
+              val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null)
+              )
+              startActivity(intent)
+            }
           }
           else -> {
             pendingOneShotMic = true
-            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            safeLaunch("Microphone permission prompt unavailable on this device") {
+              recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
           }
         }
       }
@@ -362,63 +384,122 @@ class MainActivity : ComponentActivity() {
         themeConfig = themeConfig,
         appSettings = appSettings
       ) {
-        MainShellScreen(
-          viewModel = viewModel,
-          onPickAudioFiles = {
-            audioFilesLauncher.launch(arrayOf("audio/*"))
-          },
-          onPickFolderTree = {
-            folderTreeLauncher.launch(null)
-          },
-          onRequestAudioPermission = requestAudioAccess,
-          onPickLrcFile = { onLoadedIntoEditor ->
-            pendingLrcCallback = onLoadedIntoEditor
-            lrcFileLauncher.launch(arrayOf("text/*", "application/octet-stream", "*/*"))
-          },
-          onPickMidiFile = { onPrepared ->
-            pendingMidiCallback = onPrepared
-            midiFileLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/octet-stream", "*/*"))
-          },
-          onPickSoundFont = {
-            soundFontLauncher.launch(arrayOf("application/octet-stream", "*/*"))
-          },
-          onPickLyricsFont = {
-            lyricsFontLauncher.launch(
-              arrayOf(
-                "font/ttf",
-                "font/otf",
-                "application/x-font-ttf",
-                "application/x-font-opentype",
-                "application/font-sfnt",
-                "application/octet-stream",
-                "*/*"
-              )
-            )
-          },
-          onExportTrackCopy = { draft ->
-            pendingExportDraft = draft
-            val suggestion = viewModel.buildExportSuggestion(draft)
-            exportCopyLauncher.launch(suggestion.mimeType to suggestion.suggestedFileName)
-          },
-          onPickWallpaperImage = {
-            wallpaperPickerLauncher.launch(arrayOf("image/*"))
-          },
-          onPickFallbackCoverImage = {
-            fallbackCoverPickerLauncher.launch(
-              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-            )
-          },
-          onPickBgVideo = {
-            bgVideoPickerLauncher.launch(arrayOf("video/*"))
-          },
-          onMicTap = {
-            if (voiceState.mode == VoiceListeningMode.ONE_SHOT) {
-              viewModel.cancelVoiceListening()
-            } else {
-              requestMicForCommand()
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { keyEvent ->
+              if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+              when (keyEvent.key) {
+                Key.MediaPlayPause -> {
+                  viewModel.togglePlayPause()
+                  true
+                }
+                Key.MediaPlay -> {
+                  if (!playbackState.isPlaying) viewModel.togglePlayPause()
+                  true
+                }
+                Key.MediaPause, Key.MediaStop -> {
+                  if (playbackState.isPlaying) viewModel.togglePlayPause()
+                  true
+                }
+                Key.MediaNext -> {
+                  viewModel.playNext()
+                  true
+                }
+                Key.MediaPrevious -> {
+                  viewModel.playPrev()
+                  true
+                }
+                Key.MediaFastForward -> {
+                  viewModel.seekBy(10_000L)
+                  true
+                }
+                Key.MediaRewind -> {
+                  viewModel.seekBy(-10_000L)
+                  true
+                }
+                else -> false
+              }
             }
-          }
-        )
+        ) {
+          MainShellScreen(
+            viewModel = viewModel,
+            onPickAudioFiles = {
+              safeLaunch("File picker unavailable on this device — use Auto-Scan instead") {
+                audioFilesLauncher.launch(arrayOf("audio/*"))
+              }
+            },
+            onPickFolderTree = {
+              safeLaunch("Folder picker unavailable on this device — use Auto-Scan instead") {
+                folderTreeLauncher.launch(null)
+              }
+            },
+            onRequestAudioPermission = requestAudioAccess,
+            onPickLrcFile = { onLoadedIntoEditor ->
+              pendingLrcCallback = onLoadedIntoEditor
+              safeLaunch("File picker unavailable on this device") {
+                lrcFileLauncher.launch(arrayOf("text/*", "application/octet-stream", "*/*"))
+              }
+            },
+            onPickMidiFile = { onPrepared ->
+              pendingMidiCallback = onPrepared
+              safeLaunch("File picker unavailable on this device") {
+                midiFileLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/octet-stream", "*/*"))
+              }
+            },
+            onPickSoundFont = {
+              safeLaunch("File picker unavailable on this device") {
+                soundFontLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+              }
+            },
+            onPickLyricsFont = {
+              safeLaunch("File picker unavailable on this device") {
+                lyricsFontLauncher.launch(
+                  arrayOf(
+                    "font/ttf",
+                    "font/otf",
+                    "application/x-font-ttf",
+                    "application/x-font-opentype",
+                    "application/font-sfnt",
+                    "application/octet-stream",
+                    "*/*"
+                  )
+                )
+              }
+            },
+            onExportTrackCopy = { draft ->
+              pendingExportDraft = draft
+              val suggestion = viewModel.buildExportSuggestion(draft)
+              safeLaunch("Save dialog unavailable on this device") {
+                exportCopyLauncher.launch(suggestion.mimeType to suggestion.suggestedFileName)
+              }
+            },
+            onPickWallpaperImage = {
+              safeLaunch("Image picker unavailable on this device") {
+                wallpaperPickerLauncher.launch(arrayOf("image/*"))
+              }
+            },
+            onPickFallbackCoverImage = {
+              safeLaunch("Photo picker unavailable on this device") {
+                fallbackCoverPickerLauncher.launch(
+                  PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+              }
+            },
+            onPickBgVideo = {
+              safeLaunch("Video picker unavailable on this device") {
+                bgVideoPickerLauncher.launch(arrayOf("video/*"))
+              }
+            },
+            onMicTap = {
+              if (voiceState.mode == VoiceListeningMode.ONE_SHOT) {
+                viewModel.cancelVoiceListening()
+              } else {
+                requestMicForCommand()
+              }
+            }
+          )
+        }
       }
     }
   }

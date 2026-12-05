@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     CustomMidiEntity::class,
     LinkedFolderEntity::class
   ],
-  version = 3,
+  version = 4,
   exportSchema = false
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -53,6 +53,12 @@ abstract class MusicDatabase : RoomDatabase() {
       }
     }
 
+    private val MIGRATION_3_4 = object : Migration(3, 4) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `tracks` ADD COLUMN `folderPath` TEXT NOT NULL DEFAULT ''")
+      }
+    }
+
     fun getInstance(context: Context): MusicDatabase {
       return INSTANCE ?: synchronized(this) {
         INSTANCE ?: Room.databaseBuilder(
@@ -61,7 +67,7 @@ abstract class MusicDatabase : RoomDatabase() {
           "music_player_pro.db"
         )
           .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-          .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+          .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
           .fallbackToDestructiveMigration(dropAllTables = true)
           .build()
           .also { INSTANCE = it }

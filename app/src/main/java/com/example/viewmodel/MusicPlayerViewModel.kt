@@ -73,6 +73,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.Immutable
 import com.example.model.DateTrackGroup
+import com.example.model.FolderGroupSummary
 import com.example.model.MediaGroupSummary
 import com.example.model.PlaylistCardSummary
 import java.io.File
@@ -283,17 +284,30 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     .flowOn(Dispatchers.Default)
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+  val folderGroups: StateFlow<List<FolderGroupSummary>> = combine(
+    tracks,
+    linkedFolders
+  ) { list, folders ->
+    computeFolderGroups(list, folders)
+  }.flowOn(Dispatchers.Default)
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
   val subFilterTracks: StateFlow<List<Track>> = combine(
     tracks,
     tracksBySignature,
     playlists,
+    linkedFolders,
     uiState.map { it.subFilter }.distinctUntilChanged()
-  ) { list, bySig, allPlaylists, sub ->
+  ) { list, bySig, allPlaylists, folders, sub ->
     if (sub == null) return@combine emptyList()
     when (sub.type) {
       "playlist" -> {
         val pl = allPlaylists.find { it.id == sub.value } ?: return@combine emptyList()
         pl.trackSignatures.mapNotNull { bySig[it] }
+      }
+      "folder" -> {
+        val folderNamesById = folders.associate { it.id to it.name }
+        list.filter { resolveTrackFolderKey(it, folderNamesById) == sub.value }
       }
       "artist" -> list.filter { it.artist.ifBlank { "Unknown Artist" }.equals(sub.value, ignoreCase = true) }
       "album" -> list.filter { it.album.ifBlank { "Single / Unknown" }.equals(sub.value, ignoreCase = true) }
@@ -531,6 +545,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
       latestAutoScanEnabled = s.mediaStoreAutoScanEnabled
       repository.tracksFlow.first()
+      launch(Dispatchers.IO) {
+        runCatching { repository.backfillMissingFolderPathsIfNeeded() }
+      }
       val hasPerm = LocalLibraryRepository.hasAudioReadPermission(getApplication())
       _uiState.update { it.copy(isInitialDataReady = true) }
       if (!_uiState.value.isSplashVisible) {
@@ -2042,5 +2059,49 @@ private inline fun computeMediaGroups(
         artworkPath = arts[name]
       )
     }
+}
+
+internal fun resolveTrackFolderKey(
+  track: Track,
+  linkedFolderNamesById: Map<String, String>
+): String {
+  val explicit = track.folderPath.trim().trim('/')
+  if (explicit.isNotEmpty()) return explicit
+  val fid = track.folderId
+  if (!fid.isNullOrBlank()) {
+    if (fid == LocalLibraryRepository.MEDIASTORE_SOURCE_ID) return "Device Audio"
+    return linkedFolderNamesById[fid]?.takeIf { it.isNotBlank() } ?: "Linked Folder"
+  }
+  return "Imported Audio"
+}
+
+internal fun computeFolderGroups(
+  tracks: List<Track>,
+  linkedFolders: List<LinkedFolder>
+): List<FolderGroupSummary> {
+  if (tracks.isEmpty()) return emptyList()
+  val folderNamesById = linkedFolders.associate { it.id to it.name }
+  val counts = HashMap<String, Int>()
+  val arts = HashMap<String, String?>()
+  for (t in tracks) {
+    val key = resolveTrackFolderKey(t, folderNamesById)
+    counts[key] = (counts[key] ?: 0) + 1
+    if (arts[key] == null && !t.artworkPath.isNullOrBlank()) {
+      arts[key] = t.artworkPath
+    }
+  }
+  return counts.keys
+    .map { key ->
+      val displayName = key.substringAfterLast('/').ifBlank { key }
+      val parentPath = if (key.contains('/')) key.substringBeforeLast('/') else ""
+      FolderGroupSummary(
+        pathKey = key,
+        displayName = displayName,
+        parentPath = parentPath,
+        count = counts[key] ?: 0,
+        artworkPath = arts[key]
+      )
+    }
+    .sortedWith(compareBy<FolderGroupSummary> { it.displayName.lowercase() }.thenBy { it.pathKey.lowercase() })
 }
 

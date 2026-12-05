@@ -66,6 +66,7 @@ import com.example.model.Track
 import com.example.player.PlaybackUiState
 import com.example.ui.components.CoverArtImage
 import com.example.ui.components.interactiveTap
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.voice.VoiceListeningMode
 import com.example.voice.VoiceUiState
@@ -247,6 +248,7 @@ fun MiniPlayerBar(
           modifier = Modifier
             .weight(1f)
             .clip(RoundedCornerShape(12.dp))
+            .tvFocusHighlight(shape = RoundedCornerShape(12.dp))
             .clickable(onClick = onExpandFullScreen)
             .padding(vertical = 2.dp)
             .testTag("mini_player_expand_area"),

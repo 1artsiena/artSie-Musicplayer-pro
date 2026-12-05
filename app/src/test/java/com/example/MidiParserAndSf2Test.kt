@@ -3,7 +3,9 @@ package com.example
 import com.example.data.local.MetadataExtractor
 import com.example.player.midi.MidiCommand
 import com.example.player.midi.MidiParser
+import com.example.player.midi.MidiSynthEngine
 import com.example.player.midi.SoundFontBank
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -11,6 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 class MidiParserAndSf2Test {
 
@@ -326,5 +329,85 @@ class MidiParserAndSf2Test {
     val parsed = MetadataExtractor.parseLyricsLines(lrc, 30f)
     assertEquals(1, parsed.size)
     assertEquals("Paano na ako", parsed[0].text)
+  }
+
+  @Test
+  fun midiSynthRenderCursorSynchronizesAcrossForwardBackwardAndInFlightSeeks() {
+    // 480 TPQN, default 120 BPM (500ms / quarter). Total duration = 4000ms.
+    val track = ByteArrayOutputStream().apply {
+      write(vlq(0))
+      write(byteArrayOf(0xC0.toByte(), 0x05))
+      write(vlq(0))
+      write(byteArrayOf(0x90.toByte(), 60, 100))
+      write(vlq(480)) // 500ms
+      write(byteArrayOf(0x80.toByte(), 60, 0))
+      write(vlq(1440)) // 2000ms
+      write(byteArrayOf(0x90.toByte(), 64, 110))
+      write(vlq(1920)) // 4000ms
+      write(byteArrayOf(0x80.toByte(), 64, 0))
+      write(vlq(0))
+      write(byteArrayOf(0xFF.toByte(), 0x2F, 0x00))
+    }.toByteArray()
+
+    val midiBytes = ByteArrayOutputStream().apply {
+      write("MThd".toByteArray(Charsets.US_ASCII))
+      write(int32Be(6))
+      write(int16Be(0))
+      write(int16Be(1))
+      write(int16Be(480))
+      write(buildTrackChunk(track))
+    }.toByteArray()
+
+    val tmpFile = File.createTempFile("seek_test_", ".mid")
+    try {
+      tmpFile.writeBytes(midiBytes)
+      val parsedSong = MidiParser.parseFile(tmpFile)!!
+      val reportedPositions = ArrayList<Long>()
+      val engine = MidiSynthEngine(
+        onPositionChanged = { pos, _ -> reportedPositions.add(pos) },
+        onIsPlayingChanged = {},
+        onCompleted = {},
+        mainDispatcher = Dispatchers.Unconfined
+      )
+
+      val duration = engine.loadMidi(tmpFile.absolutePath)
+      assertEquals(4000L, duration)
+
+      val cursor = engine.createCursorStateForTest()
+      val mixL = FloatArray(512)
+      val mixR = FloatArray(512)
+
+      // Advance one block from 0ms
+      val (seek0, rev0) = engine.renderMixedBlockLocked(cursor, parsedSong, mixL, mixR, 512)
+      assertFalse(seek0)
+      assertEquals(rev0, engine.currentSeekRevisionForTest())
+      engine.advanceCursorAfterBlock(cursor, parsedSong, 12.0)
+      assertEquals(12L, cursor.posFractionMs.toLong())
+
+      // Seek forward to 2500ms while render loop cursor is at ~12ms
+      engine.seekTo(2500L)
+      assertEquals(2500L, engine.currentPositionMs())
+      val (seek1, rev1) = engine.renderMixedBlockLocked(cursor, parsedSong, mixL, mixR, 512)
+      assertTrue(seek1)
+      assertEquals(2500L, engine.currentPositionMs())
+      assertEquals(2500L, cursor.posFractionMs.toLong())
+      engine.advanceCursorAfterBlock(cursor, parsedSong, 12.0)
+      assertEquals(2512L, cursor.posFractionMs.toLong())
+      assertEquals(2512L, reportedPositions.last())
+
+      // Simulate an in-flight block rendered at 2512ms before a backward seek to 600ms
+      val (_, staleRev) = engine.renderMixedBlockLocked(cursor, parsedSong, mixL, mixR, 512)
+      engine.seekTo(600L)
+      assertTrue(engine.currentSeekRevisionForTest() != staleRev)
+      // Stale block is discarded; next iteration detects seekRevision mismatch and syncs to 600ms
+      val (seek2, _) = engine.renderMixedBlockLocked(cursor, parsedSong, mixL, mixR, 512)
+      assertTrue(seek2)
+      assertEquals(600L, engine.currentPositionMs())
+      assertEquals(600L, cursor.posFractionMs.toLong())
+
+      engine.release()
+    } finally {
+      tmpFile.delete()
+    }
   }
 }
