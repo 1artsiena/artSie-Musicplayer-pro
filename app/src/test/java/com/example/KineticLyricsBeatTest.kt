@@ -2,6 +2,7 @@ package com.example
 
 import com.example.model.ClassicLineEffect
 import com.example.model.DuetPart
+import com.example.model.KineticWordSizeTier
 import com.example.model.LyricLine
 import com.example.model.LyricsAnimStyle
 import com.example.model.LyricsFontOption
@@ -32,6 +33,9 @@ class KineticLyricsBeatTest {
     assertEquals(ClassicLineEffect.SPOTLIGHT_SCALE, defaults.classicEffect)
     assertTrue(defaults.kineticAllCaps)
     assertEquals(0.55f, defaults.kineticSpotlightClearScale, 0.001f)
+    assertEquals(16f, defaults.kineticSmallSizeSp, 0.001f)
+    assertEquals(2.0f, defaults.kineticMediumScale, 0.001f)
+    assertEquals(3.0f, defaults.kineticLargeScale, 0.001f)
 
     val themeDefaults = ThemeConfig()
     assertEquals(0f, themeDefaults.bgBlurDp, 0.001f)
@@ -70,11 +74,12 @@ class KineticLyricsBeatTest {
       )
     )
 
-    val beats5 = buildKineticBeats(line5)
+    val beats5 = buildKineticBeats(line5, lineIndex = 0)
     assertEquals(2, beats5.size)
     assertEquals(listOf("Who", "made", "incompetence"), beats5[0].words.map { it.text })
-    assertEquals(2, beats5[0].focalIndex)
+    assertTrue(beats5[0].focalIndex in 0..2)
     assertEquals(listOf("a", "prerequisite"), beats5[1].words.map { it.text })
+    assertEquals(1, beats5[1].focalIndex)
 
     val line6 = LyricLine(
       timeSec = 30f,
@@ -82,10 +87,24 @@ class KineticLyricsBeatTest {
       text = "One two three four five six",
       part = DuetPart.CENTER
     )
-    val beats6 = buildKineticBeats(line6)
+    val beats6 = buildKineticBeats(line6, lineIndex = 1)
     assertEquals(2, beats6.size)
     assertEquals(3, beats6[0].words.size)
     assertEquals(3, beats6[1].words.size)
+    assertEquals(
+      setOf(KineticWordSizeTier.SMALL, KineticWordSizeTier.MEDIUM, KineticWordSizeTier.LARGE),
+      beats6[0].wordTiers.toSet()
+    )
+    assertEquals(
+      setOf(KineticWordSizeTier.SMALL, KineticWordSizeTier.MEDIUM, KineticWordSizeTier.LARGE),
+      beats6[1].wordTiers.toSet()
+    )
+    assertNotEquals(beats6[0].focalIndex, beats6[1].focalIndex)
+
+    val variedFocalSlots = (0..5).flatMap { li ->
+      buildKineticBeats(line6, lineIndex = li).map { it.focalIndex }
+    }.toSet()
+    assertTrue("Expected oversized focal word to vary across top/mid/bottom", variedFocalSlots.size >= 2)
   }
 
   @Test

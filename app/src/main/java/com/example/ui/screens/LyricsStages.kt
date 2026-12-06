@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.ClassicLineEffect
+import com.example.model.KineticWordSizeTier
 import com.example.model.LyricLine
 import com.example.model.LyricsSettings
 import com.example.model.WordTiming
@@ -83,7 +84,8 @@ data class KineticBeat(
   val words: List<WordTiming>,
   val startSec: Float,
   val endSec: Float,
-  val focalIndex: Int
+  val focalIndex: Int,
+  val wordTiers: List<KineticWordSizeTier> = emptyList()
 )
 
 private val KINETIC_FILLER_WORDS = setOf(
@@ -129,46 +131,83 @@ private fun isKineticFiller(raw: String): Boolean {
   return clean.isEmpty() || clean in KINETIC_FILLER_WORDS
 }
 
-fun buildKineticBeats(line: LyricLine): List<KineticBeat> {
+private val KINETIC_3_TIER_PERMUTATIONS = listOf(
+  listOf(KineticWordSizeTier.LARGE, KineticWordSizeTier.SMALL, KineticWordSizeTier.MEDIUM),
+  listOf(KineticWordSizeTier.MEDIUM, KineticWordSizeTier.LARGE, KineticWordSizeTier.SMALL),
+  listOf(KineticWordSizeTier.SMALL, KineticWordSizeTier.MEDIUM, KineticWordSizeTier.LARGE),
+  listOf(KineticWordSizeTier.LARGE, KineticWordSizeTier.MEDIUM, KineticWordSizeTier.SMALL),
+  listOf(KineticWordSizeTier.SMALL, KineticWordSizeTier.LARGE, KineticWordSizeTier.MEDIUM),
+  listOf(KineticWordSizeTier.MEDIUM, KineticWordSizeTier.SMALL, KineticWordSizeTier.LARGE)
+)
+
+private val KINETIC_2_TIER_PERMUTATIONS = listOf(
+  listOf(KineticWordSizeTier.LARGE, KineticWordSizeTier.SMALL),
+  listOf(KineticWordSizeTier.SMALL, KineticWordSizeTier.LARGE),
+  listOf(KineticWordSizeTier.LARGE, KineticWordSizeTier.MEDIUM),
+  listOf(KineticWordSizeTier.MEDIUM, KineticWordSizeTier.LARGE)
+)
+
+fun buildKineticBeats(line: LyricLine, lineIndex: Int = 0): List<KineticBeat> {
   val tokens = normalizeKineticTokens(line)
   if (tokens.isEmpty()) return emptyList()
 
   val beats = mutableListOf<KineticBeat>()
   var idx = 0
+  var beatIndex = 0
+  var previousLargeIndex = -1
   while (idx < tokens.size) {
     val endIdx = (idx + 3).coerceAtMost(tokens.size)
     val group = tokens.subList(idx, endIdx).toList()
     idx = endIdx
 
-    val focalIndex = selectKineticFocalIndex(group)
+    val tiers = selectKineticWordTiers(
+      group = group,
+      lineIndex = lineIndex,
+      beatIndex = beatIndex,
+      previousLargeIndex = previousLargeIndex
+    )
+    val focalIndex = tiers.indexOf(KineticWordSizeTier.LARGE).coerceAtLeast(0)
+    previousLargeIndex = focalIndex
+    beatIndex++
     val startSec = group.first().startSec
     val endSec = group.last().endSec.coerceAtLeast(startSec + 0.12f)
     beats += KineticBeat(
       words = group,
       startSec = startSec,
       endSec = endSec,
-      focalIndex = focalIndex
+      focalIndex = focalIndex,
+      wordTiers = tiers
     )
   }
   return beats
 }
 
-private fun selectKineticFocalIndex(group: List<WordTiming>): Int {
-  if (group.size <= 1) return 0
-  var bestIdx = 0
-  var bestScore = -1f
+private fun selectKineticWordTiers(
+  group: List<WordTiming>,
+  lineIndex: Int = 0,
+  beatIndex: Int = 0,
+  previousLargeIndex: Int = -1
+): List<KineticWordSizeTier> {
+  if (group.size <= 1) return listOf(KineticWordSizeTier.LARGE)
+  val basePerms = if (group.size == 2) KINETIC_2_TIER_PERMUTATIONS else KINETIC_3_TIER_PERMUTATIONS
+  val validLargeIndices = group.indices
+    .filter { cleanWordAlphaLen(group[it].text) >= 2 }
+    .ifEmpty { group.indices.toList() }
+    .toSet()
+
+  val nonOneCharPerms = basePerms.filter { perm ->
+    perm.indexOf(KineticWordSizeTier.LARGE) in validLargeIndices
+  }.ifEmpty { basePerms }
+
+  val variedPerms = nonOneCharPerms.filter { perm ->
+    perm.indexOf(KineticWordSizeTier.LARGE) != previousLargeIndex
+  }.ifEmpty { nonOneCharPerms }
+
+  var hash = (lineIndex * 131 + beatIndex * 313 + 29) and 0x7FFFFFFF
   group.forEachIndexed { idx, wt ->
-    val len = cleanWordAlphaLen(wt.text).toFloat()
-    val fillerPenalty = if (isKineticFiller(wt.text)) 0.25f else 1.0f
-    // Slight tie-break toward center/later word in short phrases (e.g. "WHO MADE", "THE CIRCUS GOT")
-    val posBonus = idx * 0.35f
-    val score = len * fillerPenalty + posBonus
-    if (score > bestScore) {
-      bestScore = score
-      bestIdx = idx
-    }
+    hash = ((hash * 33) xor (wt.text.hashCode() + idx * 17)) and 0x7FFFFFFF
   }
-  return bestIdx
+  return variedPerms[hash % variedPerms.size]
 }
 
 @Immutable
@@ -254,7 +293,7 @@ fun resolveKineticAnchorIndex(
     val lineBeatsCount = if (li == lineIndex) {
       (beatIndex + 1).coerceAtLeast(1)
     } else {
-      buildKineticBeats(line).size.coerceAtLeast(1)
+      buildKineticBeats(line, li).size.coerceAtLeast(1)
     }
     val maxBeat = if (li == lineIndex) beatIndex else lineBeatsCount - 1
     for (bi in 0..maxBeat) {
@@ -303,7 +342,7 @@ fun computeKineticSpotlightFrame(
   val prevAnchor = when {
     activeBeatIndex > 0 -> resolveKineticAnchorIndex(lyrics, clampedActive, activeBeatIndex - 1)
     clampedActive > 0 -> {
-      val prevBeats = buildKineticBeats(lyrics[clampedActive - 1])
+      val prevBeats = buildKineticBeats(lyrics[clampedActive - 1], clampedActive - 1)
       resolveKineticAnchorIndex(lyrics, clampedActive - 1, (prevBeats.size - 1).coerceAtLeast(0))
     }
     else -> Int.MIN_VALUE
@@ -545,7 +584,7 @@ fun KineticSpotlightLyricsStage(
   val clampedActive = activeIndex.coerceIn(0, lyrics.lastIndex)
   val activeLine = lyrics[clampedActive]
 
-  val beats = precomputedBeats ?: remember(activeLine) { buildKineticBeats(activeLine) }
+  val beats = precomputedBeats ?: remember(activeLine, clampedActive) { buildKineticBeats(activeLine, clampedActive) }
   val frame = precomputedFrame ?: remember(lyrics, clampedActive, curSec, beats) {
     computeKineticSpotlightFrame(lyrics, clampedActive, curSec, beats)
   }
@@ -623,6 +662,7 @@ fun KineticSpotlightLyricsStage(
       contentAlignment = Alignment.Center
     ) {
       val stageMaxWidth = maxWidth
+      val stageMaxHeight = maxHeight
       if (glowIntensity > 0.02f && smoothSpotlightIntensity > 0.01f) {
         val clearAreaScale = ls.kineticSpotlightClearScale.coerceIn(0.35f, 1.85f)
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -691,7 +731,7 @@ fun KineticSpotlightLyricsStage(
             val targetBeats = if (targetLineIdx == clampedActive) {
               beats
             } else {
-              lyrics.getOrNull(targetLineIdx)?.let { buildKineticBeats(it) }.orEmpty()
+              lyrics.getOrNull(targetLineIdx)?.let { buildKineticBeats(it, targetLineIdx) }.orEmpty()
             }
             val targetBeat = targetBeats.getOrNull(targetBeatIdx)
 
@@ -702,7 +742,7 @@ fun KineticSpotlightLyricsStage(
               val prevTargetAnchor = when {
                 targetBeatIdx > 0 -> resolveKineticAnchorIndex(lyrics, targetLineIdx, targetBeatIdx - 1)
                 targetLineIdx > 0 -> {
-                  val pb = buildKineticBeats(lyrics[targetLineIdx - 1])
+                  val pb = buildKineticBeats(lyrics[targetLineIdx - 1], targetLineIdx - 1)
                   resolveKineticAnchorIndex(lyrics, targetLineIdx - 1, (pb.size - 1).coerceAtLeast(0))
                 }
                 else -> Int.MIN_VALUE
@@ -714,14 +754,14 @@ fun KineticSpotlightLyricsStage(
                 previousAnchorIndex = prevTargetAnchor
               )
               val colAlign = Alignment.CenterHorizontally
-              val stackMaxWidth = stageMaxWidth * 0.92f
+              val stackMaxWidth = stageMaxWidth * 0.94f
 
               Box(
                 modifier = Modifier
                   .fillMaxSize()
                   .padding(
                     horizontal = if (isLandscape) 14.dp else 8.dp,
-                    vertical = 10.dp
+                    vertical = 8.dp
                   ),
                 contentAlignment = BiasAlignment(slot.biasX, slot.biasY)
               ) {
@@ -729,16 +769,17 @@ fun KineticSpotlightLyricsStage(
                   beat = targetBeat,
                   curSec = curSec,
                   allCaps = ls.kineticAllCaps,
-                  baseSizeSp = ls.textSizeSp,
+                  smallSizeSp = ls.kineticSmallSizeSp,
+                  mediumScale = ls.kineticMediumScale,
+                  largeScale = ls.kineticLargeScale,
                   fontFamily = fontFamily,
                   textColor = textColor,
                   glowColor = glowColor,
                   glowIntensity = glowIntensity,
                   strokeColor = strokeColor,
                   strokeWidthPx = strokeWidthPx,
-                  horizontalAlignment = colAlign,
-                  textAlign = TextAlign.Center,
-                  maxWidthDp = stackMaxWidth
+                  maxWidthDp = stackMaxWidth,
+                  maxHeightDp = stageMaxHeight
                 )
               }
             }
@@ -798,24 +839,28 @@ private fun KineticBeatStack(
   beat: KineticBeat,
   curSec: Float,
   allCaps: Boolean,
-  baseSizeSp: Float,
+  smallSizeSp: Float,
+  mediumScale: Float,
+  largeScale: Float,
   fontFamily: FontFamily,
   textColor: Color,
   glowColor: Color,
   glowIntensity: Float,
   strokeColor: Color,
   strokeWidthPx: Float,
-  horizontalAlignment: Alignment.Horizontal,
-  textAlign: TextAlign,
-  maxWidthDp: Dp
+  maxWidthDp: Dp,
+  maxHeightDp: Dp
 ) {
   val density = LocalDensity.current
   val textMeasurer = rememberTextMeasurer()
-  val maxLineWidthPx = with(density) { (maxWidthDp - 16.dp).toPx().coerceAtLeast(80f) }
-  val uniformDisplaySp = (baseSizeSp * 1.06f).coerceIn(22f, 44f)
-  val rowGapDp = (baseSizeSp * 0.42f).coerceIn(10f, 18f).dp
+  val maxLineWidthPx = with(density) { (maxWidthDp - 14.dp).toPx().coerceAtLeast(80f) }
+  val heightFactor = (maxHeightDp.value / 390f).coerceIn(0.65f, 1.0f)
+  val smallTargetSp = (smallSizeSp.coerceIn(12f, 26f) * heightFactor).coerceIn(11f, 26f)
+  val mediumTargetSp = (smallTargetSp * mediumScale.coerceIn(1.3f, 2.8f)).coerceIn(smallTargetSp * 1.2f, 64f)
+  val largeTargetSp = (smallTargetSp * largeScale.coerceIn(2.0f, 4.2f)).coerceIn(mediumTargetSp * 1.15f, 92f)
+  val rowGapDp = (smallTargetSp * 0.48f).coerceIn(6f, 14f).dp
 
-  // Strictly 1 word per line, center-aligned, 1st word top / 2nd word mid / 3rd word bottom
+  // Strictly 1 word per line, center-aligned, each word randomly assigned Small (1x), Medium (2x), or Large (3x)
   Column(
     modifier = Modifier
       .widthIn(max = maxWidthDp)
@@ -825,16 +870,32 @@ private fun KineticBeatStack(
     verticalArrangement = Arrangement.spacedBy(rowGapDp, Alignment.CenterVertically)
   ) {
     beat.words.forEachIndexed { idx, word ->
-      val isFocal = idx == beat.focalIndex
-      val rowWeight = if (isFocal) FontWeight.Black else FontWeight.ExtraBold
-      val letterSpacing = 0.6f
+      val tier = beat.wordTiers.getOrElse(idx) {
+        if (idx == beat.focalIndex) KineticWordSizeTier.LARGE else KineticWordSizeTier.MEDIUM
+      }
+      val isFocal = tier == KineticWordSizeTier.LARGE
+      val targetSp = when (tier) {
+        KineticWordSizeTier.SMALL -> smallTargetSp
+        KineticWordSizeTier.MEDIUM -> mediumTargetSp
+        KineticWordSizeTier.LARGE -> largeTargetSp
+      }
+      val rowWeight = when (tier) {
+        KineticWordSizeTier.SMALL -> FontWeight.SemiBold
+        KineticWordSizeTier.MEDIUM -> FontWeight.ExtraBold
+        KineticWordSizeTier.LARGE -> FontWeight.Black
+      }
+      val letterSpacing = when (tier) {
+        KineticWordSizeTier.SMALL -> 1.4f
+        KineticWordSizeTier.MEDIUM -> 0.5f
+        KineticWordSizeTier.LARGE -> -0.6f
+      }
       val displayWord = if (allCaps) word.text.uppercase(Locale.US) else word.text
-      val measuredWidthPx = remember(displayWord, uniformDisplaySp, fontFamily, rowWeight) {
+      val measuredWidthPx = remember(displayWord, targetSp, fontFamily, rowWeight, letterSpacing) {
         textMeasurer.measure(
           text = displayWord,
           style = TextStyle(
             fontFamily = fontFamily,
-            fontSize = uniformDisplaySp.sp,
+            fontSize = targetSp.sp,
             fontWeight = rowWeight,
             letterSpacing = letterSpacing.sp
           ),
@@ -842,12 +903,37 @@ private fun KineticBeatStack(
           softWrap = false
         ).size.width.toFloat()
       }
-      val fittedSp = if (measuredWidthPx > maxLineWidthPx && measuredWidthPx > 0f) {
-        (uniformDisplaySp * (maxLineWidthPx / measuredWidthPx) * 0.95f).coerceIn(15f, uniformDisplaySp)
-      } else {
-        uniformDisplaySp
+      val allowedWidthPx = when (tier) {
+        KineticWordSizeTier.SMALL -> maxLineWidthPx * 0.80f
+        KineticWordSizeTier.MEDIUM -> maxLineWidthPx * 0.90f
+        KineticWordSizeTier.LARGE -> maxLineWidthPx
       }
-      val rowStrokePx = if (isFocal) strokeWidthPx else strokeWidthPx * 0.85f
+      val fittedSp = if (measuredWidthPx > allowedWidthPx && measuredWidthPx > 0f) {
+        val minSp = when (tier) {
+          KineticWordSizeTier.SMALL -> 11f
+          KineticWordSizeTier.MEDIUM -> 16f
+          KineticWordSizeTier.LARGE -> 24f
+        }
+        (targetSp * (allowedWidthPx / measuredWidthPx) * 0.96f).coerceIn(minSp, targetSp)
+      } else {
+        targetSp
+      }
+      val rowStrokePx = when (tier) {
+        KineticWordSizeTier.SMALL -> strokeWidthPx * 0.58f
+        KineticWordSizeTier.MEDIUM -> strokeWidthPx * 0.78f
+        KineticWordSizeTier.LARGE -> strokeWidthPx
+      }
+
+      val heightStretch = when (tier) {
+        KineticWordSizeTier.SMALL -> 1.0f
+        KineticWordSizeTier.MEDIUM -> 1.18f
+        KineticWordSizeTier.LARGE -> 1.32f
+      }
+      val widthScale = when (tier) {
+        KineticWordSizeTier.SMALL -> 1.0f
+        KineticWordSizeTier.MEDIUM -> 0.94f
+        KineticWordSizeTier.LARGE -> 0.90f
+      }
 
       KineticSingleWordLine(
         word = word,
@@ -857,6 +943,8 @@ private fun KineticBeatStack(
         fontSizeSp = fittedSp,
         fontWeight = rowWeight,
         letterSpacingSp = letterSpacing,
+        heightStretch = heightStretch,
+        widthScale = widthScale,
         fontFamily = fontFamily,
         textColor = textColor,
         glowColor = glowColor,
@@ -879,6 +967,8 @@ private fun KineticSingleWordLine(
   fontSizeSp: Float,
   fontWeight: FontWeight,
   letterSpacingSp: Float,
+  heightStretch: Float,
+  widthScale: Float,
   fontFamily: FontFamily,
   textColor: Color,
   glowColor: Color,
@@ -930,12 +1020,15 @@ private fun KineticSingleWordLine(
     )
   } else null
 
+  val stretchPadDp = (fontSizeSp * (heightStretch - 1f).coerceAtLeast(0f) * 0.42f).dp
+
   Box(
     modifier = Modifier
       .wrapContentWidth()
+      .padding(vertical = stretchPadDp)
       .graphicsLayer {
-        scaleX = popScale
-        scaleY = popScale
+        scaleX = popScale * widthScale
+        scaleY = popScale * heightStretch
         this.alpha = alpha
       },
     contentAlignment = boxAlignment

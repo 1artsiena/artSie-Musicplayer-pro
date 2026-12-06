@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -94,6 +95,7 @@ import com.example.ui.theme.LocalPlayerPalette
 import com.example.ui.theme.activeLyricsFontLabel
 import com.example.ui.theme.resolveLyricsFontFamily
 import com.example.voice.TtsVoiceOption
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -938,18 +940,20 @@ private fun LyricsAndVisualizerTab(
       }
     }
 
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-      Text("Size (${ls.textSizeSp.roundToInt()}px)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
-      StyledSlider(
-        value = ls.textSizeSp,
-        onValueChange = { v -> onUpdateSettings { it.copy(lyrics = it.lyrics.copy(textSizeSp = v)) } },
-        valueRange = 14f..60f,
-        modifier = Modifier.weight(1f)
-      )
+    if (ls.style != LyricsAnimStyle.KINETIC_SPOTLIGHT) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        Text("Size (${ls.textSizeSp.roundToInt()}px)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        StyledSlider(
+          value = ls.textSizeSp,
+          onValueChange = { v -> onUpdateSettings { it.copy(lyrics = it.lyrics.copy(textSizeSp = v)) } },
+          valueRange = 14f..60f,
+          modifier = Modifier.weight(1f)
+        )
+      }
     }
 
     val previewShadow = if (ls.shadowEnabled) {
@@ -1309,10 +1313,122 @@ private fun LyricsAndVisualizerTab(
         )
       }
 
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text(
+            text = "Random Word Size Tiers",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.text
+          )
+          Surface(
+            shape = CircleShape,
+            color = palette.accent.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.28f)),
+            modifier = Modifier
+              .clip(CircleShape)
+              .clickable {
+                onUpdateSettings {
+                  it.copy(
+                    lyrics = it.lyrics.copy(
+                      kineticSmallSizeSp = 16f,
+                      kineticMediumScale = 2.0f,
+                      kineticLargeScale = 3.0f
+                    )
+                  )
+                }
+              }
+              .testTag("kinetic_reset_sizes_button")
+          ) {
+            Text(
+              text = "Reset 1x/2x/3x",
+              fontSize = 10.sp,
+              fontWeight = FontWeight.Bold,
+              color = palette.accent,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+          }
+        }
+
+        Column(modifier = Modifier.fillMaxWidth()) {
+          val smallSp = ls.kineticSmallSizeSp.coerceIn(12f, 26f)
+          Text(
+            text = "Small Word (${smallSp.roundToInt()}sp • 1.0x)",
+            fontSize = 10.5.sp,
+            color = palette.muted
+          )
+          StyledSlider(
+            value = smallSp,
+            onValueChange = { v ->
+              onUpdateSettings { it.copy(lyrics = it.lyrics.copy(kineticSmallSizeSp = v.coerceIn(12f, 26f))) }
+            },
+            valueRange = 12f..26f,
+            modifier = Modifier.testTag("kinetic_small_size_slider")
+          )
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          val smallSp = ls.kineticSmallSizeSp.coerceIn(12f, 26f)
+          val medScale = ls.kineticMediumScale.coerceIn(1.3f, 2.8f)
+          val largeScale = ls.kineticLargeScale.coerceIn(2.0f, 4.2f)
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Medium (${String.format(Locale.US, "%.1f", medScale)}x • ${(smallSp * medScale).roundToInt()}sp)",
+              fontSize = 10.sp,
+              color = palette.muted
+            )
+            StyledSlider(
+              value = medScale,
+              onValueChange = { v ->
+                val clampedMed = v.coerceIn(1.3f, 2.8f)
+                onUpdateSettings {
+                  val curLarge = it.lyrics.kineticLargeScale.coerceAtLeast((clampedMed + 0.3f).coerceAtMost(4.2f))
+                  it.copy(lyrics = it.lyrics.copy(kineticMediumScale = clampedMed, kineticLargeScale = curLarge))
+                }
+              },
+              valueRange = 1.3f..2.8f,
+              modifier = Modifier.testTag("kinetic_medium_scale_slider")
+            )
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Large (${String.format(Locale.US, "%.1f", largeScale)}x • ${(smallSp * largeScale).roundToInt()}sp)",
+              fontSize = 10.sp,
+              color = palette.muted
+            )
+            StyledSlider(
+              value = largeScale,
+              onValueChange = { v ->
+                val clampedLarge = v.coerceIn(2.0f, 4.2f)
+                onUpdateSettings {
+                  val curMed = it.lyrics.kineticMediumScale.coerceAtMost((clampedLarge - 0.3f).coerceAtLeast(1.3f))
+                  it.copy(lyrics = it.lyrics.copy(kineticLargeScale = clampedLarge, kineticMediumScale = curMed))
+                }
+              },
+              valueRange = 2.0f..4.2f,
+              modifier = Modifier.testTag("kinetic_large_scale_slider")
+            )
+          }
+        }
+      }
+
       val kText = Color(ls.kineticTextColorHex)
       val kGlow = Color(ls.kineticGlowColorHex)
       val kGlowInt = ls.kineticGlowIntensity.coerceIn(0f, 1f)
       val kClearScale = ls.kineticSpotlightClearScale.coerceIn(0.35f, 1.85f)
+      val pSmallSp = (ls.kineticSmallSizeSp.coerceIn(12f, 26f) * 0.56f).coerceIn(7.5f, 13f)
+      val pMedSp = (pSmallSp * ls.kineticMediumScale.coerceIn(1.3f, 2.8f) * 0.85f).coerceIn(11f, 22f)
+      val pLargeSp = (pSmallSp * ls.kineticLargeScale.coerceIn(2.0f, 4.2f) * 0.80f).coerceIn(16f, 30f)
       val kWord1 = if (ls.kineticAllCaps) "EVERY" else "Every"
       val kWord2 = if (ls.kineticAllCaps) "ASININE" else "Asinine"
       val kWord3 = if (ls.kineticAllCaps) "DECISION" else "Decision"
@@ -1349,35 +1465,47 @@ private fun LyricsAndVisualizerTab(
             maxLines = 1,
             style = TextStyle(
               fontFamily = previewFontFamily,
-              fontSize = 13.sp,
-              fontWeight = FontWeight.ExtraBold,
-              letterSpacing = 0.6.sp,
-              color = kText.copy(alpha = 0.92f)
+              fontSize = pSmallSp.sp,
+              fontWeight = FontWeight.SemiBold,
+              letterSpacing = 1.2.sp,
+              color = kText.copy(alpha = 0.88f)
             )
           )
           Text(
             text = kWord2,
             maxLines = 1,
+            modifier = Modifier
+              .padding(vertical = (pLargeSp * 0.12f).dp)
+              .graphicsLayer {
+                scaleX = 0.90f
+                scaleY = 1.32f
+              },
             style = TextStyle(
               fontFamily = previewFontFamily,
-              fontSize = 14.sp,
+              fontSize = pLargeSp.sp,
               fontWeight = FontWeight.Black,
-              letterSpacing = 0.6.sp,
+              letterSpacing = (-0.5).sp,
               color = kText,
               shadow = if (kGlowInt > 0.04f) {
-                Shadow(color = kGlow.copy(alpha = 0.95f * kGlowInt), offset = Offset.Zero, blurRadius = 22f * kGlowInt)
+                Shadow(color = kGlow.copy(alpha = 0.95f * kGlowInt), offset = Offset.Zero, blurRadius = 24f * kGlowInt)
               } else null
             )
           )
           Text(
             text = kWord3,
             maxLines = 1,
+            modifier = Modifier
+              .padding(vertical = (pMedSp * 0.06f).dp)
+              .graphicsLayer {
+                scaleX = 0.94f
+                scaleY = 1.18f
+              },
             style = TextStyle(
               fontFamily = previewFontFamily,
-              fontSize = 13.sp,
+              fontSize = pMedSp.sp,
               fontWeight = FontWeight.ExtraBold,
-              letterSpacing = 0.6.sp,
-              color = kText.copy(alpha = 0.92f)
+              letterSpacing = 0.5.sp,
+              color = kText.copy(alpha = 0.94f)
             )
           )
         }

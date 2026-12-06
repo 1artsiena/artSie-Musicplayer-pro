@@ -334,8 +334,17 @@ data class LyricsSettings(
   val kineticTextColorHex: Long = 0xFFFFFFFF,
   val kineticGlowColorHex: Long = 0xFFFFEA8A,
   val kineticGlowIntensity: Float = 0.90f,
-  val kineticSpotlightClearScale: Float = 0.55f
+  val kineticSpotlightClearScale: Float = 0.55f,
+  val kineticSmallSizeSp: Float = 16f,
+  val kineticMediumScale: Float = 2.0f,
+  val kineticLargeScale: Float = 3.0f
 )
+
+enum class KineticWordSizeTier {
+  SMALL,
+  MEDIUM,
+  LARGE
+}
 
 @Immutable
 data class VisualizerSettings(

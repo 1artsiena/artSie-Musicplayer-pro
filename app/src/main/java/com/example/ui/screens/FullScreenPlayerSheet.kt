@@ -336,7 +336,7 @@ fun FullScreenPlayerSheet(
   }
   val kineticBeats = remember(isKineticSpotlightActive, lyrics, kineticActiveIndex) {
     if (isKineticSpotlightActive && kineticActiveIndex in lyrics.indices) {
-      buildKineticBeats(lyrics[kineticActiveIndex])
+      buildKineticBeats(lyrics[kineticActiveIndex], kineticActiveIndex)
     } else {
       emptyList()
     }
