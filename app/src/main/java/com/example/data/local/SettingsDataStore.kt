@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppSettings
+import com.example.model.ClassicLineEffect
 import com.example.model.CoverAnimStyle
 import com.example.model.CustomLyricsFont
 import com.example.model.EqSettings
@@ -104,6 +105,15 @@ class SettingsDataStore(private val context: Context) {
     val LYRICS_SHADOW_BLUR = floatPreferencesKey("lyrics_shadow_blur")
     val LYRICS_SHADOW_OPACITY = floatPreferencesKey("lyrics_shadow_opacity")
     val LYRICS_SHADOW_OFFSET_Y = floatPreferencesKey("lyrics_shadow_offset_y")
+    val LYRICS_CLASSIC_EFFECT = stringPreferencesKey("lyrics_classic_effect")
+    val LYRICS_CLASSIC_HIGHLIGHT_HEX = longPreferencesKey("lyrics_classic_highlight_hex")
+    val LYRICS_CLASSIC_INACTIVE_HEX = longPreferencesKey("lyrics_classic_inactive_hex")
+    val LYRICS_CLASSIC_INACTIVE_OPACITY = floatPreferencesKey("lyrics_classic_inactive_opacity")
+    val LYRICS_CLASSIC_CENTER_ALIGN = booleanPreferencesKey("lyrics_classic_center_align")
+    val LYRICS_KINETIC_ALL_CAPS = booleanPreferencesKey("lyrics_kinetic_all_caps")
+    val LYRICS_KINETIC_TEXT_HEX = longPreferencesKey("lyrics_kinetic_text_hex")
+    val LYRICS_KINETIC_GLOW_HEX = longPreferencesKey("lyrics_kinetic_glow_hex")
+    val LYRICS_KINETIC_GLOW_INTENSITY = floatPreferencesKey("lyrics_kinetic_glow_intensity")
     val LYRICS_SIZE_BASE_DEFAULT_MIGRATED = booleanPreferencesKey("lyrics_size_base_default_migrated")
     val LYRICS_TAB_DEFAULT_V2_MIGRATED = booleanPreferencesKey("lyrics_tab_default_v2_migrated")
 
@@ -255,7 +265,16 @@ class SettingsDataStore(private val context: Context) {
         shadowColorHex = p[Keys.LYRICS_SHADOW_HEX] ?: d.lyrics.shadowColorHex,
         shadowBlurDp = p[Keys.LYRICS_SHADOW_BLUR] ?: d.lyrics.shadowBlurDp,
         shadowOpacity = p[Keys.LYRICS_SHADOW_OPACITY] ?: d.lyrics.shadowOpacity,
-        shadowOffsetYDp = p[Keys.LYRICS_SHADOW_OFFSET_Y] ?: d.lyrics.shadowOffsetYDp
+        shadowOffsetYDp = p[Keys.LYRICS_SHADOW_OFFSET_Y] ?: d.lyrics.shadowOffsetYDp,
+        classicEffect = safeEnum(p[Keys.LYRICS_CLASSIC_EFFECT], d.lyrics.classicEffect),
+        classicHighlightColorHex = p[Keys.LYRICS_CLASSIC_HIGHLIGHT_HEX] ?: d.lyrics.classicHighlightColorHex,
+        classicInactiveColorHex = p[Keys.LYRICS_CLASSIC_INACTIVE_HEX] ?: d.lyrics.classicInactiveColorHex,
+        classicInactiveOpacity = (p[Keys.LYRICS_CLASSIC_INACTIVE_OPACITY] ?: d.lyrics.classicInactiveOpacity).coerceIn(0.15f, 0.80f),
+        classicCenterAlign = p[Keys.LYRICS_CLASSIC_CENTER_ALIGN] ?: d.lyrics.classicCenterAlign,
+        kineticAllCaps = p[Keys.LYRICS_KINETIC_ALL_CAPS] ?: d.lyrics.kineticAllCaps,
+        kineticTextColorHex = p[Keys.LYRICS_KINETIC_TEXT_HEX] ?: d.lyrics.kineticTextColorHex,
+        kineticGlowColorHex = p[Keys.LYRICS_KINETIC_GLOW_HEX] ?: d.lyrics.kineticGlowColorHex,
+        kineticGlowIntensity = (p[Keys.LYRICS_KINETIC_GLOW_INTENSITY] ?: d.lyrics.kineticGlowIntensity).coerceIn(0f, 1f)
       ),
       visualizer = VisualizerSettings(
         enabled = if (p[Keys.OFF_DEFAULTS_V1_MIGRATED] != true) d.visualizer.enabled else (p[Keys.VIS_ENABLED] ?: d.visualizer.enabled),
@@ -399,6 +418,15 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.LYRICS_SHADOW_BLUR] = s.lyrics.shadowBlurDp
       p[Keys.LYRICS_SHADOW_OPACITY] = s.lyrics.shadowOpacity
       p[Keys.LYRICS_SHADOW_OFFSET_Y] = s.lyrics.shadowOffsetYDp
+      p[Keys.LYRICS_CLASSIC_EFFECT] = s.lyrics.classicEffect.name
+      p[Keys.LYRICS_CLASSIC_HIGHLIGHT_HEX] = s.lyrics.classicHighlightColorHex
+      p[Keys.LYRICS_CLASSIC_INACTIVE_HEX] = s.lyrics.classicInactiveColorHex
+      p[Keys.LYRICS_CLASSIC_INACTIVE_OPACITY] = s.lyrics.classicInactiveOpacity.coerceIn(0.15f, 0.80f)
+      p[Keys.LYRICS_CLASSIC_CENTER_ALIGN] = s.lyrics.classicCenterAlign
+      p[Keys.LYRICS_KINETIC_ALL_CAPS] = s.lyrics.kineticAllCaps
+      p[Keys.LYRICS_KINETIC_TEXT_HEX] = s.lyrics.kineticTextColorHex
+      p[Keys.LYRICS_KINETIC_GLOW_HEX] = s.lyrics.kineticGlowColorHex
+      p[Keys.LYRICS_KINETIC_GLOW_INTENSITY] = s.lyrics.kineticGlowIntensity.coerceIn(0f, 1f)
       p[Keys.LYRICS_SIZE_BASE_DEFAULT_MIGRATED] = true
       p[Keys.LYRICS_TAB_DEFAULT_V2_MIGRATED] = true
 

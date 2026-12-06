@@ -1676,6 +1676,28 @@ private fun KaraokeLyricsStage(
             textAlign = TextAlign.Center
           )
         }
+      } else if (ls.style == LyricsAnimStyle.CLASSIC) {
+        ClassicLineLyricsStage(
+          lyrics = lyrics,
+          activeIndex = activeIndex,
+          ls = ls,
+          fontFamily = resolvedFontFamily,
+          isLandscape = isLandscape,
+          isSplitPane = isSplitPane,
+          onSeekToMs = onSeekToMs,
+          modifier = Modifier.fillMaxSize()
+        )
+      } else if (ls.style == LyricsAnimStyle.KINETIC_SPOTLIGHT) {
+        KineticSpotlightLyricsStage(
+          lyrics = lyrics,
+          activeIndex = activeIndex,
+          curSec = curSec,
+          ls = ls,
+          fontFamily = resolvedFontFamily,
+          isLandscape = isLandscape,
+          onSeekToMs = onSeekToMs,
+          modifier = Modifier.fillMaxSize()
+        )
       } else {
         val clampedActive = activeIndex.coerceIn(0, lyrics.lastIndex)
         val activeIsTop = (clampedActive % 2 == 0)

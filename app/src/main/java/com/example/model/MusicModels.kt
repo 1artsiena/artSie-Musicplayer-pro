@@ -53,7 +53,18 @@ enum class LyricsAnimStyle(val label: String) {
   SWIPE("Karaoke Swipe (1-by-1)"),
   GLOW("Karaoke Glow + Swipe"),
   POP("Character Pop"),
-  CLASSIC("Classic Line Highlight")
+  KINETIC_SPOTLIGHT("Kinetic Word Spotlight"),
+  CLASSIC("Classic Line Highlight");
+
+  val usesKaraokeDuetStyle: Boolean
+    get() = this == SWIPE || this == GLOW || this == POP
+}
+
+enum class ClassicLineEffect(val label: String) {
+  SPOTLIGHT_SCALE("Center Spotlight (Scale + Glow)"),
+  SMOOTH_FADE("Smooth Scroll & Fade"),
+  PILL_BAR("Highlight Pill Card"),
+  DEPTH_BLUR("Depth Blur Focus")
 }
 
 enum class LyricsFontOption(val label: String) {
@@ -305,7 +316,16 @@ data class LyricsSettings(
   val shadowColorHex: Long = 0xFF000000,
   val shadowBlurDp: Float = 6f,
   val shadowOpacity: Float = 0.85f,
-  val shadowOffsetYDp: Float = 2f
+  val shadowOffsetYDp: Float = 2f,
+  val classicEffect: ClassicLineEffect = ClassicLineEffect.SPOTLIGHT_SCALE,
+  val classicHighlightColorHex: Long = 0xFFFFFFFF,
+  val classicInactiveColorHex: Long = 0xFFCBD5E1,
+  val classicInactiveOpacity: Float = 0.42f,
+  val classicCenterAlign: Boolean = true,
+  val kineticAllCaps: Boolean = true,
+  val kineticTextColorHex: Long = 0xFFFFFFFF,
+  val kineticGlowColorHex: Long = 0xFFFFEA8A,
+  val kineticGlowIntensity: Float = 0.90f
 )
 
 @Immutable

@@ -48,9 +48,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
@@ -69,6 +72,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.model.AppSettings
 import com.example.model.BitPerfectStatus
+import com.example.model.ClassicLineEffect
 import com.example.model.CoverAnimStyle
 import com.example.model.DEFAULT_TALKBACK_VOICE_LABEL
 import com.example.model.DEFAULT_TALKBACK_VOICE_NAME
@@ -816,7 +820,13 @@ private fun LyricsAndVisualizerTab(
     activeLyricsFontLabel(ls)
   }
 
-  SettingsGroupCard(title = "Karaoke & Duet Lyrics") {
+  val lyricsCardTitle = when (ls.style) {
+    LyricsAnimStyle.CLASSIC -> "Classic Line Highlight"
+    LyricsAnimStyle.KINETIC_SPOTLIGHT -> "Kinetic Word Spotlight"
+    else -> "Karaoke & Duet Lyrics"
+  }
+
+  SettingsGroupCard(title = lyricsCardTitle) {
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -941,49 +951,6 @@ private fun LyricsAndVisualizerTab(
       )
     }
 
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically
-    ) {
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.weight(1f)
-      ) {
-        ColorSwatchButton("Vocal 1", ls.v1ColorHex) { hex ->
-          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(v1ColorHex = hex)) }
-        }
-        ColorSwatchButton("Vocal 2", ls.v2ColorHex) { hex ->
-          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(v2ColorHex = hex)) }
-        }
-        ColorSwatchButton("Duet", ls.duetColorHex) { hex ->
-          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(duetColorHex = hex)) }
-        }
-        ColorSwatchButton("Base", ls.baseColorHex) { hex ->
-          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(baseColorHex = hex)) }
-        }
-      }
-      PillButton(
-        onClick = {
-          onUpdateSettings {
-            it.copy(
-              lyrics = it.lyrics.copy(
-                v1ColorHex = it.lyrics.v2ColorHex,
-                v2ColorHex = it.lyrics.v1ColorHex
-              )
-            )
-          }
-        },
-        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp),
-        modifier = Modifier
-          .padding(start = 6.dp)
-          .testTag("lyrics_swap_duet_colors_button")
-      ) {
-        Text("Swap V1 / V2", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-      }
-    }
-
     val previewShadow = if (ls.shadowEnabled) {
       Shadow(
         color = Color(ls.shadowColorHex).copy(alpha = ls.shadowOpacity.coerceIn(0f, 1f)),
@@ -994,69 +961,384 @@ private fun LyricsAndVisualizerTab(
     val previewStrokeWidth = if (ls.strokeEnabled) {
       with(LocalDensity.current) { (ls.strokeWidthPx * 0.45f).coerceAtLeast(0.75f).dp.toPx() }
     } else 0f
-    Box(
-      modifier = Modifier
-        .fillMaxWidth()
-        .clip(RoundedCornerShape(10.dp))
-        .background(Color(0xFF111827))
-        .border(1.dp, palette.border, RoundedCornerShape(10.dp))
-        .padding(horizontal = 10.dp, vertical = 7.dp)
-        .testTag("duet_color_preview_box")
-    ) {
-      Column(
+
+    if (ls.style.usesKaraokeDuetStyle) {
+      Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
       ) {
-        PreviewStrokedText(
-          text = "P1 / Vocal 1 line",
-          fillColor = Color(ls.v1ColorHex),
-          strokeColor = Color(ls.highlightStrokeColorHex),
-          strokeWidthPx = previewStrokeWidth,
-          fontFamily = previewFontFamily,
-          fontWeight = FontWeight.Bold,
-          textAlign = TextAlign.Start,
-          shadow = previewShadow,
-          fillWidth = true,
-          modifier = Modifier.fillMaxWidth()
-        )
-        PreviewStrokedText(
-          text = "P2 / Vocal 2 line",
-          fillColor = Color(ls.v2ColorHex),
-          strokeColor = Color(ls.highlightStrokeColorHex),
-          strokeWidthPx = previewStrokeWidth,
-          fontFamily = previewFontFamily,
-          fontWeight = FontWeight.Bold,
-          textAlign = TextAlign.End,
-          shadow = previewShadow,
-          fillWidth = true,
-          modifier = Modifier.fillMaxWidth()
-        )
-        Row(
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+          modifier = Modifier.weight(1f)
+        ) {
+          ColorSwatchButton("Vocal 1", ls.v1ColorHex) { hex ->
+            onUpdateSettings { it.copy(lyrics = it.lyrics.copy(v1ColorHex = hex)) }
+          }
+          ColorSwatchButton("Vocal 2", ls.v2ColorHex) { hex ->
+            onUpdateSettings { it.copy(lyrics = it.lyrics.copy(v2ColorHex = hex)) }
+          }
+          ColorSwatchButton("Duet", ls.duetColorHex) { hex ->
+            onUpdateSettings { it.copy(lyrics = it.lyrics.copy(duetColorHex = hex)) }
+          }
+          ColorSwatchButton("Base", ls.baseColorHex) { hex ->
+            onUpdateSettings { it.copy(lyrics = it.lyrics.copy(baseColorHex = hex)) }
+          }
+        }
+        PillButton(
+          onClick = {
+            onUpdateSettings {
+              it.copy(
+                lyrics = it.lyrics.copy(
+                  v1ColorHex = it.lyrics.v2ColorHex,
+                  v2ColorHex = it.lyrics.v1ColorHex
+                )
+              )
+            }
+          },
+          contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp),
+          modifier = Modifier
+            .padding(start = 6.dp)
+            .testTag("lyrics_swap_duet_colors_button")
+        ) {
+          Text("Swap V1 / V2", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+        }
+      }
+
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(10.dp))
+          .background(Color(0xFF111827))
+          .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+          .padding(horizontal = 10.dp, vertical = 7.dp)
+          .testTag("duet_color_preview_box")
+      ) {
+        Column(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.Center,
-          verticalAlignment = Alignment.CenterVertically
+          verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
           PreviewStrokedText(
-            text = "Duet / P3 ",
-            fillColor = Color(ls.duetColorHex),
+            text = "P1 / Vocal 1 line",
+            fillColor = Color(ls.v1ColorHex),
             strokeColor = Color(ls.highlightStrokeColorHex),
             strokeWidthPx = previewStrokeWidth,
             fontFamily = previewFontFamily,
-            fontWeight = FontWeight.ExtraBold,
-            textAlign = TextAlign.Center,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Start,
             shadow = previewShadow,
-            fillWidth = false
+            fillWidth = true,
+            modifier = Modifier.fillMaxWidth()
           )
           PreviewStrokedText(
-            text = "• Unsung",
-            fillColor = Color(ls.baseColorHex),
-            strokeColor = Color(ls.baseStrokeColorHex),
+            text = "P2 / Vocal 2 line",
+            fillColor = Color(ls.v2ColorHex),
+            strokeColor = Color(ls.highlightStrokeColorHex),
             strokeWidthPx = previewStrokeWidth,
             fontFamily = previewFontFamily,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Center,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.End,
             shadow = previewShadow,
-            fillWidth = false
+            fillWidth = true,
+            modifier = Modifier.fillMaxWidth()
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            PreviewStrokedText(
+              text = "Duet / P3 ",
+              fillColor = Color(ls.duetColorHex),
+              strokeColor = Color(ls.highlightStrokeColorHex),
+              strokeWidthPx = previewStrokeWidth,
+              fontFamily = previewFontFamily,
+              fontWeight = FontWeight.ExtraBold,
+              textAlign = TextAlign.Center,
+              shadow = previewShadow,
+              fillWidth = false
+            )
+            PreviewStrokedText(
+              text = "• Unsung",
+              fillColor = Color(ls.baseColorHex),
+              strokeColor = Color(ls.baseStrokeColorHex),
+              strokeWidthPx = previewStrokeWidth,
+              fontFamily = previewFontFamily,
+              fontWeight = FontWeight.Medium,
+              textAlign = TextAlign.Center,
+              shadow = previewShadow,
+              fillWidth = false
+            )
+          }
+        }
+      }
+    } else if (ls.style == LyricsAnimStyle.CLASSIC) {
+      Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = palette.accent.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.25f)),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("classic_mode_notice_banner")
+      ) {
+        Text(
+          text = "Karaoke duet layout is disabled in Classic mode. Customize the Classic Line Highlight effect below:",
+          fontSize = 10.5.sp,
+          color = palette.muted,
+          lineHeight = 14.sp,
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Bottom
+      ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+          Text("Line Highlight Effect", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.muted)
+          EnumDropdownSelector(
+            selectedLabel = ls.classicEffect.label,
+            options = ClassicLineEffect.entries.map { it to it.label },
+            onSelect = { chosen ->
+              onUpdateSettings { it.copy(lyrics = it.lyrics.copy(classicEffect = chosen)) }
+            },
+            testTag = "classic_effect_dropdown",
+            modifier = Modifier.fillMaxWidth()
+          )
+        }
+        PillButton(
+          onClick = {
+            onUpdateSettings {
+              it.copy(lyrics = it.lyrics.copy(classicCenterAlign = !it.lyrics.classicCenterAlign))
+            }
+          },
+          primary = ls.classicCenterAlign,
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+          modifier = Modifier.testTag("classic_align_toggle_button")
+        ) {
+          Text(
+            text = if (ls.classicCenterAlign) "Centered" else "Left Align",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
+          )
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        ColorSwatchButton("Active", ls.classicHighlightColorHex) { hex ->
+          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(classicHighlightColorHex = hex)) }
+        }
+        ColorSwatchButton("Inactive", ls.classicInactiveColorHex) { hex ->
+          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(classicInactiveColorHex = hex)) }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Inactive Dim (${(ls.classicInactiveOpacity * 100).roundToInt()}%)",
+            fontSize = 10.5.sp,
+            color = palette.muted
+          )
+          StyledSlider(
+            value = ls.classicInactiveOpacity,
+            onValueChange = { v ->
+              onUpdateSettings { it.copy(lyrics = it.lyrics.copy(classicInactiveOpacity = v.coerceIn(0.15f, 0.80f))) }
+            },
+            valueRange = 0.15f..0.80f,
+            modifier = Modifier.testTag("classic_inactive_opacity_slider")
+          )
+        }
+      }
+
+      val classicAlign = if (ls.classicCenterAlign) TextAlign.Center else TextAlign.Start
+      val classicInactiveColor = Color(ls.classicInactiveColorHex).copy(alpha = ls.classicInactiveOpacity.coerceIn(0.15f, 0.80f))
+      val classicActiveColor = Color(ls.classicHighlightColorHex)
+      val classicActiveShadow = if (ls.classicEffect == ClassicLineEffect.SPOTLIGHT_SCALE) {
+        Shadow(color = classicActiveColor.copy(alpha = 0.72f), offset = Offset.Zero, blurRadius = 18f)
+      } else previewShadow
+      val classicBlurModifier = if (ls.classicEffect == ClassicLineEffect.DEPTH_BLUR) {
+        Modifier.blur(1.4.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+      } else Modifier
+
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(10.dp))
+          .background(Color(0xFF111827))
+          .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+          .padding(horizontal = 10.dp, vertical = 8.dp)
+          .testTag("classic_effect_preview_box")
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(3.dp),
+          horizontalAlignment = if (ls.classicCenterAlign) Alignment.CenterHorizontally else Alignment.Start
+        ) {
+          PreviewStrokedText(
+            text = "Previous lyric line fades out",
+            fillColor = classicInactiveColor,
+            strokeColor = Color(ls.baseStrokeColorHex),
+            strokeWidthPx = previewStrokeWidth * 0.75f,
+            fontFamily = previewFontFamily,
+            fontWeight = FontWeight.Medium,
+            textAlign = classicAlign,
+            shadow = previewShadow,
+            fillWidth = true,
+            modifier = Modifier.fillMaxWidth().then(classicBlurModifier)
+          )
+          Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (ls.classicEffect == ClassicLineEffect.PILL_BAR) {
+              classicActiveColor.copy(alpha = 0.16f)
+            } else Color.Transparent,
+            border = if (ls.classicEffect == ClassicLineEffect.PILL_BAR) {
+              BorderStroke(1.dp, classicActiveColor.copy(alpha = 0.32f))
+            } else null,
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            PreviewStrokedText(
+              text = "Active classic highlight line",
+              fillColor = classicActiveColor,
+              strokeColor = Color(ls.highlightStrokeColorHex),
+              strokeWidthPx = previewStrokeWidth,
+              fontFamily = previewFontFamily,
+              fontWeight = FontWeight.ExtraBold,
+              textAlign = classicAlign,
+              shadow = classicActiveShadow,
+              fillWidth = true,
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = if (ls.classicEffect == ClassicLineEffect.PILL_BAR) 3.dp else 1.dp)
+            )
+          }
+          PreviewStrokedText(
+            text = "Upcoming lyric line waits below",
+            fillColor = classicInactiveColor,
+            strokeColor = Color(ls.baseStrokeColorHex),
+            strokeWidthPx = previewStrokeWidth * 0.75f,
+            fontFamily = previewFontFamily,
+            fontWeight = FontWeight.Medium,
+            textAlign = classicAlign,
+            shadow = previewShadow,
+            fillWidth = true,
+            modifier = Modifier.fillMaxWidth().then(classicBlurModifier)
+          )
+        }
+      }
+    } else {
+      Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = palette.accent.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.25f)),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("kinetic_mode_notice_banner")
+      ) {
+        Text(
+          text = "Karaoke duet layout is disabled in Kinetic Word Spotlight. Words pop in 1–3 word editorial beats with a warm spotlight halo.",
+          fontSize = 10.5.sp,
+          color = palette.muted,
+          lineHeight = 14.sp,
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+      ) {
+        Text("All-Caps Editorial Text", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        StyledSwitch(
+          checked = ls.kineticAllCaps,
+          onCheckedChange = { checked ->
+            onUpdateSettings { it.copy(lyrics = it.lyrics.copy(kineticAllCaps = checked)) }
+          },
+          modifier = Modifier.testTag("kinetic_all_caps_switch")
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        ColorSwatchButton("Text", ls.kineticTextColorHex) { hex ->
+          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(kineticTextColorHex = hex)) }
+        }
+        ColorSwatchButton("Halo", ls.kineticGlowColorHex) { hex ->
+          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(kineticGlowColorHex = hex)) }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Halo Glow (${(ls.kineticGlowIntensity * 100).roundToInt()}%)",
+            fontSize = 10.5.sp,
+            color = palette.muted
+          )
+          StyledSlider(
+            value = ls.kineticGlowIntensity,
+            onValueChange = { v ->
+              onUpdateSettings { it.copy(lyrics = it.lyrics.copy(kineticGlowIntensity = v.coerceIn(0f, 1f))) }
+            },
+            valueRange = 0f..1f,
+            modifier = Modifier.testTag("kinetic_glow_intensity_slider")
+          )
+        }
+      }
+
+      val kText = Color(ls.kineticTextColorHex)
+      val kGlow = Color(ls.kineticGlowColorHex)
+      val kGlowInt = ls.kineticGlowIntensity.coerceIn(0f, 1f)
+      val kTopWord = if (ls.kineticAllCaps) "EVERY ASININE" else "Every asinine"
+      val kFocalWord = if (ls.kineticAllCaps) "DECISION" else "Decision"
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(10.dp))
+          .background(
+            Brush.radialGradient(
+              colors = listOf(
+                kGlow.copy(alpha = 0.24f * kGlowInt),
+                Color(0xFF111827)
+              )
+            )
+          )
+          .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+          .padding(horizontal = 10.dp, vertical = 10.dp)
+          .testTag("kinetic_preview_box"),
+        contentAlignment = Alignment.Center
+      ) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+          Text(
+            text = kTopWord,
+            style = TextStyle(
+              fontFamily = previewFontFamily,
+              fontSize = 10.sp,
+              fontWeight = FontWeight.Bold,
+              letterSpacing = 1.2.sp,
+              color = kText.copy(alpha = 0.9f)
+            )
+          )
+          Text(
+            text = kFocalWord,
+            style = TextStyle(
+              fontFamily = previewFontFamily,
+              fontSize = 20.sp,
+              fontWeight = FontWeight.Black,
+              color = kText,
+              shadow = if (kGlowInt > 0.04f) {
+                Shadow(color = kGlow.copy(alpha = 0.95f * kGlowInt), offset = Offset.Zero, blurRadius = 22f * kGlowInt)
+              } else null
+            )
           )
         }
       }
