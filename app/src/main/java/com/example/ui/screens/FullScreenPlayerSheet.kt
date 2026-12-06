@@ -447,6 +447,7 @@ fun FullScreenPlayerSheet(
           intensity = backdropSpotIntensity,
           spotNormX = backdropSpotX,
           spotNormY = backdropSpotY,
+          clearAreaScale = settings.lyrics.kineticSpotlightClearScale,
           glowColor = Color(settings.lyrics.kineticGlowColorHex),
           glowIntensity = settings.lyrics.kineticGlowIntensity,
           modifier = Modifier.fillMaxSize()
@@ -463,6 +464,7 @@ fun FullScreenPlayerSheet(
         intensity = backdropSpotIntensity,
         spotNormX = backdropSpotX,
         spotNormY = backdropSpotY,
+        clearAreaScale = settings.lyrics.kineticSpotlightClearScale,
         glowColor = Color(settings.lyrics.kineticGlowColorHex),
         glowIntensity = settings.lyrics.kineticGlowIntensity,
         modifier = Modifier.fillMaxSize()
@@ -1663,6 +1665,7 @@ private fun KineticSpotlightBackdropVeil(
   intensity: Float,
   spotNormX: Float,
   spotNormY: Float,
+  clearAreaScale: Float,
   glowColor: Color,
   glowIntensity: Float,
   modifier: Modifier = Modifier
@@ -1670,8 +1673,9 @@ private fun KineticSpotlightBackdropVeil(
   Canvas(modifier = modifier) {
     val active = intensity.coerceIn(0f, 1f)
     val glowStrength = glowIntensity.coerceIn(0f, 1f)
+    val areaScale = clearAreaScale.coerceIn(0.35f, 1.85f)
     val spotCenter = Offset(size.width * spotNormX, size.height * spotNormY)
-    val beamRadius = size.minDimension * (0.58f + 0.24f * active)
+    val beamRadius = (size.minDimension * (0.48f + 0.22f * active) * areaScale).coerceAtLeast(32f)
 
     // Black shade veil over the wallpaper: deep black when spotlight is gone, clearing dramatically inside the beam
     drawRect(

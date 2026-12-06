@@ -114,6 +114,7 @@ class SettingsDataStore(private val context: Context) {
     val LYRICS_KINETIC_TEXT_HEX = longPreferencesKey("lyrics_kinetic_text_hex")
     val LYRICS_KINETIC_GLOW_HEX = longPreferencesKey("lyrics_kinetic_glow_hex")
     val LYRICS_KINETIC_GLOW_INTENSITY = floatPreferencesKey("lyrics_kinetic_glow_intensity")
+    val LYRICS_KINETIC_CLEAR_AREA = floatPreferencesKey("lyrics_kinetic_clear_area")
     val LYRICS_SIZE_BASE_DEFAULT_MIGRATED = booleanPreferencesKey("lyrics_size_base_default_migrated")
     val LYRICS_TAB_DEFAULT_V2_MIGRATED = booleanPreferencesKey("lyrics_tab_default_v2_migrated")
 
@@ -274,7 +275,8 @@ class SettingsDataStore(private val context: Context) {
         kineticAllCaps = p[Keys.LYRICS_KINETIC_ALL_CAPS] ?: d.lyrics.kineticAllCaps,
         kineticTextColorHex = p[Keys.LYRICS_KINETIC_TEXT_HEX] ?: d.lyrics.kineticTextColorHex,
         kineticGlowColorHex = p[Keys.LYRICS_KINETIC_GLOW_HEX] ?: d.lyrics.kineticGlowColorHex,
-        kineticGlowIntensity = (p[Keys.LYRICS_KINETIC_GLOW_INTENSITY] ?: d.lyrics.kineticGlowIntensity).coerceIn(0f, 1f)
+        kineticGlowIntensity = (p[Keys.LYRICS_KINETIC_GLOW_INTENSITY] ?: d.lyrics.kineticGlowIntensity).coerceIn(0f, 1f),
+        kineticSpotlightClearScale = (p[Keys.LYRICS_KINETIC_CLEAR_AREA] ?: d.lyrics.kineticSpotlightClearScale).coerceIn(0.35f, 1.85f)
       ),
       visualizer = VisualizerSettings(
         enabled = if (p[Keys.OFF_DEFAULTS_V1_MIGRATED] != true) d.visualizer.enabled else (p[Keys.VIS_ENABLED] ?: d.visualizer.enabled),
@@ -427,6 +429,7 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.LYRICS_KINETIC_TEXT_HEX] = s.lyrics.kineticTextColorHex
       p[Keys.LYRICS_KINETIC_GLOW_HEX] = s.lyrics.kineticGlowColorHex
       p[Keys.LYRICS_KINETIC_GLOW_INTENSITY] = s.lyrics.kineticGlowIntensity.coerceIn(0f, 1f)
+      p[Keys.LYRICS_KINETIC_CLEAR_AREA] = s.lyrics.kineticSpotlightClearScale.coerceIn(0.35f, 1.85f)
       p[Keys.LYRICS_SIZE_BASE_DEFAULT_MIGRATED] = true
       p[Keys.LYRICS_TAB_DEFAULT_V2_MIGRATED] = true
 

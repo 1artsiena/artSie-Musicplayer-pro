@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -1241,7 +1242,7 @@ private fun LyricsAndVisualizerTab(
           .testTag("kinetic_mode_notice_banner")
       ) {
         Text(
-          text = "Karaoke duet layout is disabled in Kinetic Word Spotlight. Words pop in 1–3 word editorial beats with a warm spotlight halo.",
+          text = "Karaoke duet layout is disabled in Kinetic Word Spotlight. Words pop in 3-word spotlight beats that spawn across the screen.",
           fontSize = 10.5.sp,
           color = palette.muted,
           lineHeight = 14.sp,
@@ -1292,23 +1293,47 @@ private fun LyricsAndVisualizerTab(
         }
       }
 
+      Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+          text = "Spotlight Clear Area (${(ls.kineticSpotlightClearScale * 100).roundToInt()}%)",
+          fontSize = 10.5.sp,
+          color = palette.muted
+        )
+        StyledSlider(
+          value = ls.kineticSpotlightClearScale,
+          onValueChange = { v ->
+            onUpdateSettings { it.copy(lyrics = it.lyrics.copy(kineticSpotlightClearScale = v.coerceIn(0.35f, 1.85f))) }
+          },
+          valueRange = 0.35f..1.85f,
+          modifier = Modifier.testTag("kinetic_clear_area_slider")
+        )
+      }
+
       val kText = Color(ls.kineticTextColorHex)
       val kGlow = Color(ls.kineticGlowColorHex)
       val kGlowInt = ls.kineticGlowIntensity.coerceIn(0f, 1f)
-      val kTopWord = if (ls.kineticAllCaps) "EVERY ASININE" else "Every asinine"
-      val kFocalWord = if (ls.kineticAllCaps) "DECISION" else "Decision"
+      val kClearScale = ls.kineticSpotlightClearScale.coerceIn(0.35f, 1.85f)
+      val kTopWord = if (ls.kineticAllCaps) "WHO MADE INCOMPETENCE" else "Who made incompetence"
+      val kFocalWord = if (ls.kineticAllCaps) "PREREQUISITE" else "Prerequisite"
       Box(
         modifier = Modifier
           .fillMaxWidth()
           .clip(RoundedCornerShape(10.dp))
-          .background(
-            Brush.radialGradient(
-              colors = listOf(
-                kGlow.copy(alpha = 0.24f * kGlowInt),
-                Color(0xFF111827)
+          .background(Color(0xFF0A0E17))
+          .drawBehind {
+            val clearRadius = (size.minDimension * 0.65f * kClearScale).coerceAtLeast(24f)
+            drawRect(
+              brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                  0.0f to kGlow.copy(alpha = 0.24f * kGlowInt + 0.10f),
+                  0.55f to Color(0xFF1E293B).copy(alpha = 0.45f),
+                  1.0f to Color.Black.copy(alpha = 0.92f)
+                ),
+                center = center,
+                radius = clearRadius
               )
             )
-          )
+          }
           .border(1.dp, palette.border, RoundedCornerShape(10.dp))
           .padding(horizontal = 10.dp, vertical = 10.dp)
           .testTag("kinetic_preview_box"),

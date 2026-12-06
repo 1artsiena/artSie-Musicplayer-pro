@@ -135,42 +135,9 @@ fun buildKineticBeats(line: LyricLine): List<KineticBeat> {
   val beats = mutableListOf<KineticBeat>()
   var idx = 0
   while (idx < tokens.size) {
-    val group = mutableListOf<WordTiming>()
-    val first = tokens[idx]
-    group += first
-    idx++
-
-    // Long solo focal word (e.g. "PREREQUISITE", "INCOMPETENCE") stands dramatically alone
-    if (cleanWordAlphaLen(first.text) < 10) {
-      while (idx < tokens.size && group.size < 3) {
-        val next = tokens[idx]
-        val currentChars = group.sumOf { cleanWordAlphaLen(it.text) }
-        val nextChars = cleanWordAlphaLen(next.text)
-        val hasContentAlready = group.any { !isKineticFiller(it.text) }
-
-        if (nextChars >= 10) {
-          // Allow at most 1 short lead-in filler (like "A", "THE") with a long word, otherwise let it punch solo
-          if (group.size == 1 && isKineticFiller(group[0].text) && cleanWordAlphaLen(group[0].text) <= 4) {
-            group += next
-            idx++
-          }
-          break
-        }
-
-        if (currentChars + nextChars > 16 && hasContentAlready) {
-          break
-        }
-        if (group.size >= 2 && hasContentAlready && !isKineticFiller(next.text)) {
-          break
-        }
-
-        group += next
-        idx++
-        if (!isKineticFiller(next.text) && nextChars >= 6 && group.size >= 2) {
-          break
-        }
-      }
-    }
+    val endIdx = (idx + 3).coerceAtMost(tokens.size)
+    val group = tokens.subList(idx, endIdx).toList()
+    idx = endIdx
 
     val focalIndex = selectKineticFocalIndex(group)
     val startSec = group.first().startSec
@@ -661,9 +628,10 @@ fun KineticSpotlightLyricsStage(
     ) {
       val stageMaxWidth = maxWidth
       if (glowIntensity > 0.02f && smoothSpotlightIntensity > 0.01f) {
+        val clearAreaScale = ls.kineticSpotlightClearScale.coerceIn(0.35f, 1.85f)
         Canvas(modifier = Modifier.fillMaxSize()) {
           val spotCenter = Offset(size.width * smoothSpotX, size.height * smoothSpotY)
-          val radius = size.minDimension * (0.38f + glowIntensity * 0.22f)
+          val radius = (size.minDimension * (0.34f + glowIntensity * 0.20f) * clearAreaScale).coerceAtLeast(36f)
           drawCircle(
             brush = Brush.radialGradient(
               colors = listOf(
@@ -860,9 +828,10 @@ private fun KineticBeatStack(
   val focalBaseSp = (baseSizeSp * 1.44f).coerceIn(26f, 70f)
   val cleanLen = cleanWordAlphaLen(focalWord.text)
   val fittedFocalSp = when {
-    cleanLen >= 13 -> (focalBaseSp * 0.66f).coerceAtLeast(22f)
-    cleanLen >= 10 -> (focalBaseSp * 0.76f).coerceAtLeast(24f)
-    cleanLen >= 8 -> (focalBaseSp * 0.86f).coerceAtLeast(26f)
+    cleanLen >= 15 -> (focalBaseSp * 0.56f).coerceAtLeast(18f)
+    cleanLen >= 13 -> (focalBaseSp * 0.66f).coerceAtLeast(21f)
+    cleanLen >= 10 -> (focalBaseSp * 0.76f).coerceAtLeast(23f)
+    cleanLen >= 8 -> (focalBaseSp * 0.86f).coerceAtLeast(25f)
     else -> focalBaseSp
   }
   val topSizeSp = (fittedFocalSp * 0.48f).coerceIn(14f, 32f)

@@ -325,7 +325,8 @@ data class LyricsSettings(
   val kineticAllCaps: Boolean = true,
   val kineticTextColorHex: Long = 0xFFFFFFFF,
   val kineticGlowColorHex: Long = 0xFFFFEA8A,
-  val kineticGlowIntensity: Float = 0.90f
+  val kineticGlowIntensity: Float = 0.90f,
+  val kineticSpotlightClearScale: Float = 1.0f
 )
 
 @Immutable

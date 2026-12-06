@@ -28,11 +28,12 @@ class KineticLyricsBeatTest {
     val defaults = LyricsSettings()
     assertEquals(ClassicLineEffect.SPOTLIGHT_SCALE, defaults.classicEffect)
     assertTrue(defaults.kineticAllCaps)
+    assertEquals(1.0f, defaults.kineticSpotlightClearScale, 0.001f)
   }
 
   @Test
-  fun buildKineticBeatsChunksShortPhrasesAndSelectsContentFocalWord() {
-    val line = LyricLine(
+  fun buildKineticBeatsAlwaysGroupsThreeWordsWhenAvailableWithOneToThreeRemainder() {
+    val line5 = LyricLine(
       timeSec = 10f,
       endSec = 14f,
       text = "Who made incompetence a prerequisite",
@@ -46,15 +47,22 @@ class KineticLyricsBeatTest {
       )
     )
 
-    val beats = buildKineticBeats(line)
-    assertTrue(beats.size >= 3)
-    assertEquals(listOf("Who", "made"), beats.first().words.map { it.text })
-    assertEquals(1, beats.first().focalIndex)
+    val beats5 = buildKineticBeats(line5)
+    assertEquals(2, beats5.size)
+    assertEquals(listOf("Who", "made", "incompetence"), beats5[0].words.map { it.text })
+    assertEquals(2, beats5[0].focalIndex)
+    assertEquals(listOf("a", "prerequisite"), beats5[1].words.map { it.text })
 
-    // Long content words ("incompetence", "prerequisite") stay prominent without crowding
-    val allWords = beats.flatMap { it.words }.map { it.text }
-    assertEquals(listOf("Who", "made", "incompetence", "a", "prerequisite"), allWords)
-    assertTrue(beats.all { it.words.size in 1..3 && it.focalIndex in it.words.indices })
+    val line6 = LyricLine(
+      timeSec = 30f,
+      endSec = 35f,
+      text = "One two three four five six",
+      part = DuetPart.CENTER
+    )
+    val beats6 = buildKineticBeats(line6)
+    assertEquals(2, beats6.size)
+    assertEquals(3, beats6[0].words.size)
+    assertEquals(3, beats6[1].words.size)
   }
 
   @Test
@@ -68,7 +76,7 @@ class KineticLyricsBeatTest {
     )
 
     val beats = buildKineticBeats(line)
-    assertTrue(beats.isNotEmpty())
+    assertEquals(1, beats.size)
     assertEquals(20f, beats.first().startSec, 0.01f)
     assertEquals(24f, beats.last().endSec, 0.01f)
     val words = beats.flatMap { it.words }.map { it.text }
@@ -106,13 +114,15 @@ class KineticLyricsBeatTest {
   fun spotlightIntensityTurnsClearDuringWordHitAndBackToDarkAfterward() {
     val line0 = LyricLine(
       timeSec = 10f,
-      endSec = 13f,
-      text = "Who made incompetence",
+      endSec = 14f,
+      text = "Who made incompetence a prerequisite",
       part = DuetPart.CENTER,
       wordTimings = listOf(
         WordTiming(10.0f, 10.5f, "Who "),
         WordTiming(10.5f, 11.2f, "made "),
-        WordTiming(11.4f, 13.0f, "incompetence")
+        WordTiming(11.2f, 12.2f, "incompetence "),
+        WordTiming(12.2f, 12.6f, "a "),
+        WordTiming(12.6f, 14.0f, "prerequisite")
       )
     )
     val line1 = LyricLine(
@@ -134,21 +144,21 @@ class KineticLyricsBeatTest {
     assertFalse(beforeFrame.showBeat)
     assertEquals(0f, beforeFrame.intensity, 0.01f)
 
-    // During active first beat: spotlight clear at center intro
-    val activeBeat0 = computeKineticSpotlightFrame(lyrics, activeIndex = 0, curSec = 10.6f, beats = beats0)
+    // During active first 3-word beat: spotlight clear at center intro
+    val activeBeat0 = computeKineticSpotlightFrame(lyrics, activeIndex = 0, curSec = 10.8f, beats = beats0)
     assertTrue(activeBeat0.showBeat)
     assertEquals(0, activeBeat0.beatIndex)
     assertEquals(1.0f, activeBeat0.intensity, 0.05f)
 
-    // During second beat after 1-2 words finish: spawns away from intro center and shifts spotlight center
-    val activeBeat1 = computeKineticSpotlightFrame(lyrics, activeIndex = 0, curSec = 11.8f, beats = beats0)
+    // During second beat after the 3 words finish: spawns away from intro center and shifts spotlight center
+    val activeBeat1 = computeKineticSpotlightFrame(lyrics, activeIndex = 0, curSec = 13.0f, beats = beats0)
     assertTrue(activeBeat1.showBeat)
     assertEquals(1, activeBeat1.beatIndex)
     assertEquals(1.0f, activeBeat1.intensity, 0.05f)
     assertNotEquals(activeBeat0.anchorIndex, activeBeat1.anchorIndex)
 
     // During silent instrumental gap after beat finishes: fades back to black
-    val gapFrame = computeKineticSpotlightFrame(lyrics, activeIndex = 0, curSec = 15.0f, beats = beats0)
+    val gapFrame = computeKineticSpotlightFrame(lyrics, activeIndex = 0, curSec = 16.0f, beats = beats0)
     assertFalse(gapFrame.showBeat)
     assertEquals(0f, gapFrame.intensity, 0.01f)
   }
