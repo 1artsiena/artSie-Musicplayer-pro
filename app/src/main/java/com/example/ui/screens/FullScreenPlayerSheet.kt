@@ -331,19 +331,16 @@ fun FullScreenPlayerSheet(
   val isKineticSpotlightActive = activeTab == PlayerSheetTab.LYRICS &&
     settings.lyrics.style == LyricsAnimStyle.KINETIC_SPOTLIGHT &&
     lyrics.isNotEmpty()
-  val kineticActiveIndex = remember(isKineticSpotlightActive, lyrics, lyricsClockSec) {
-    if (isKineticSpotlightActive) findActiveLyricIndex(lyrics, lyricsClockSec) else 0
-  }
-  val kineticBeats = remember(isKineticSpotlightActive, lyrics, kineticActiveIndex) {
-    if (isKineticSpotlightActive && kineticActiveIndex in lyrics.indices) {
-      buildKineticBeats(lyrics[kineticActiveIndex], kineticActiveIndex)
+  val kineticBeats = remember(isKineticSpotlightActive, lyrics) {
+    if (isKineticSpotlightActive) {
+      buildKineticSongBeats(lyrics)
     } else {
       emptyList()
     }
   }
-  val kineticFrame = remember(isKineticSpotlightActive, lyrics, kineticActiveIndex, lyricsClockSec, kineticBeats) {
+  val kineticFrame = remember(isKineticSpotlightActive, lyricsClockSec, kineticBeats) {
     if (isKineticSpotlightActive) {
-      computeKineticSpotlightFrame(lyrics, kineticActiveIndex, lyricsClockSec, kineticBeats)
+      computeKineticSongSpotlightFrame(kineticBeats, lyricsClockSec)
     } else {
       null
     }

@@ -119,6 +119,7 @@ class SettingsDataStore(private val context: Context) {
     val LYRICS_KINETIC_SMALL_SIZE_SP = floatPreferencesKey("lyrics_kinetic_small_size_sp")
     val LYRICS_KINETIC_MEDIUM_SCALE = floatPreferencesKey("lyrics_kinetic_medium_scale")
     val LYRICS_KINETIC_LARGE_SCALE = floatPreferencesKey("lyrics_kinetic_large_scale")
+    val LYRICS_KINETIC_STROKE_EN = booleanPreferencesKey("lyrics_kinetic_stroke_en")
     val KINETIC_CLEAR_V13_MIGRATED = booleanPreferencesKey("kinetic_clear_v13_migrated")
     val LYRICS_STYLE_KINETIC_V13_MIGRATED = booleanPreferencesKey("lyrics_style_kinetic_v13_migrated")
     val LYRICS_SIZE_BASE_DEFAULT_MIGRATED = booleanPreferencesKey("lyrics_size_base_default_migrated")
@@ -292,7 +293,8 @@ class SettingsDataStore(private val context: Context) {
           ).coerceIn(0.35f, 1.85f),
         kineticSmallSizeSp = (p[Keys.LYRICS_KINETIC_SMALL_SIZE_SP] ?: d.lyrics.kineticSmallSizeSp).coerceIn(12f, 26f),
         kineticMediumScale = (p[Keys.LYRICS_KINETIC_MEDIUM_SCALE] ?: d.lyrics.kineticMediumScale).coerceIn(1.3f, 2.8f),
-        kineticLargeScale = (p[Keys.LYRICS_KINETIC_LARGE_SCALE] ?: d.lyrics.kineticLargeScale).coerceIn(2.0f, 4.2f)
+        kineticLargeScale = (p[Keys.LYRICS_KINETIC_LARGE_SCALE] ?: d.lyrics.kineticLargeScale).coerceIn(2.0f, 4.2f),
+        kineticStrokeEnabled = p[Keys.LYRICS_KINETIC_STROKE_EN] ?: d.lyrics.kineticStrokeEnabled
       ),
       visualizer = VisualizerSettings(
         enabled = if (p[Keys.OFF_DEFAULTS_V1_MIGRATED] != true) d.visualizer.enabled else (p[Keys.VIS_ENABLED] ?: d.visualizer.enabled),
@@ -450,6 +452,7 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.LYRICS_KINETIC_SMALL_SIZE_SP] = s.lyrics.kineticSmallSizeSp.coerceIn(12f, 26f)
       p[Keys.LYRICS_KINETIC_MEDIUM_SCALE] = s.lyrics.kineticMediumScale.coerceIn(1.3f, 2.8f)
       p[Keys.LYRICS_KINETIC_LARGE_SCALE] = s.lyrics.kineticLargeScale.coerceIn(2.0f, 4.2f)
+      p[Keys.LYRICS_KINETIC_STROKE_EN] = s.lyrics.kineticStrokeEnabled
       p[Keys.KINETIC_CLEAR_V13_MIGRATED] = true
       p[Keys.LYRICS_STYLE_KINETIC_V13_MIGRATED] = true
       p[Keys.LYRICS_SIZE_BASE_DEFAULT_MIGRATED] = true

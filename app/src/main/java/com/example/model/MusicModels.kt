@@ -337,7 +337,8 @@ data class LyricsSettings(
   val kineticSpotlightClearScale: Float = 0.55f,
   val kineticSmallSizeSp: Float = 16f,
   val kineticMediumScale: Float = 2.0f,
-  val kineticLargeScale: Float = 3.0f
+  val kineticLargeScale: Float = 3.0f,
+  val kineticStrokeEnabled: Boolean = false
 )
 
 enum class KineticWordSizeTier {

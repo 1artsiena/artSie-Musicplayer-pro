@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -1456,64 +1457,134 @@ private fun LyricsAndVisualizerTab(
           .testTag("kinetic_preview_box"),
         contentAlignment = Alignment.Center
       ) {
+        val previewStrokePx = if (ls.kineticStrokeEnabled && ls.strokeWidthPx > 0f) {
+          with(LocalDensity.current) { (ls.strokeWidthPx * 0.45f).coerceAtLeast(0.8f).dp.toPx() }
+        } else 0f
+        val previewStrokeColor = Color(ls.highlightStrokeColorHex).copy(alpha = 0.72f)
+        val previewGapDp = (pSmallSp * 0.10f).coerceIn(1f, 2f).dp
         Column(
           horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(5.dp)
+          verticalArrangement = Arrangement.spacedBy(previewGapDp)
         ) {
-          Text(
-            text = kWord1,
-            maxLines = 1,
-            style = TextStyle(
-              fontFamily = previewFontFamily,
-              fontSize = pSmallSp.sp,
-              fontWeight = FontWeight.SemiBold,
-              letterSpacing = 1.2.sp,
-              color = kText.copy(alpha = 0.88f)
+          Box(contentAlignment = Alignment.Center) {
+            if (previewStrokePx > 0f) {
+              Text(
+                text = kWord1,
+                maxLines = 1,
+                style = TextStyle(
+                  fontFamily = previewFontFamily,
+                  fontSize = pSmallSp.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  letterSpacing = 1.2.sp,
+                  lineHeight = (pSmallSp * 0.86f).sp,
+                  color = previewStrokeColor,
+                  drawStyle = Stroke(width = previewStrokePx * 0.65f, join = StrokeJoin.Round),
+                  platformStyle = PlatformTextStyle(includeFontPadding = false)
+                )
+              )
+            }
+            Text(
+              text = kWord1,
+              maxLines = 1,
+              style = TextStyle(
+                fontFamily = previewFontFamily,
+                fontSize = pSmallSp.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.2.sp,
+                lineHeight = (pSmallSp * 0.86f).sp,
+                color = kText.copy(alpha = 0.88f),
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+              )
             )
-          )
-          Text(
-            text = kWord2,
-            maxLines = 1,
+          }
+          Box(
             modifier = Modifier
-              .padding(vertical = (pLargeSp * 0.12f).dp)
+              .padding(vertical = (pLargeSp * 0.03f).dp)
               .graphicsLayer {
                 scaleX = 0.90f
                 scaleY = 1.32f
               },
-            style = TextStyle(
-              fontFamily = previewFontFamily,
-              fontSize = pLargeSp.sp,
-              fontWeight = FontWeight.Black,
-              letterSpacing = (-0.5).sp,
-              color = kText,
-              shadow = if (kGlowInt > 0.04f) {
-                Shadow(color = kGlow.copy(alpha = 0.95f * kGlowInt), offset = Offset.Zero, blurRadius = 24f * kGlowInt)
-              } else null
+            contentAlignment = Alignment.Center
+          ) {
+            if (previewStrokePx > 0f) {
+              Text(
+                text = kWord2,
+                maxLines = 1,
+                style = TextStyle(
+                  fontFamily = previewFontFamily,
+                  fontSize = pLargeSp.sp,
+                  fontWeight = FontWeight.Black,
+                  letterSpacing = (-0.5).sp,
+                  lineHeight = (pLargeSp * 0.86f).sp,
+                  color = previewStrokeColor,
+                  drawStyle = Stroke(width = previewStrokePx, join = StrokeJoin.Round),
+                  platformStyle = PlatformTextStyle(includeFontPadding = false)
+                )
+              )
+            }
+            Text(
+              text = kWord2,
+              maxLines = 1,
+              style = TextStyle(
+                fontFamily = previewFontFamily,
+                fontSize = pLargeSp.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-0.5).sp,
+                lineHeight = (pLargeSp * 0.86f).sp,
+                color = kText,
+                shadow = if (kGlowInt > 0.04f) {
+                  Shadow(color = kGlow.copy(alpha = 0.95f * kGlowInt), offset = Offset.Zero, blurRadius = 24f * kGlowInt)
+                } else null,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+              )
             )
-          )
-          Text(
-            text = kWord3,
-            maxLines = 1,
+          }
+          Box(
             modifier = Modifier
-              .padding(vertical = (pMedSp * 0.06f).dp)
+              .padding(vertical = (pMedSp * 0.02f).dp)
               .graphicsLayer {
                 scaleX = 0.94f
                 scaleY = 1.18f
               },
-            style = TextStyle(
-              fontFamily = previewFontFamily,
-              fontSize = pMedSp.sp,
-              fontWeight = FontWeight.ExtraBold,
-              letterSpacing = 0.5.sp,
-              color = kText.copy(alpha = 0.94f)
+            contentAlignment = Alignment.Center
+          ) {
+            if (previewStrokePx > 0f) {
+              Text(
+                text = kWord3,
+                maxLines = 1,
+                style = TextStyle(
+                  fontFamily = previewFontFamily,
+                  fontSize = pMedSp.sp,
+                  fontWeight = FontWeight.ExtraBold,
+                  letterSpacing = 0.5.sp,
+                  lineHeight = (pMedSp * 0.86f).sp,
+                  color = previewStrokeColor,
+                  drawStyle = Stroke(width = previewStrokePx * 0.8f, join = StrokeJoin.Round),
+                  platformStyle = PlatformTextStyle(includeFontPadding = false)
+                )
+              )
+            }
+            Text(
+              text = kWord3,
+              maxLines = 1,
+              style = TextStyle(
+                fontFamily = previewFontFamily,
+                fontSize = pMedSp.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.5.sp,
+                lineHeight = (pMedSp * 0.86f).sp,
+                color = kText.copy(alpha = 0.94f),
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+              )
             )
-          )
+          }
         }
       }
     }
 
     HorizontalDivider(color = palette.border)
 
+    val isKineticStyle = ls.style == LyricsAnimStyle.KINETIC_SPOTLIGHT
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
@@ -1531,16 +1602,26 @@ private fun LyricsAndVisualizerTab(
           color = palette.text,
           modifier = Modifier.align(Alignment.CenterVertically)
         )
-        ColorSwatchButton("Base", ls.baseStrokeColorHex) { hex ->
-          onUpdateSettings { it.copy(lyrics = it.lyrics.copy(baseStrokeColorHex = hex)) }
+        if (!isKineticStyle) {
+          ColorSwatchButton("Base", ls.baseStrokeColorHex) { hex ->
+            onUpdateSettings { it.copy(lyrics = it.lyrics.copy(baseStrokeColorHex = hex)) }
+          }
         }
-        ColorSwatchButton("Highlight", ls.highlightStrokeColorHex) { hex ->
+        ColorSwatchButton(if (isKineticStyle) "Stroke" else "Highlight", ls.highlightStrokeColorHex) { hex ->
           onUpdateSettings { it.copy(lyrics = it.lyrics.copy(highlightStrokeColorHex = hex)) }
         }
       }
       StyledSwitch(
-        checked = ls.strokeEnabled,
-        onCheckedChange = { checked -> onUpdateSettings { it.copy(lyrics = it.lyrics.copy(strokeEnabled = checked)) } },
+        checked = if (isKineticStyle) ls.kineticStrokeEnabled else ls.strokeEnabled,
+        onCheckedChange = { checked ->
+          onUpdateSettings {
+            if (isKineticStyle) {
+              it.copy(lyrics = it.lyrics.copy(kineticStrokeEnabled = checked))
+            } else {
+              it.copy(lyrics = it.lyrics.copy(strokeEnabled = checked))
+            }
+          }
+        },
         modifier = Modifier.testTag("lyrics_stroke_switch")
       )
     }

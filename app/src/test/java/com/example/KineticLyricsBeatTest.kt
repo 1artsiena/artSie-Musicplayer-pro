@@ -10,6 +10,8 @@ import com.example.model.LyricsSettings
 import com.example.model.ThemeConfig
 import com.example.model.WordTiming
 import com.example.ui.screens.buildKineticBeats
+import com.example.ui.screens.buildKineticSongBeats
+import com.example.ui.screens.computeKineticSongSpotlightFrame
 import com.example.ui.screens.computeKineticSpotlightFrame
 import com.example.ui.screens.selectKineticSpawnSlot
 import org.junit.Assert.assertEquals
@@ -36,6 +38,8 @@ class KineticLyricsBeatTest {
     assertEquals(16f, defaults.kineticSmallSizeSp, 0.001f)
     assertEquals(2.0f, defaults.kineticMediumScale, 0.001f)
     assertEquals(3.0f, defaults.kineticLargeScale, 0.001f)
+    assertFalse(defaults.kineticStrokeEnabled)
+    assertTrue(defaults.strokeEnabled)
 
     val themeDefaults = ThemeConfig()
     assertEquals(0f, themeDefaults.bgBlurDp, 0.001f)
@@ -204,5 +208,68 @@ class KineticLyricsBeatTest {
     val gapFrame = computeKineticSpotlightFrame(lyrics, activeIndex = 0, curSec = 16.0f, beats = beats0)
     assertFalse(gapFrame.showBeat)
     assertEquals(0f, gapFrame.intensity, 0.01f)
+  }
+
+  @Test
+  fun buildKineticSongBeatsAlwaysShowsThreeWordsAndOnlyLastOneOrTwoAtEnd() {
+    val line0 = LyricLine(
+      timeSec = 10f,
+      endSec = 14f,
+      text = "Who made incompetence a prerequisite", // 5 words
+      part = DuetPart.CENTER,
+      wordTimings = listOf(
+        WordTiming(10.0f, 10.5f, "Who "),
+        WordTiming(10.5f, 11.2f, "made "),
+        WordTiming(11.2f, 12.2f, "incompetence "),
+        WordTiming(12.2f, 12.6f, "a "),
+        WordTiming(12.6f, 14.0f, "prerequisite")
+      )
+    )
+    val line1 = LyricLine(
+      timeSec = 14.1f,
+      endSec = 18.0f,
+      text = "Watch it shine tonight", // 4 words (total 9 -> 3, 3, 3)
+      part = DuetPart.CENTER,
+      wordTimings = listOf(
+        WordTiming(14.1f, 15.0f, "Watch "),
+        WordTiming(15.0f, 15.8f, "it "),
+        WordTiming(15.8f, 16.8f, "shine "),
+        WordTiming(16.8f, 18.0f, "tonight")
+      )
+    )
+    val line2 = LyricLine(
+      timeSec = 18.1f,
+      endSec = 20.0f,
+      text = "Right now", // +2 words = 11 total -> 3, 3, 3, 2!
+      part = DuetPart.CENTER,
+      wordTimings = listOf(
+        WordTiming(18.1f, 19.0f, "Right "),
+        WordTiming(19.0f, 20.0f, "now")
+      )
+    )
+
+    val songBeats = buildKineticSongBeats(listOf(line0, line1, line2))
+    assertEquals(4, songBeats.size)
+    assertEquals(listOf("Who", "made", "incompetence"), songBeats[0].words.map { it.text })
+    assertEquals(listOf("a", "prerequisite", "Watch"), songBeats[1].words.map { it.text })
+    assertEquals(listOf("it", "shine", "tonight"), songBeats[2].words.map { it.text })
+    assertEquals(listOf("Right", "now"), songBeats[3].words.map { it.text })
+
+    // All beats except the very last must contain 3 words
+    assertTrue(songBeats.dropLast(1).all { it.words.size == 3 })
+
+    val beforeStart = computeKineticSongSpotlightFrame(songBeats, curSec = 4.0f)
+    assertFalse(beforeStart.showBeat)
+    assertEquals(0f, beforeStart.intensity, 0.01f)
+
+    val crossLineBeat = computeKineticSongSpotlightFrame(songBeats, curSec = 14.3f)
+    assertTrue(crossLineBeat.showBeat)
+    assertEquals(1, crossLineBeat.beatIndex)
+    assertEquals(1.0f, crossLineBeat.intensity, 0.05f)
+
+    val finalTailBeat = computeKineticSongSpotlightFrame(songBeats, curSec = 19.2f)
+    assertTrue(finalTailBeat.showBeat)
+    assertEquals(3, finalTailBeat.beatIndex)
+    assertEquals(1.0f, finalTailBeat.intensity, 0.05f)
   }
 }
