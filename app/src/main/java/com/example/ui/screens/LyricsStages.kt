@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -40,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
@@ -71,6 +74,7 @@ import com.example.model.LyricLine
 import com.example.model.LyricsSettings
 import com.example.model.WordTiming
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Immutable
@@ -197,6 +201,190 @@ private fun selectKineticFocalIndex(group: List<WordTiming>): Int {
     }
   }
   return bestIdx
+}
+
+@Immutable
+data class KineticSpawnSlot(
+  val biasX: Float,
+  val biasY: Float,
+  val textAlign: TextAlign
+)
+
+@Immutable
+data class KineticSpotlightFrame(
+  val showBeat: Boolean,
+  val beatIndex: Int,
+  val intensity: Float,
+  val anchorIndex: Int,
+  val slot: KineticSpawnSlot,
+  val spotNormX: Float,
+  val spotNormY: Float
+)
+
+private val KINETIC_INTRO_SLOT = KineticSpawnSlot(
+  biasX = 0f,
+  biasY = -0.04f,
+  textAlign = TextAlign.Center
+)
+
+private val KINETIC_SPAWN_ANCHORS = listOf(
+  KineticSpawnSlot(biasX = -0.76f, biasY = -0.60f, textAlign = TextAlign.Start),   // Upper Left
+  KineticSpawnSlot(biasX = 0.76f, biasY = 0.54f, textAlign = TextAlign.End),       // Lower Right
+  KineticSpawnSlot(biasX = 0.72f, biasY = -0.54f, textAlign = TextAlign.End),      // Upper Right
+  KineticSpawnSlot(biasX = -0.72f, biasY = 0.56f, textAlign = TextAlign.Start),    // Lower Left
+  KineticSpawnSlot(biasX = -0.82f, biasY = -0.04f, textAlign = TextAlign.Start),   // Mid Left
+  KineticSpawnSlot(biasX = 0.82f, biasY = 0.08f, textAlign = TextAlign.End),       // Mid Right
+  KineticSpawnSlot(biasX = 0.20f, biasY = -0.68f, textAlign = TextAlign.Center),   // Top Center-Right
+  KineticSpawnSlot(biasX = -0.20f, biasY = 0.66f, textAlign = TextAlign.Center)    // Bottom Center-Left
+)
+
+private fun rawKineticAnchorIndex(lineIndex: Int, beatIndex: Int): Int {
+  if (lineIndex <= 0 && beatIndex <= 0) return -1
+  var h = (lineIndex * 73 + beatIndex * 139 + (lineIndex xor beatIndex) * 29 + 17) and 0x7FFFFFFF
+  h = ((h ushr 4) xor h) and 0x7FFFFFFF
+  return h % KINETIC_SPAWN_ANCHORS.size
+}
+
+fun selectKineticSpawnSlot(
+  lineIndex: Int,
+  beatIndex: Int,
+  maxWordLen: Int = 6,
+  previousAnchorIndex: Int = Int.MIN_VALUE
+): Pair<Int, KineticSpawnSlot> {
+  if (lineIndex <= 0 && beatIndex <= 0) {
+    return -1 to KINETIC_INTRO_SLOT
+  }
+  var anchorIdx = rawKineticAnchorIndex(lineIndex, beatIndex).coerceIn(0, KINETIC_SPAWN_ANCHORS.lastIndex)
+  if (previousAnchorIndex in KINETIC_SPAWN_ANCHORS.indices && anchorIdx == previousAnchorIndex) {
+    anchorIdx = (anchorIdx + 3) % KINETIC_SPAWN_ANCHORS.size
+  }
+  val base = KINETIC_SPAWN_ANCHORS[anchorIdx]
+  // Long solo words scale horizontal bias subtly so they stay centered enough to read cleanly without clipping
+  val xScale = when {
+    maxWordLen >= 12 -> 0.26f
+    maxWordLen >= 9 -> 0.54f
+    else -> 1f
+  }
+  val scaledBiasX = (base.biasX * xScale).coerceIn(-0.88f, 0.88f)
+  val alignedText = when {
+    scaledBiasX < -0.26f -> TextAlign.Start
+    scaledBiasX > 0.26f -> TextAlign.End
+    else -> TextAlign.Center
+  }
+  return anchorIdx to KineticSpawnSlot(
+    biasX = scaledBiasX,
+    biasY = base.biasY,
+    textAlign = alignedText
+  )
+}
+
+fun resolveKineticAnchorIndex(
+  lyrics: List<LyricLine>,
+  lineIndex: Int,
+  beatIndex: Int
+): Int {
+  if (lineIndex <= 0 && beatIndex <= 0) return -1
+  val startLine = (lineIndex - 3).coerceAtLeast(0)
+  var prevAnchor = Int.MIN_VALUE
+  for (li in startLine..lineIndex) {
+    val line = lyrics.getOrNull(li) ?: continue
+    val lineBeatsCount = if (li == lineIndex) {
+      (beatIndex + 1).coerceAtLeast(1)
+    } else {
+      buildKineticBeats(line).size.coerceAtLeast(1)
+    }
+    val maxBeat = if (li == lineIndex) beatIndex else lineBeatsCount - 1
+    for (bi in 0..maxBeat) {
+      val maxLen = if (li == lineIndex && bi == beatIndex) 6 else 6
+      prevAnchor = selectKineticSpawnSlot(
+        lineIndex = li,
+        beatIndex = bi,
+        maxWordLen = maxLen,
+        previousAnchorIndex = prevAnchor
+      ).first
+    }
+  }
+  return prevAnchor
+}
+
+fun computeKineticSpotlightFrame(
+  lyrics: List<LyricLine>,
+  activeIndex: Int,
+  curSec: Float,
+  beats: List<KineticBeat>
+): KineticSpotlightFrame {
+  if (lyrics.isEmpty() || beats.isEmpty()) {
+    return KineticSpotlightFrame(
+      showBeat = false,
+      beatIndex = 0,
+      intensity = 0f,
+      anchorIndex = -1,
+      slot = KINETIC_INTRO_SLOT,
+      spotNormX = 0.5f,
+      spotNormY = 0.5f
+    )
+  }
+
+  val clampedActive = activeIndex.coerceIn(0, lyrics.lastIndex)
+  var activeBeatIndex = 0
+  for (i in beats.indices) {
+    if (curSec >= beats[i].startSec - 0.06f) {
+      activeBeatIndex = i
+    } else {
+      break
+    }
+  }
+
+  val beat = beats[activeBeatIndex]
+  val maxWordLen = beat.words.maxOfOrNull { cleanWordAlphaLen(it.text) } ?: 6
+  val prevAnchor = when {
+    activeBeatIndex > 0 -> resolveKineticAnchorIndex(lyrics, clampedActive, activeBeatIndex - 1)
+    clampedActive > 0 -> {
+      val prevBeats = buildKineticBeats(lyrics[clampedActive - 1])
+      resolveKineticAnchorIndex(lyrics, clampedActive - 1, (prevBeats.size - 1).coerceAtLeast(0))
+    }
+    else -> Int.MIN_VALUE
+  }
+  val (anchorIdx, slot) = selectKineticSpawnSlot(
+    lineIndex = clampedActive,
+    beatIndex = activeBeatIndex,
+    maxWordLen = maxWordLen,
+    previousAnchorIndex = prevAnchor
+  )
+
+  val spotNormX = (0.5f + slot.biasX * 0.28f).coerceIn(0.22f, 0.78f)
+  val spotNormY = (0.5f + slot.biasY * 0.24f).coerceIn(0.24f, 0.76f)
+
+  val enterStart = beat.startSec - 0.10f
+  val sustainEnd = beat.endSec + 0.06f
+  val fadeOutEnd = beat.endSec + 0.36f
+
+  val showBeat = curSec in enterStart..fadeOutEnd
+  val intensity = when {
+    !showBeat -> 0f
+    curSec < beat.startSec + 0.08f -> {
+      val attackSpan = (beat.startSec + 0.08f - enterStart).coerceAtLeast(0.05f)
+      ((curSec - enterStart) / attackSpan).coerceIn(0f, 1f)
+    }
+    curSec <= sustainEnd -> {
+      val activeWordHit = beat.words.any { curSec in (it.startSec - 0.05f)..(it.endSec + 0.07f) }
+      if (activeWordHit) 1f else 0.62f
+    }
+    else -> {
+      val releaseSpan = (fadeOutEnd - sustainEnd).coerceAtLeast(0.05f)
+      (1f - (curSec - sustainEnd) / releaseSpan).coerceIn(0f, 1f)
+    }
+  }
+
+  return KineticSpotlightFrame(
+    showBeat = showBeat,
+    beatIndex = activeBeatIndex,
+    intensity = intensity,
+    anchorIndex = anchorIdx,
+    slot = slot,
+    spotNormX = spotNormX,
+    spotNormY = spotNormY
+  )
 }
 
 @Composable
@@ -387,25 +575,16 @@ fun KineticSpotlightLyricsStage(
   fontFamily: FontFamily,
   isLandscape: Boolean,
   onSeekToMs: (Long) -> Unit,
+  precomputedBeats: List<KineticBeat>? = null,
+  precomputedFrame: KineticSpotlightFrame? = null,
   modifier: Modifier = Modifier
 ) {
   val clampedActive = activeIndex.coerceIn(0, lyrics.lastIndex)
   val activeLine = lyrics[clampedActive]
 
-  val beats = remember(activeLine) { buildKineticBeats(activeLine) }
-  val activeBeatIndex = remember(beats, curSec) {
-    if (beats.isEmpty()) 0
-    else {
-      var found = 0
-      for (i in beats.indices) {
-        if (curSec >= beats[i].startSec - 0.04f) {
-          found = i
-        } else {
-          break
-        }
-      }
-      found
-    }
+  val beats = precomputedBeats ?: remember(activeLine) { buildKineticBeats(activeLine) }
+  val frame = precomputedFrame ?: remember(lyrics, clampedActive, curSec, beats) {
+    computeKineticSpotlightFrame(lyrics, clampedActive, curSec, beats)
   }
 
   val textColor = Color(ls.kineticTextColorHex)
@@ -417,14 +596,34 @@ fun KineticSpotlightLyricsStage(
     with(LocalDensity.current) { (ls.strokeWidthPx * 0.75f).coerceAtLeast(1f).dp.toPx() }
   } else 0f
 
-  val beatKey = if (beats.isEmpty()) "line_$clampedActive" else "${clampedActive}_$activeBeatIndex"
+  val smoothSpotlightIntensity by animateFloatAsState(
+    targetValue = frame.intensity,
+    animationSpec = tween(durationMillis = if (frame.intensity > 0.4f) 90 else 210),
+    label = "kineticStageGlowIntensity"
+  )
+  val smoothSpotX by animateFloatAsState(
+    targetValue = frame.spotNormX,
+    animationSpec = tween(durationMillis = 190),
+    label = "kineticStageSpotX"
+  )
+  val smoothSpotY by animateFloatAsState(
+    targetValue = frame.spotNormY,
+    animationSpec = tween(durationMillis = 190),
+    label = "kineticStageSpotY"
+  )
+
+  val beatKey = when {
+    !frame.showBeat -> "idle_$clampedActive"
+    beats.isEmpty() -> "line_$clampedActive"
+    else -> "${clampedActive}_${frame.beatIndex}"
+  }
   val prevLine = lyrics.getOrNull(clampedActive - 1)
   val nextLine = lyrics.getOrNull(clampedActive + 1)
 
   Column(
     modifier = modifier
       .fillMaxSize()
-      .padding(horizontal = if (isLandscape) 18.dp else 14.dp)
+      .padding(horizontal = if (isLandscape) 18.dp else 12.dp)
       .testTag("kinetic_spotlight_stage"),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.SpaceBetween
@@ -441,7 +640,7 @@ fun KineticSpotlightLyricsStage(
           text = prevLine.text,
           fontSize = 11.5.sp,
           fontWeight = FontWeight.Medium,
-          color = textColor.copy(alpha = 0.34f),
+          color = textColor.copy(alpha = 0.30f),
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
           textAlign = TextAlign.Center,
@@ -453,28 +652,30 @@ fun KineticSpotlightLyricsStage(
       }
     }
 
-    // Center Kinetic Editorial Spotlight Stage
-    Box(
+    // Dynamic Multi-Position Kinetic Spotlight Canvas
+    BoxWithConstraints(
       modifier = Modifier
         .weight(1f)
         .fillMaxWidth(),
       contentAlignment = Alignment.Center
     ) {
-      if (glowIntensity > 0.02f) {
+      val stageMaxWidth = maxWidth
+      if (glowIntensity > 0.02f && smoothSpotlightIntensity > 0.01f) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-          val radius = size.minDimension * (0.44f + glowIntensity * 0.20f)
+          val spotCenter = Offset(size.width * smoothSpotX, size.height * smoothSpotY)
+          val radius = size.minDimension * (0.38f + glowIntensity * 0.22f)
           drawCircle(
             brush = Brush.radialGradient(
               colors = listOf(
-                glowColor.copy(alpha = 0.38f * glowIntensity),
-                glowColor.copy(alpha = 0.14f * glowIntensity),
+                glowColor.copy(alpha = 0.38f * glowIntensity * smoothSpotlightIntensity),
+                glowColor.copy(alpha = 0.14f * glowIntensity * smoothSpotlightIntensity),
                 Color.Transparent
               ),
-              center = center,
+              center = spotCenter,
               radius = radius
             ),
             radius = radius,
-            center = center
+            center = spotCenter
           )
         }
       }
@@ -483,9 +684,9 @@ fun KineticSpotlightLyricsStage(
         targetState = beatKey,
         transitionSpec = {
           val enter = scaleIn(
-            initialScale = 0.86f,
-            animationSpec = spring(stiffness = 520f, dampingRatio = 0.72f)
-          ) + fadeIn(animationSpec = tween(140))
+            initialScale = 0.82f,
+            animationSpec = spring(stiffness = 540f, dampingRatio = 0.72f)
+          ) + fadeIn(animationSpec = tween(130))
           val exit = scaleOut(
             targetScale = 1.07f,
             animationSpec = tween(120)
@@ -493,38 +694,95 @@ fun KineticSpotlightLyricsStage(
           (enter togetherWith exit).using(SizeTransform(clip = false))
         },
         label = "kineticBeatTransition",
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxSize()
       ) { key ->
-        val parts = key.split("_")
-        val targetBeat = if (parts.size == 2) {
-          beats.getOrNull(parts[1].toIntOrNull() ?: 0)
-        } else null
+        when {
+          key.startsWith("idle_") -> {
+            Spacer(modifier = Modifier.fillMaxSize())
+          }
+          key.startsWith("line_") -> {
+            Box(
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+              contentAlignment = Alignment.Center
+            ) {
+              KineticPlainFallbackWord(
+                rawText = activeLine.text,
+                allCaps = ls.kineticAllCaps,
+                textSizeSp = ls.textSizeSp,
+                fontFamily = fontFamily,
+                textColor = textColor,
+                glowColor = glowColor,
+                glowIntensity = glowIntensity,
+                strokeColor = strokeColor,
+                strokeWidthPx = strokeWidthPx
+              )
+            }
+          }
+          else -> {
+            val parts = key.split("_")
+            val targetLineIdx = parts.getOrNull(0)?.toIntOrNull() ?: clampedActive
+            val targetBeatIdx = parts.getOrNull(1)?.toIntOrNull() ?: 0
+            val targetBeats = if (targetLineIdx == clampedActive) {
+              beats
+            } else {
+              lyrics.getOrNull(targetLineIdx)?.let { buildKineticBeats(it) }.orEmpty()
+            }
+            val targetBeat = targetBeats.getOrNull(targetBeatIdx)
 
-        if (targetBeat == null) {
-          KineticPlainFallbackWord(
-            rawText = activeLine.text,
-            allCaps = ls.kineticAllCaps,
-            textSizeSp = ls.textSizeSp,
-            fontFamily = fontFamily,
-            textColor = textColor,
-            glowColor = glowColor,
-            glowIntensity = glowIntensity,
-            strokeColor = strokeColor,
-            strokeWidthPx = strokeWidthPx
-          )
-        } else {
-          KineticBeatStack(
-            beat = targetBeat,
-            curSec = curSec,
-            allCaps = ls.kineticAllCaps,
-            baseSizeSp = ls.textSizeSp,
-            fontFamily = fontFamily,
-            textColor = textColor,
-            glowColor = glowColor,
-            glowIntensity = glowIntensity,
-            strokeColor = strokeColor,
-            strokeWidthPx = strokeWidthPx
-          )
+            if (targetBeat == null) {
+              Spacer(modifier = Modifier.fillMaxSize())
+            } else {
+              val targetMaxLen = targetBeat.words.maxOfOrNull { cleanWordAlphaLen(it.text) } ?: 6
+              val prevTargetAnchor = when {
+                targetBeatIdx > 0 -> resolveKineticAnchorIndex(lyrics, targetLineIdx, targetBeatIdx - 1)
+                targetLineIdx > 0 -> {
+                  val pb = buildKineticBeats(lyrics[targetLineIdx - 1])
+                  resolveKineticAnchorIndex(lyrics, targetLineIdx - 1, (pb.size - 1).coerceAtLeast(0))
+                }
+                else -> Int.MIN_VALUE
+              }
+              val (_, slot) = selectKineticSpawnSlot(
+                lineIndex = targetLineIdx,
+                beatIndex = targetBeatIdx,
+                maxWordLen = targetMaxLen,
+                previousAnchorIndex = prevTargetAnchor
+              )
+              val colAlign = when (slot.textAlign) {
+                TextAlign.Start -> Alignment.Start
+                TextAlign.End -> Alignment.End
+                else -> Alignment.CenterHorizontally
+              }
+              val stackMaxWidth = stageMaxWidth * if (abs(slot.biasX) > 0.35f) 0.80f else 0.94f
+
+              Box(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .padding(
+                    horizontal = if (isLandscape) 14.dp else 8.dp,
+                    vertical = 10.dp
+                  ),
+                contentAlignment = BiasAlignment(slot.biasX, slot.biasY)
+              ) {
+                KineticBeatStack(
+                  beat = targetBeat,
+                  curSec = curSec,
+                  allCaps = ls.kineticAllCaps,
+                  baseSizeSp = ls.textSizeSp,
+                  fontFamily = fontFamily,
+                  textColor = textColor,
+                  glowColor = glowColor,
+                  glowIntensity = glowIntensity,
+                  strokeColor = strokeColor,
+                  strokeWidthPx = strokeWidthPx,
+                  horizontalAlignment = colAlign,
+                  textAlign = slot.textAlign,
+                  maxWidthDp = stackMaxWidth
+                )
+              }
+            }
+          }
         }
       }
     }
@@ -542,7 +800,7 @@ fun KineticSpotlightLyricsStage(
           text = nextLine.text,
           fontSize = 12.sp,
           fontWeight = FontWeight.SemiBold,
-          color = textColor.copy(alpha = 0.42f),
+          color = textColor.copy(alpha = 0.38f),
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
           textAlign = TextAlign.Center,
@@ -561,7 +819,7 @@ fun KineticSpotlightLyricsStage(
           .fillMaxWidth(0.45f)
           .height(3.dp)
           .clip(CircleShape)
-          .background(textColor.copy(alpha = 0.16f))
+          .background(textColor.copy(alpha = 0.14f))
       ) {
         Box(
           modifier = Modifier
@@ -586,7 +844,10 @@ private fun KineticBeatStack(
   glowColor: Color,
   glowIntensity: Float,
   strokeColor: Color,
-  strokeWidthPx: Float
+  strokeWidthPx: Float,
+  horizontalAlignment: Alignment.Horizontal,
+  textAlign: TextAlign,
+  maxWidthDp: Dp
 ) {
   val beforeWords = beat.words.subList(0, beat.focalIndex)
   val focalWord = beat.words[beat.focalIndex]
@@ -596,22 +857,29 @@ private fun KineticBeatStack(
     emptyList()
   }
 
-  val focalBaseSp = (baseSizeSp * 1.48f).coerceIn(26f, 74f)
+  val focalBaseSp = (baseSizeSp * 1.44f).coerceIn(26f, 70f)
   val cleanLen = cleanWordAlphaLen(focalWord.text)
   val fittedFocalSp = when {
-    cleanLen >= 13 -> (focalBaseSp * 0.68f).coerceAtLeast(22f)
-    cleanLen >= 10 -> (focalBaseSp * 0.78f).coerceAtLeast(24f)
-    cleanLen >= 8 -> (focalBaseSp * 0.88f).coerceAtLeast(26f)
+    cleanLen >= 13 -> (focalBaseSp * 0.66f).coerceAtLeast(22f)
+    cleanLen >= 10 -> (focalBaseSp * 0.76f).coerceAtLeast(24f)
+    cleanLen >= 8 -> (focalBaseSp * 0.86f).coerceAtLeast(26f)
     else -> focalBaseSp
   }
-  val topSizeSp = (fittedFocalSp * 0.48f).coerceIn(14f, 34f)
-  val bottomSizeSp = (fittedFocalSp * 0.56f).coerceIn(15f, 38f)
+  val topSizeSp = (fittedFocalSp * 0.48f).coerceIn(14f, 32f)
+  val bottomSizeSp = (fittedFocalSp * 0.56f).coerceIn(15f, 36f)
+
+  val boxAlign = when (textAlign) {
+    TextAlign.Start -> Alignment.CenterStart
+    TextAlign.End -> Alignment.CenterEnd
+    else -> Alignment.Center
+  }
 
   Column(
     modifier = Modifier
-      .fillMaxWidth()
-      .padding(horizontal = 8.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
+      .widthIn(max = maxWidthDp)
+      .wrapContentSize()
+      .padding(horizontal = 4.dp),
+    horizontalAlignment = horizontalAlignment,
     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
   ) {
     if (beforeWords.isNotEmpty()) {
@@ -621,13 +889,15 @@ private fun KineticBeatStack(
         allCaps = allCaps,
         fontSizeSp = topSizeSp,
         fontWeight = FontWeight.Bold,
-        letterSpacingSp = 1.6f,
+        letterSpacingSp = 1.4f,
         fontFamily = fontFamily,
         textColor = textColor,
         glowColor = glowColor,
         glowIntensity = glowIntensity,
         strokeColor = strokeColor,
-        strokeWidthPx = strokeWidthPx * 0.75f
+        strokeWidthPx = strokeWidthPx * 0.75f,
+        textAlign = textAlign,
+        boxAlignment = boxAlign
       )
     }
 
@@ -641,7 +911,9 @@ private fun KineticBeatStack(
       glowColor = glowColor,
       glowIntensity = glowIntensity,
       strokeColor = strokeColor,
-      strokeWidthPx = strokeWidthPx
+      strokeWidthPx = strokeWidthPx,
+      textAlign = textAlign,
+      boxAlignment = boxAlign
     )
 
     if (afterWords.isNotEmpty()) {
@@ -651,13 +923,15 @@ private fun KineticBeatStack(
         allCaps = allCaps,
         fontSizeSp = bottomSizeSp,
         fontWeight = FontWeight.ExtraBold,
-        letterSpacingSp = 1.2f,
+        letterSpacingSp = 1.1f,
         fontFamily = fontFamily,
         textColor = textColor,
         glowColor = glowColor,
         glowIntensity = glowIntensity,
         strokeColor = strokeColor,
-        strokeWidthPx = strokeWidthPx * 0.8f
+        strokeWidthPx = strokeWidthPx * 0.8f,
+        textAlign = textAlign,
+        boxAlignment = boxAlign
       )
     }
   }
@@ -676,7 +950,9 @@ private fun KineticWordRow(
   glowColor: Color,
   glowIntensity: Float,
   strokeColor: Color,
-  strokeWidthPx: Float
+  strokeWidthPx: Float,
+  textAlign: TextAlign,
+  boxAlignment: Alignment
 ) {
   val annotated = remember(words, curSec, allCaps, glowIntensity, textColor, glowColor) {
     buildAnnotatedString {
@@ -687,20 +963,20 @@ private fun KineticWordRow(
         val display = if (allCaps) wt.text.uppercase(Locale.US) else wt.text
         val alpha = when {
           isActive -> 1f
-          reached -> 0.90f
+          reached -> 0.92f
           else -> 0.16f
         }
         val shadow = if (isActive && glowIntensity > 0.05f) {
           Shadow(
-            color = glowColor.copy(alpha = 0.92f * glowIntensity),
+            color = glowColor.copy(alpha = 0.95f * glowIntensity),
             offset = Offset.Zero,
-            blurRadius = 26f * glowIntensity
+            blurRadius = 28f * glowIntensity
           )
         } else if (reached && glowIntensity > 0.05f) {
           Shadow(
-            color = glowColor.copy(alpha = 0.45f * glowIntensity),
+            color = glowColor.copy(alpha = 0.48f * glowIntensity),
             offset = Offset.Zero,
-            blurRadius = 14f * glowIntensity
+            blurRadius = 15f * glowIntensity
           )
         } else null
 
@@ -724,11 +1000,13 @@ private fun KineticWordRow(
   )
 
   Box(
-    modifier = Modifier.graphicsLayer {
-      scaleX = popScale
-      scaleY = popScale
-    },
-    contentAlignment = Alignment.Center
+    modifier = Modifier
+      .wrapContentWidth()
+      .graphicsLayer {
+        scaleX = popScale
+        scaleY = popScale
+      },
+    contentAlignment = boxAlignment
   ) {
     if (strokeWidthPx > 0f && anyReached) {
       val plain = words.joinToString(" ") { if (allCaps) it.text.uppercase(Locale.US) else it.text }
@@ -740,8 +1018,8 @@ private fun KineticWordRow(
           fontWeight = fontWeight,
           letterSpacing = letterSpacingSp.sp,
           lineHeight = (fontSizeSp * 1.08f).sp,
-          color = strokeColor.copy(alpha = 0.65f),
-          textAlign = TextAlign.Center,
+          color = strokeColor.copy(alpha = 0.7f),
+          textAlign = textAlign,
           drawStyle = Stroke(width = strokeWidthPx, join = StrokeJoin.Round),
           platformStyle = PlatformTextStyle(includeFontPadding = false)
         ),
@@ -757,7 +1035,7 @@ private fun KineticWordRow(
         fontWeight = fontWeight,
         letterSpacing = letterSpacingSp.sp,
         lineHeight = (fontSizeSp * 1.08f).sp,
-        textAlign = TextAlign.Center,
+        textAlign = textAlign,
         platformStyle = PlatformTextStyle(includeFontPadding = false)
       ),
       maxLines = 2,
@@ -777,13 +1055,15 @@ private fun KineticFocalWordText(
   glowColor: Color,
   glowIntensity: Float,
   strokeColor: Color,
-  strokeWidthPx: Float
+  strokeWidthPx: Float,
+  textAlign: TextAlign,
+  boxAlignment: Alignment
 ) {
   val reached = curSec >= word.startSec - 0.04f
   val isActive = curSec in (word.startSec - 0.04f)..(word.endSec + 0.08f)
   val popScale by animateFloatAsState(
     targetValue = when {
-      isActive -> 1.04f
+      isActive -> 1.05f
       reached -> 1.0f
       else -> 0.84f
     },
@@ -801,19 +1081,19 @@ private fun KineticFocalWordText(
     Shadow(
       color = glowColor.copy(alpha = (if (isActive) 0.98f else 0.68f) * glowIntensity),
       offset = Offset.Zero,
-      blurRadius = (if (isActive) 44f else 26f) * glowIntensity
+      blurRadius = (if (isActive) 46f else 26f) * glowIntensity
     )
   } else null
 
   Box(
     modifier = Modifier
-      .fillMaxWidth()
+      .wrapContentWidth()
       .graphicsLayer {
         scaleX = popScale
         scaleY = popScale
         this.alpha = alpha
       },
-    contentAlignment = Alignment.Center
+    contentAlignment = boxAlignment
   ) {
     if (strokeWidthPx > 0f && reached) {
       Text(
@@ -824,8 +1104,8 @@ private fun KineticFocalWordText(
           fontWeight = FontWeight.Black,
           letterSpacing = (-0.5).sp,
           lineHeight = (fontSizeSp * 0.98f).sp,
-          color = strokeColor.copy(alpha = 0.7f),
-          textAlign = TextAlign.Center,
+          color = strokeColor.copy(alpha = 0.72f),
+          textAlign = textAlign,
           drawStyle = Stroke(width = strokeWidthPx, join = StrokeJoin.Round),
           platformStyle = PlatformTextStyle(includeFontPadding = false)
         ),
@@ -843,7 +1123,7 @@ private fun KineticFocalWordText(
         letterSpacing = (-0.5).sp,
         lineHeight = (fontSizeSp * 0.98f).sp,
         color = textColor,
-        textAlign = TextAlign.Center,
+        textAlign = textAlign,
         shadow = focalShadow,
         platformStyle = PlatformTextStyle(includeFontPadding = false)
       ),
@@ -875,7 +1155,7 @@ private fun KineticPlainFallbackWord(
     )
   } else null
   val sp = (textSizeSp * 1.15f).coerceIn(20f, 52f)
-  Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+  Box(modifier = Modifier.wrapContentWidth(), contentAlignment = Alignment.Center) {
     if (strokeWidthPx > 0f) {
       Text(
         text = display,

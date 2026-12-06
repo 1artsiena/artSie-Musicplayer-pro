@@ -276,10 +276,10 @@ fun FullScreenPlayerSheet(
     }
   }
 
-  // Respect background image / video BGV settings without using Music Cover or landscape wallpaper if toggled off
+  // Respect background image (with bundled default wallpaper fallback) / video BGV settings
   val backdropSuppressed = (isSplitPane || isLandscape) && !themeConfig.showBgInLandscape
-  val bgFile by produceState<File?>(
-    initialValue = null,
+  val bgImageModel by produceState<Any?>(
+    initialValue = if (backdropSuppressed) null else R.drawable.default_bg_wallpaper,
     themeConfig.customBgPath,
     themeConfig.customBgVideoPath,
     themeConfig.useCoverBg,
@@ -292,11 +292,13 @@ fun FullScreenPlayerSheet(
       withContext(Dispatchers.IO) {
         val artPath = track?.artworkPath
         when {
-          themeConfig.useCoverBg && !artPath.isNullOrBlank() -> File(artPath)
+          themeConfig.useCoverBg && !artPath.isNullOrBlank() ->
+            File(artPath).takeIf { it.exists() } ?: R.drawable.default_bg_wallpaper
           themeConfig.customBgVideoPath.isNotBlank() && File(themeConfig.customBgVideoPath).exists() -> null
-          themeConfig.customBgPath.isNotBlank() -> File(themeConfig.customBgPath)
-          else -> null
-        }?.takeIf { it.exists() }
+          themeConfig.customBgPath.isNotBlank() ->
+            File(themeConfig.customBgPath).takeIf { it.exists() } ?: R.drawable.default_bg_wallpaper
+          else -> R.drawable.default_bg_wallpaper
+        }
       }
     }
   }
@@ -319,10 +321,55 @@ fun FullScreenPlayerSheet(
       }
     }
   }
-  val hasAnyBackdrop = bgFile != null || bgVideoFile != null
+  val hasAnyBackdrop = bgImageModel != null || bgVideoFile != null
+
+  val lyricsClockSec = rememberSmoothPlaybackSec(
+    currentPositionMs = playbackState.currentPositionMs,
+    isPlaying = playbackState.isPlaying && activeTab == PlayerSheetTab.LYRICS,
+    playbackSpeed = playbackState.playbackSpeed
+  )
+  val isKineticSpotlightActive = activeTab == PlayerSheetTab.LYRICS &&
+    settings.lyrics.style == LyricsAnimStyle.KINETIC_SPOTLIGHT &&
+    lyrics.isNotEmpty()
+  val kineticActiveIndex = remember(isKineticSpotlightActive, lyrics, lyricsClockSec) {
+    if (isKineticSpotlightActive) findActiveLyricIndex(lyrics, lyricsClockSec) else 0
+  }
+  val kineticBeats = remember(isKineticSpotlightActive, lyrics, kineticActiveIndex) {
+    if (isKineticSpotlightActive && kineticActiveIndex in lyrics.indices) {
+      buildKineticBeats(lyrics[kineticActiveIndex])
+    } else {
+      emptyList()
+    }
+  }
+  val kineticFrame = remember(isKineticSpotlightActive, lyrics, kineticActiveIndex, lyricsClockSec, kineticBeats) {
+    if (isKineticSpotlightActive) {
+      computeKineticSpotlightFrame(lyrics, kineticActiveIndex, lyricsClockSec, kineticBeats)
+    } else {
+      null
+    }
+  }
+  val backdropSpotIntensity by animateFloatAsState(
+    targetValue = kineticFrame?.intensity ?: 0f,
+    animationSpec = tween(durationMillis = if ((kineticFrame?.intensity ?: 0f) > 0.4f) 90 else 230),
+    label = "kineticBackdropIntensity"
+  )
+  val backdropSpotX by animateFloatAsState(
+    targetValue = kineticFrame?.spotNormX ?: 0.5f,
+    animationSpec = tween(durationMillis = 190),
+    label = "kineticBackdropSpotX"
+  )
+  val backdropSpotY by animateFloatAsState(
+    targetValue = kineticFrame?.spotNormY ?: 0.5f,
+    animationSpec = tween(durationMillis = 190),
+    label = "kineticBackdropSpotY"
+  )
 
   val visualizerAlpha by animateFloatAsState(
-    targetValue = if (activeTab == PlayerSheetTab.NOW_PLAYING) 1f else 0.34f,
+    targetValue = when {
+      isKineticSpotlightActive -> 0.18f
+      activeTab == PlayerSheetTab.NOW_PLAYING -> 1f
+      else -> 0.34f
+    },
     animationSpec = tween(260),
     label = "visualizerAlpha"
   )
@@ -361,10 +408,10 @@ fun FullScreenPlayerSheet(
 
   Box(modifier = containerModifier) {
     if (hasAnyBackdrop && !isSplitPane) {
-      if (bgFile != null) {
-        val sheetBackdropRequest = remember(context, bgFile) {
+      if (bgImageModel != null) {
+        val sheetBackdropRequest = remember(context, bgImageModel) {
           ImageRequest.Builder(context)
-            .data(bgFile)
+            .data(bgImageModel)
             .size(1080)
             .precision(Precision.INEXACT)
             .crossfade(true)
@@ -395,10 +442,30 @@ fun FullScreenPlayerSheet(
           )
         }
       }
-      Box(
-        modifier = Modifier
-          .fillMaxSize()
-          .background(Color.Black.copy(alpha = (0.35f + themeConfig.bgDimAlpha * 0.55f).coerceIn(0.25f, 0.88f)))
+      if (isKineticSpotlightActive) {
+        KineticSpotlightBackdropVeil(
+          intensity = backdropSpotIntensity,
+          spotNormX = backdropSpotX,
+          spotNormY = backdropSpotY,
+          glowColor = Color(settings.lyrics.kineticGlowColorHex),
+          glowIntensity = settings.lyrics.kineticGlowIntensity,
+          modifier = Modifier.fillMaxSize()
+        )
+      } else {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = (0.35f + themeConfig.bgDimAlpha * 0.55f).coerceIn(0.25f, 0.88f)))
+        )
+      }
+    } else if (isSplitPane && isKineticSpotlightActive) {
+      KineticSpotlightBackdropVeil(
+        intensity = backdropSpotIntensity,
+        spotNormX = backdropSpotX,
+        spotNormY = backdropSpotY,
+        glowColor = Color(settings.lyrics.kineticGlowColorHex),
+        glowIntensity = settings.lyrics.kineticGlowIntensity,
+        modifier = Modifier.fillMaxSize()
       )
     }
 
@@ -516,9 +583,7 @@ fun FullScreenPlayerSheet(
                 PlayerSheetTab.LYRICS -> {
                   KaraokeLyricsStage(
                     lyrics = lyrics,
-                    currentPositionMs = playbackState.currentPositionMs,
-                    isPlaying = playbackState.isPlaying,
-                    playbackSpeed = playbackState.playbackSpeed,
+                    curSec = lyricsClockSec,
                     activeSource = playbackState.activeSource,
                     hasMidiAttachment = playbackState.hasMidiAttachment,
                     attachedMidiName = playbackState.attachedMidiName,
@@ -526,6 +591,8 @@ fun FullScreenPlayerSheet(
                     isLandscape = landscapeMode,
                     isSplitPane = isSplitPane,
                     settings = settings,
+                    precomputedKineticBeats = kineticBeats,
+                    precomputedKineticFrame = kineticFrame,
                     onSwitchSource = onSwitchPlaybackSource,
                     onSeekToMs = onSeekTo
                   )
@@ -1562,25 +1629,11 @@ private fun DiscCoverStage(
 }
 
 @Composable
-private fun KaraokeLyricsStage(
-  lyrics: List<LyricLine>,
+private fun rememberSmoothPlaybackSec(
   currentPositionMs: Long,
   isPlaying: Boolean,
-  playbackSpeed: Float,
-  activeSource: PlaybackSource,
-  hasMidiAttachment: Boolean,
-  attachedMidiName: String,
-  showSourceToggle: Boolean = true,
-  isLandscape: Boolean = false,
-  isSplitPane: Boolean = false,
-  settings: AppSettings,
-  onSwitchSource: (PlaybackSource) -> Unit,
-  onSeekToMs: (Long) -> Unit
-) {
-  val palette = LocalPlayerPalette.current
-  val ls = settings.lyrics
-
-  // 60fps sub-frame smooth clock anchored to ExoPlayer/MIDI polls for buttery word-by-word wipe
+  playbackSpeed: Float
+): Float {
   var anchorPosMs by remember { mutableLongStateOf(currentPositionMs) }
   var anchorWallMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
   var smoothPosMs by remember { mutableLongStateOf(currentPositionMs) }
@@ -1602,8 +1655,75 @@ private fun KaraokeLyricsStage(
       }
     }
   }
+  return smoothPosMs / 1000f
+}
 
-  val curSec = smoothPosMs / 1000f
+@Composable
+private fun KineticSpotlightBackdropVeil(
+  intensity: Float,
+  spotNormX: Float,
+  spotNormY: Float,
+  glowColor: Color,
+  glowIntensity: Float,
+  modifier: Modifier = Modifier
+) {
+  Canvas(modifier = modifier) {
+    val active = intensity.coerceIn(0f, 1f)
+    val glowStrength = glowIntensity.coerceIn(0f, 1f)
+    val spotCenter = Offset(size.width * spotNormX, size.height * spotNormY)
+    val beamRadius = size.minDimension * (0.58f + 0.24f * active)
+
+    // Black shade veil over the wallpaper: deep black when spotlight is gone, clearing dramatically inside the beam
+    drawRect(
+      brush = Brush.radialGradient(
+        colorStops = arrayOf(
+          0.00f to Color.Black.copy(alpha = (0.91f - 0.77f * active).coerceIn(0.12f, 0.94f)),
+          0.42f to Color.Black.copy(alpha = (0.92f - 0.56f * active).coerceIn(0.28f, 0.94f)),
+          0.78f to Color.Black.copy(alpha = (0.93f - 0.20f * active).coerceIn(0.68f, 0.95f)),
+          1.00f to Color.Black.copy(alpha = (0.94f - 0.06f * active).coerceIn(0.84f, 0.96f))
+        ),
+        center = spotCenter,
+        radius = beamRadius
+      )
+    )
+
+    if (active > 0.02f && glowStrength > 0.02f) {
+      val haloRadius = beamRadius * 0.85f
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(
+            glowColor.copy(alpha = 0.22f * glowStrength * active),
+            glowColor.copy(alpha = 0.07f * glowStrength * active),
+            Color.Transparent
+          ),
+          center = spotCenter,
+          radius = haloRadius
+        ),
+        radius = haloRadius,
+        center = spotCenter
+      )
+    }
+  }
+}
+
+@Composable
+private fun KaraokeLyricsStage(
+  lyrics: List<LyricLine>,
+  curSec: Float,
+  activeSource: PlaybackSource,
+  hasMidiAttachment: Boolean,
+  attachedMidiName: String,
+  showSourceToggle: Boolean = true,
+  isLandscape: Boolean = false,
+  isSplitPane: Boolean = false,
+  settings: AppSettings,
+  precomputedKineticBeats: List<KineticBeat> = emptyList(),
+  precomputedKineticFrame: KineticSpotlightFrame? = null,
+  onSwitchSource: (PlaybackSource) -> Unit,
+  onSeekToMs: (Long) -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val ls = settings.lyrics
 
   val activeIndex = remember(lyrics, curSec) {
     findActiveLyricIndex(lyrics, curSec)
@@ -1696,6 +1816,8 @@ private fun KaraokeLyricsStage(
           fontFamily = resolvedFontFamily,
           isLandscape = isLandscape,
           onSeekToMs = onSeekToMs,
+          precomputedBeats = precomputedKineticBeats.takeIf { it.isNotEmpty() },
+          precomputedFrame = precomputedKineticFrame,
           modifier = Modifier.fillMaxSize()
         )
       } else {

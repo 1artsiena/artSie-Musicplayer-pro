@@ -216,7 +216,7 @@ fun ThemeVisualsDialog(
                   contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                   modifier = Modifier.testTag("theme_clear_wallpaper_button")
                 ) {
-                  Text("Clear", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                  Text("Default", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
               }
             }

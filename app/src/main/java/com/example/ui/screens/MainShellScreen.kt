@@ -234,9 +234,9 @@ fun MainShellScreen(
     }
   }
 
-  // Resolve optional background image or video BGV off the main thread
-  val bgImageFile by produceState<File?>(
-    initialValue = null,
+  // Resolve background image (default wallpaper fallback when no cover/video/custom image is set) or video BGV off the main thread
+  val bgImageModel by produceState<Any?>(
+    initialValue = R.drawable.default_bg_wallpaper,
     themeConfig.useCoverBg,
     themeConfig.customBgPath,
     themeConfig.customBgVideoPath,
@@ -245,11 +245,13 @@ fun MainShellScreen(
     value = withContext(Dispatchers.IO) {
       val artPath = currentTrack?.artworkPath
       when {
-        themeConfig.useCoverBg && !artPath.isNullOrBlank() -> File(artPath)
+        themeConfig.useCoverBg && !artPath.isNullOrBlank() ->
+          File(artPath).takeIf { it.exists() } ?: R.drawable.default_bg_wallpaper
         themeConfig.customBgVideoPath.isNotBlank() && File(themeConfig.customBgVideoPath).exists() -> null
-        themeConfig.customBgPath.isNotBlank() -> File(themeConfig.customBgPath)
-        else -> null
-      }?.takeIf { it.exists() }
+        themeConfig.customBgPath.isNotBlank() ->
+          File(themeConfig.customBgPath).takeIf { it.exists() } ?: R.drawable.default_bg_wallpaper
+        else -> R.drawable.default_bg_wallpaper
+      }
     }
   }
   val bgVideoFile by produceState<File?>(
@@ -279,7 +281,7 @@ fun MainShellScreen(
     val isTv = remember(context) { isTvDevice(context) }
     val isWideTablet = maxWidth >= 840.dp || isTv
     val isLandscape = maxWidth > maxHeight || isWideTablet
-    val showBackdrop = (bgImageFile != null || bgVideoFile != null) && (!isLandscape || themeConfig.showBgInLandscape)
+    val showBackdrop = (bgImageModel != null || bgVideoFile != null) && (!isLandscape || themeConfig.showBgInLandscape)
 
     val viewportBounds = remember(maxWidth, containerMaxHeight) {
       ModalViewportBounds(
@@ -289,12 +291,12 @@ fun MainShellScreen(
     }
     CompositionLocalProvider(LocalModalViewportBounds provides viewportBounds) {
       Box(modifier = Modifier.fillMaxSize()) {
-    // Optional full-bleed Wallpaper / Video BGV / Cover Backdrop spanning the entire screen in portrait & landscape
+    // Full-bleed Wallpaper (custom or bundled default) / Video BGV / Cover Backdrop spanning portrait & landscape
     if (showBackdrop) {
-      if (bgImageFile != null) {
-        val backdropRequest = remember(context, bgImageFile) {
+      if (bgImageModel != null) {
+        val backdropRequest = remember(context, bgImageModel) {
           ImageRequest.Builder(context)
-            .data(bgImageFile)
+            .data(bgImageModel)
             .size(1080)
             .precision(Precision.INEXACT)
             .crossfade(true)
@@ -330,7 +332,7 @@ fun MainShellScreen(
           .fillMaxSize()
           .background(
             if (palette.isDark) Color.Black.copy(alpha = themeConfig.bgDimAlpha.coerceIn(0.15f, 0.85f))
-            else Color.White.copy(alpha = (0.35f + themeConfig.bgDimAlpha * 0.45f).coerceIn(0.2f, 0.85f))
+            else Color.White.copy(alpha = (0.50f + themeConfig.bgDimAlpha * 0.42f).coerceIn(0.35f, 0.88f))
           )
       )
     }

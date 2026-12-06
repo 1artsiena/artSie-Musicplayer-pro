@@ -60,7 +60,7 @@ fun ThemeConfig.toPlayerPalette(isLandscape: Boolean = false): PlayerPalette {
   val accentColor = Color(accentHex)
   val tealColor = Color(tealHex)
   val isDark = bgColor.isDarkColor()
-  val hasBackdrop = (useCoverBg || customBgPath.isNotBlank() || customBgVideoPath.isNotBlank()) && (!isLandscape || showBgInLandscape)
+  val hasBackdrop = !isLandscape || showBgInLandscape
 
   // Avoid applying a bright-white glass tint on dark themes if tint was never customized
   val resolvedCardTint = if (isDark && glassCardTintHex == 0xFFFFFFFFL) cardColor else Color(glassCardTintHex)
@@ -112,7 +112,7 @@ fun ThemeConfig.toPlayerPalette(isLandscape: Boolean = false): PlayerPalette {
     bg = bgColor,
     card = cardColor,
     text = textColor,
-    muted = if (isDark) Color(0xFF94A3B8) else Color(0xFF6B7280),
+    muted = if (isDark) Color(0xFF94A3B8) else if (hasBackdrop) Color(0xFF374151) else Color(0xFF6B7280),
     border = crispBorder,
     accent = accentColor,
     onAccent = accentColor.contrastOnAccent(),
