@@ -4,7 +4,9 @@ import com.example.model.ClassicLineEffect
 import com.example.model.DuetPart
 import com.example.model.LyricLine
 import com.example.model.LyricsAnimStyle
+import com.example.model.LyricsFontOption
 import com.example.model.LyricsSettings
+import com.example.model.ThemeConfig
 import com.example.model.WordTiming
 import com.example.ui.screens.buildKineticBeats
 import com.example.ui.screens.computeKineticSpotlightFrame
@@ -26,9 +28,30 @@ class KineticLyricsBeatTest {
     assertFalse(LyricsAnimStyle.KINETIC_SPOTLIGHT.usesKaraokeDuetStyle)
 
     val defaults = LyricsSettings()
+    assertEquals(LyricsAnimStyle.KINETIC_SPOTLIGHT, defaults.style)
     assertEquals(ClassicLineEffect.SPOTLIGHT_SCALE, defaults.classicEffect)
     assertTrue(defaults.kineticAllCaps)
-    assertEquals(1.0f, defaults.kineticSpotlightClearScale, 0.001f)
+    assertEquals(0.55f, defaults.kineticSpotlightClearScale, 0.001f)
+
+    val themeDefaults = ThemeConfig()
+    assertEquals(0f, themeDefaults.bgBlurDp, 0.001f)
+    assertEquals(0f, themeDefaults.bgDimAlpha, 0.001f)
+
+    assertTrue(LyricsFontOption.entries.size >= 13)
+    assertTrue(
+      LyricsFontOption.entries.containsAll(
+        listOf(
+          LyricsFontOption.MONTSERRAT,
+          LyricsFontOption.BEBAS_NEUE,
+          LyricsFontOption.OSWALD,
+          LyricsFontOption.SPACE_GROTESK,
+          LyricsFontOption.PLUS_JAKARTA,
+          LyricsFontOption.CINZEL,
+          LyricsFontOption.BODONI_MODA,
+          LyricsFontOption.INSTRUMENT_SERIF
+        )
+      )
+    )
   }
 
   @Test
@@ -103,6 +126,7 @@ class KineticLyricsBeatTest {
         assertNotEquals("Consecutive beats must not reuse anchor $anchorIdx", prevAnchor, anchorIdx)
         assertTrue(slot.biasX in -0.88f..0.88f)
         assertTrue(slot.biasY in -0.88f..0.88f)
+        assertEquals(androidx.compose.ui.text.style.TextAlign.Center, slot.textAlign)
         distinctAnchors += anchorIdx
         prevAnchor = anchorIdx
       }

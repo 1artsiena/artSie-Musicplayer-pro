@@ -1313,8 +1313,9 @@ private fun LyricsAndVisualizerTab(
       val kGlow = Color(ls.kineticGlowColorHex)
       val kGlowInt = ls.kineticGlowIntensity.coerceIn(0f, 1f)
       val kClearScale = ls.kineticSpotlightClearScale.coerceIn(0.35f, 1.85f)
-      val kTopWord = if (ls.kineticAllCaps) "WHO MADE INCOMPETENCE" else "Who made incompetence"
-      val kFocalWord = if (ls.kineticAllCaps) "PREREQUISITE" else "Prerequisite"
+      val kWord1 = if (ls.kineticAllCaps) "EVERY" else "Every"
+      val kWord2 = if (ls.kineticAllCaps) "ASININE" else "Asinine"
+      val kWord3 = if (ls.kineticAllCaps) "DECISION" else "Decision"
       Box(
         modifier = Modifier
           .fillMaxWidth()
@@ -1341,28 +1342,42 @@ private fun LyricsAndVisualizerTab(
       ) {
         Column(
           horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(1.dp)
+          verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
           Text(
-            text = kTopWord,
+            text = kWord1,
+            maxLines = 1,
             style = TextStyle(
               fontFamily = previewFontFamily,
-              fontSize = 10.sp,
-              fontWeight = FontWeight.Bold,
-              letterSpacing = 1.2.sp,
-              color = kText.copy(alpha = 0.9f)
+              fontSize = 13.sp,
+              fontWeight = FontWeight.ExtraBold,
+              letterSpacing = 0.6.sp,
+              color = kText.copy(alpha = 0.92f)
             )
           )
           Text(
-            text = kFocalWord,
+            text = kWord2,
+            maxLines = 1,
             style = TextStyle(
               fontFamily = previewFontFamily,
-              fontSize = 20.sp,
+              fontSize = 14.sp,
               fontWeight = FontWeight.Black,
+              letterSpacing = 0.6.sp,
               color = kText,
               shadow = if (kGlowInt > 0.04f) {
                 Shadow(color = kGlow.copy(alpha = 0.95f * kGlowInt), offset = Offset.Zero, blurRadius = 22f * kGlowInt)
               } else null
+            )
+          )
+          Text(
+            text = kWord3,
+            maxLines = 1,
+            style = TextStyle(
+              fontFamily = previewFontFamily,
+              fontSize = 13.sp,
+              fontWeight = FontWeight.ExtraBold,
+              letterSpacing = 0.6.sp,
+              color = kText.copy(alpha = 0.92f)
             )
           )
         }

@@ -74,6 +74,7 @@ class SettingsDataStore(private val context: Context) {
     val GLASS_TILE_TINT = longPreferencesKey("glass_tile_tint")
     val GLASS_TILE_OPACITY = floatPreferencesKey("glass_tile_opacity")
     val GLASS_OFF_DEFAULT_MIGRATED = booleanPreferencesKey("glass_off_default_migrated")
+    val THEME_V13_DEFAULT_MIGRATED = booleanPreferencesKey("theme_v13_default_migrated")
 
     // Audio & EQ
     val CROSSFADE = booleanPreferencesKey("crossfade")
@@ -115,6 +116,8 @@ class SettingsDataStore(private val context: Context) {
     val LYRICS_KINETIC_GLOW_HEX = longPreferencesKey("lyrics_kinetic_glow_hex")
     val LYRICS_KINETIC_GLOW_INTENSITY = floatPreferencesKey("lyrics_kinetic_glow_intensity")
     val LYRICS_KINETIC_CLEAR_AREA = floatPreferencesKey("lyrics_kinetic_clear_area")
+    val KINETIC_CLEAR_V13_MIGRATED = booleanPreferencesKey("kinetic_clear_v13_migrated")
+    val LYRICS_STYLE_KINETIC_V13_MIGRATED = booleanPreferencesKey("lyrics_style_kinetic_v13_migrated")
     val LYRICS_SIZE_BASE_DEFAULT_MIGRATED = booleanPreferencesKey("lyrics_size_base_default_migrated")
     val LYRICS_TAB_DEFAULT_V2_MIGRATED = booleanPreferencesKey("lyrics_tab_default_v2_migrated")
 
@@ -203,8 +206,8 @@ class SettingsDataStore(private val context: Context) {
       customBgPath = p[Keys.CUSTOM_BG_PATH] ?: d.customBgPath,
       customBgVideoPath = p[Keys.CUSTOM_BG_VIDEO_PATH] ?: d.customBgVideoPath,
       customFallbackCoverPath = p[Keys.CUSTOM_FALLBACK_COVER] ?: d.customFallbackCoverPath,
-      bgBlurDp = p[Keys.BG_BLUR] ?: d.bgBlurDp,
-      bgDimAlpha = p[Keys.BG_DIM] ?: d.bgDimAlpha,
+      bgBlurDp = if (p[Keys.THEME_V13_DEFAULT_MIGRATED] != true) d.bgBlurDp else (p[Keys.BG_BLUR] ?: d.bgBlurDp),
+      bgDimAlpha = if (p[Keys.THEME_V13_DEFAULT_MIGRATED] != true) d.bgDimAlpha else (p[Keys.BG_DIM] ?: d.bgDimAlpha),
       glassEnabled = if (p[Keys.GLASS_OFF_DEFAULT_MIGRATED] != true) d.glassEnabled else (p[Keys.GLASS_ENABLED] ?: d.glassEnabled),
       glassBlurDp = p[Keys.GLASS_BLUR] ?: d.glassBlurDp,
       glassCardTintHex = p[Keys.GLASS_CARD_TINT] ?: d.glassCardTintHex,
@@ -229,7 +232,11 @@ class SettingsDataStore(private val context: Context) {
         loudnessGainMb = p[Keys.LOUDNESS_MB] ?: d.eq.loudnessGainMb
       ),
       lyrics = LyricsSettings(
-        style = safeEnum(p[Keys.LYRICS_STYLE], d.lyrics.style),
+        style = if (p[Keys.LYRICS_STYLE_KINETIC_V13_MIGRATED] != true) {
+          d.lyrics.style
+        } else {
+          safeEnum(p[Keys.LYRICS_STYLE], d.lyrics.style)
+        },
         font = if (p[Keys.LYRICS_TAB_DEFAULT_V2_MIGRATED] != true) {
           d.lyrics.font
         } else {
@@ -276,7 +283,10 @@ class SettingsDataStore(private val context: Context) {
         kineticTextColorHex = p[Keys.LYRICS_KINETIC_TEXT_HEX] ?: d.lyrics.kineticTextColorHex,
         kineticGlowColorHex = p[Keys.LYRICS_KINETIC_GLOW_HEX] ?: d.lyrics.kineticGlowColorHex,
         kineticGlowIntensity = (p[Keys.LYRICS_KINETIC_GLOW_INTENSITY] ?: d.lyrics.kineticGlowIntensity).coerceIn(0f, 1f),
-        kineticSpotlightClearScale = (p[Keys.LYRICS_KINETIC_CLEAR_AREA] ?: d.lyrics.kineticSpotlightClearScale).coerceIn(0.35f, 1.85f)
+        kineticSpotlightClearScale = (
+          if (p[Keys.KINETIC_CLEAR_V13_MIGRATED] != true) d.lyrics.kineticSpotlightClearScale
+          else (p[Keys.LYRICS_KINETIC_CLEAR_AREA] ?: d.lyrics.kineticSpotlightClearScale)
+          ).coerceIn(0.35f, 1.85f)
       ),
       visualizer = VisualizerSettings(
         enabled = if (p[Keys.OFF_DEFAULTS_V1_MIGRATED] != true) d.visualizer.enabled else (p[Keys.VIS_ENABLED] ?: d.visualizer.enabled),
@@ -387,6 +397,7 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.GLASS_TILE_TINT] = t.glassTileTintHex
       p[Keys.GLASS_TILE_OPACITY] = t.glassTileOpacity
       p[Keys.GLASS_OFF_DEFAULT_MIGRATED] = true
+      p[Keys.THEME_V13_DEFAULT_MIGRATED] = true
     }
   }
 
@@ -430,6 +441,8 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.LYRICS_KINETIC_GLOW_HEX] = s.lyrics.kineticGlowColorHex
       p[Keys.LYRICS_KINETIC_GLOW_INTENSITY] = s.lyrics.kineticGlowIntensity.coerceIn(0f, 1f)
       p[Keys.LYRICS_KINETIC_CLEAR_AREA] = s.lyrics.kineticSpotlightClearScale.coerceIn(0.35f, 1.85f)
+      p[Keys.KINETIC_CLEAR_V13_MIGRATED] = true
+      p[Keys.LYRICS_STYLE_KINETIC_V13_MIGRATED] = true
       p[Keys.LYRICS_SIZE_BASE_DEFAULT_MIGRATED] = true
       p[Keys.LYRICS_TAB_DEFAULT_V2_MIGRATED] = true
 

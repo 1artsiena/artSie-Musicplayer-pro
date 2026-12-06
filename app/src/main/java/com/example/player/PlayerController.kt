@@ -762,15 +762,31 @@ class PlayerController(private val context: Context) {
       return
     }
     lastMetadataTracks = tracks
-    knownTracksById = tracks.associateBy { it.id }
+    val pendingId = pendingPlayTrackId
+    val mergedKnown = LinkedHashMap<String, Track>(tracks.size + currentQueue.size)
+    tracks.forEach { mergedKnown[it.id] = it }
+    currentQueue.forEach { mergedKnown.putIfAbsent(it.id, it) }
+    knownTracksById = mergedKnown
+
     if (controller == null) {
-      currentQueue = tracks
+      if (pendingId != null && currentQueue.any { it.id == pendingId }) {
+        val existingIds = currentQueue.map { it.id }.toHashSet()
+        val merged = currentQueue.toMutableList()
+        tracks.forEach { t -> if (t.id !in existingIds) merged.add(t) }
+        currentQueue = merged
+      } else {
+        currentQueue = tracks
+      }
       return
     }
     val existingIds = currentQueue.map { it.id }.toHashSet()
     val merged = currentQueue.toMutableList()
     tracks.forEach { t -> if (t.id !in existingIds) merged.add(t) }
     currentQueue = if (merged.isEmpty()) tracks else merged
+
+    if (pendingId != null) {
+      return
+    }
 
     if (controller.mediaItemCount == 0 && tracks.isNotEmpty()) {
       currentQueue = tracks
@@ -828,7 +844,14 @@ class PlayerController(private val context: Context) {
   ) {
     queuePrepareJob?.cancel()
     cancelSourceCrossfade()
+    restoredTrackId = null
+    restoredPositionMs = 0L
     currentQueue = queue
+    if (queue.isNotEmpty()) {
+      val updatedKnown = knownTracksById.toMutableMap()
+      queue.forEach { updatedKnown[it.id] = it }
+      knownTracksById = updatedKnown
+    }
     val idx = queue.indexOfFirst { it.id == trackId }
     if (idx == -1) return
     val track = queue[idx]

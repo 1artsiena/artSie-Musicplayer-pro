@@ -11,6 +11,7 @@ import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import com.example.model.AttachedMidi
@@ -232,6 +233,113 @@ class LocalLibraryRepository(
       if (toUpsert.isNotEmpty()) dao.upsertTracks(toUpsert)
       SyncResult(added = toUpsert.size, updated = 0, removed = 0)
     }
+
+  suspend fun resolveOrImportExternalAudioUri(uri: Uri): Track? = withContext(Dispatchers.IO) {
+    val uriStr = uri.toString()
+    val existingTracks = dao.getAllTracksOnce()
+
+    existingTracks.find { it.uriString == uriStr }?.let { match ->
+      if (isUriReadable(Uri.parse(match.uriString))) {
+        return@withContext match.toDomain()
+      }
+    }
+
+    val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+    val rawName = resolveDisplayName(uri).orEmpty().trim()
+    val extFromMime = mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+      ?.takeIf { it.isNotBlank() }
+    val fileName = when {
+      rawName.isBlank() -> "opened_audio_${System.currentTimeMillis()}.${extFromMime ?: "mp3"}"
+      !rawName.contains('.') && extFromMime != null -> "$rawName.$extFromMime"
+      else -> rawName
+    }
+    if (fileName.endsWith(".mid", true) || fileName.endsWith(".midi", true) || fileName.endsWith(".kar", true)) {
+      return@withContext null
+    }
+    if (!isAudioFileName(fileName, mime) && !isUriReadable(uri)) {
+      return@withContext null
+    }
+
+    val fileSize = resolveFileSize(uri).let { size ->
+      if (size > 0L) size else if (uri.scheme == "file") runCatching { File(uri.path.orEmpty()).length() }.getOrDefault(0L) else 0L
+    }
+
+    val existingByNameAndSize = existingTracks.find {
+      it.fileName.equals(fileName, ignoreCase = true) &&
+        (fileSize <= 0L || it.fileSize <= 0L || it.fileSize == fileSize)
+    }
+    if (existingByNameAndSize != null && isUriReadable(Uri.parse(existingByNameAndSize.uriString))) {
+      return@withContext existingByNameAndSize.toDomain()
+    }
+
+    val localOfflineUri = copyAudioToOfflineCacheIfNeeded(uri, fileName) ?: uriStr
+    if (localOfflineUri == uriStr && !isUriReadable(uri)) {
+      return@withContext null
+    }
+
+    val parsedOfflineUri = Uri.parse(localOfflineUri)
+    val meta = MetadataExtractor.extractAudioMetadata(context, parsedOfflineUri, fileName)
+    if (!isAudioFileName(fileName, mime) && meta.durationMs <= 0L) {
+      if (localOfflineUri != uriStr && parsedOfflineUri.scheme == "file") {
+        runCatching { parsedOfflineUri.path?.let { File(it).delete() } }
+      }
+      return@withContext null
+    }
+
+    val sig = buildSignature(meta.title, meta.artist, fileName)
+    val existingBySig = existingTracks.find { it.signature == sig }
+    if (existingBySig != null) {
+      if (isUriReadable(Uri.parse(existingBySig.uriString))) {
+        if (localOfflineUri != uriStr && parsedOfflineUri.scheme == "file") {
+          runCatching { parsedOfflineUri.path?.let { File(it).delete() } }
+        }
+        return@withContext existingBySig.toDomain()
+      }
+      val refreshed = existingBySig.copy(
+        uriString = localOfflineUri,
+        durationMs = if (meta.durationMs > 0) meta.durationMs else existingBySig.durationMs,
+        artworkPath = meta.artworkPath ?: existingBySig.artworkPath,
+        rawLyrics = meta.rawLyrics.ifBlank { existingBySig.rawLyrics },
+        fileSize = if (fileSize > 0L) fileSize else existingBySig.fileSize
+      )
+      dao.upsertTracks(listOf(refreshed))
+      persistEmbeddedMidiIfMissing(sig, meta)
+      return@withContext refreshed.toDomain()
+    }
+
+    val now = System.currentTimeMillis()
+    val entity = TrackEntity(
+      id = "trk_${now}_${UUID.randomUUID().toString().take(5)}",
+      signature = sig,
+      uriString = localOfflineUri,
+      fileName = fileName,
+      title = meta.title,
+      artist = meta.artist,
+      album = meta.album,
+      genre = meta.genre,
+      durationMs = meta.durationMs,
+      artworkPath = meta.artworkPath,
+      rawLyrics = meta.rawLyrics,
+      addedAt = now,
+      fileSize = fileSize,
+      folderId = null,
+      folderPath = resolveDocumentUriFolderPath(uri).ifBlank { "Opened Audio" }
+    )
+    dao.upsertTracks(listOf(entity))
+    persistEmbeddedMidiIfMissing(sig, meta)
+    entity.toDomain()
+  }
+
+  private fun isUriReadable(uri: Uri): Boolean {
+    return runCatching {
+      if (uri.scheme == "file") {
+        val file = uri.path?.let { File(it) } ?: return@runCatching false
+        file.exists() && file.canRead()
+      } else {
+        context.contentResolver.openInputStream(uri)?.use { true } ?: false
+      }
+    }.getOrDefault(false)
+  }
 
   suspend fun linkFolderAndSync(treeUri: Uri, pruneMissing: Boolean, onProgress: (Int, Int) -> Unit = { _, _ -> }): SyncResult =
     withContext(Dispatchers.IO) {

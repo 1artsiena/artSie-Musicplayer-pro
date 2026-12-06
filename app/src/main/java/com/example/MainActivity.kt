@@ -69,6 +69,12 @@ private class CreateDocumentWithMimeContract : ActivityResultContract<Pair<Strin
 class MainActivity : ComponentActivity() {
 
   private val pendingSearchIntentState = mutableStateOf<Intent?>(null)
+  private val pendingAudioViewUriState = mutableStateOf<Uri?>(null)
+
+  private fun extractAudioViewUri(intent: Intent?): Uri? {
+    if (intent?.action != Intent.ACTION_VIEW) return null
+    return intent.data ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -82,6 +88,9 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
       pendingSearchIntentState.value = intent
+    }
+    extractAudioViewUri(intent)?.let { uri ->
+      pendingAudioViewUriState.value = uri
     }
 
     setContent {
@@ -120,6 +129,14 @@ class MainActivity : ComponentActivity() {
             playlist = extras?.getString(MediaStore.EXTRA_MEDIA_PLAYLIST)
           )
           pendingSearchIntentState.value = null
+        }
+      }
+
+      val externalAudioUri = pendingAudioViewUriState.value
+      LaunchedEffect(externalAudioUri) {
+        if (externalAudioUri != null) {
+          pendingAudioViewUriState.value = null
+          viewModel.openExternalAudioUri(externalAudioUri)
         }
       }
 
@@ -509,6 +526,9 @@ class MainActivity : ComponentActivity() {
     setIntent(intent)
     if (intent.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
       pendingSearchIntentState.value = intent
+    }
+    extractAudioViewUri(intent)?.let { uri ->
+      pendingAudioViewUriState.value = uri
     }
   }
 }

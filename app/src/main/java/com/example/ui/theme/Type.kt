@@ -37,11 +37,91 @@ val JetBrainsMonoFontFamily = FontFamily(
   Font(R.font.jetbrains_mono, FontWeight.Bold)
 )
 
+val MontserratFontFamily = FontFamily(
+  Font(R.font.montserrat, FontWeight.Normal),
+  Font(R.font.montserrat, FontWeight.Medium),
+  Font(R.font.montserrat, FontWeight.SemiBold),
+  Font(R.font.montserrat, FontWeight.Bold),
+  Font(R.font.montserrat, FontWeight.ExtraBold),
+  Font(R.font.montserrat, FontWeight.Black)
+)
+
+val BebasNeueFontFamily = FontFamily(
+  Font(R.font.bebas_neue, FontWeight.Normal),
+  Font(R.font.bebas_neue, FontWeight.Medium),
+  Font(R.font.bebas_neue, FontWeight.SemiBold),
+  Font(R.font.bebas_neue, FontWeight.Bold),
+  Font(R.font.bebas_neue, FontWeight.ExtraBold),
+  Font(R.font.bebas_neue, FontWeight.Black)
+)
+
+val OswaldFontFamily = FontFamily(
+  Font(R.font.oswald, FontWeight.Normal),
+  Font(R.font.oswald, FontWeight.Medium),
+  Font(R.font.oswald, FontWeight.SemiBold),
+  Font(R.font.oswald, FontWeight.Bold),
+  Font(R.font.oswald, FontWeight.ExtraBold),
+  Font(R.font.oswald, FontWeight.Black)
+)
+
+val CinzelFontFamily = FontFamily(
+  Font(R.font.cinzel, FontWeight.Normal),
+  Font(R.font.cinzel, FontWeight.Medium),
+  Font(R.font.cinzel, FontWeight.SemiBold),
+  Font(R.font.cinzel, FontWeight.Bold),
+  Font(R.font.cinzel, FontWeight.ExtraBold),
+  Font(R.font.cinzel, FontWeight.Black)
+)
+
+val SpaceGroteskFontFamily = FontFamily(
+  Font(R.font.space_grotesk, FontWeight.Normal),
+  Font(R.font.space_grotesk, FontWeight.Medium),
+  Font(R.font.space_grotesk, FontWeight.SemiBold),
+  Font(R.font.space_grotesk, FontWeight.Bold),
+  Font(R.font.space_grotesk, FontWeight.ExtraBold),
+  Font(R.font.space_grotesk, FontWeight.Black)
+)
+
+val PlusJakartaFontFamily = FontFamily(
+  Font(R.font.plus_jakarta_sans, FontWeight.Normal),
+  Font(R.font.plus_jakarta_sans, FontWeight.Medium),
+  Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
+  Font(R.font.plus_jakarta_sans, FontWeight.Bold),
+  Font(R.font.plus_jakarta_sans, FontWeight.ExtraBold),
+  Font(R.font.plus_jakarta_sans, FontWeight.Black)
+)
+
+val BodoniModaFontFamily = FontFamily(
+  Font(R.font.bodoni_moda, FontWeight.Normal),
+  Font(R.font.bodoni_moda, FontWeight.Medium),
+  Font(R.font.bodoni_moda, FontWeight.SemiBold),
+  Font(R.font.bodoni_moda, FontWeight.Bold),
+  Font(R.font.bodoni_moda, FontWeight.ExtraBold),
+  Font(R.font.bodoni_moda, FontWeight.Black)
+)
+
+val InstrumentSerifFontFamily = FontFamily(
+  Font(R.font.instrument_serif, FontWeight.Normal),
+  Font(R.font.instrument_serif, FontWeight.Medium),
+  Font(R.font.instrument_serif, FontWeight.SemiBold),
+  Font(R.font.instrument_serif, FontWeight.Bold),
+  Font(R.font.instrument_serif, FontWeight.ExtraBold),
+  Font(R.font.instrument_serif, FontWeight.Black)
+)
+
 fun LyricsFontOption.toFontFamily(): FontFamily =
   when (this) {
     LyricsFontOption.INTER -> InterFontFamily
     LyricsFontOption.POPPINS -> PoppinsFontFamily
+    LyricsFontOption.MONTSERRAT -> MontserratFontFamily
+    LyricsFontOption.BEBAS_NEUE -> BebasNeueFontFamily
+    LyricsFontOption.OSWALD -> OswaldFontFamily
+    LyricsFontOption.SPACE_GROTESK -> SpaceGroteskFontFamily
+    LyricsFontOption.PLUS_JAKARTA -> PlusJakartaFontFamily
     LyricsFontOption.PLAYFAIR -> PlayfairFontFamily
+    LyricsFontOption.CINZEL -> CinzelFontFamily
+    LyricsFontOption.BODONI_MODA -> BodoniModaFontFamily
+    LyricsFontOption.INSTRUMENT_SERIF -> InstrumentSerifFontFamily
     LyricsFontOption.SERIF -> FontFamily.Serif
     LyricsFontOption.MONO -> JetBrainsMonoFontFamily
   }

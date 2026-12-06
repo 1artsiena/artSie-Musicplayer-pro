@@ -456,7 +456,7 @@ fun FullScreenPlayerSheet(
         Box(
           modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = (0.35f + themeConfig.bgDimAlpha * 0.55f).coerceIn(0.25f, 0.88f)))
+            .background(Color.Black.copy(alpha = themeConfig.bgDimAlpha.coerceIn(0f, 0.88f)))
         )
       }
     } else if (isSplitPane && isKineticSpotlightActive) {

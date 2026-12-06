@@ -70,7 +70,15 @@ enum class ClassicLineEffect(val label: String) {
 enum class LyricsFontOption(val label: String) {
   INTER("Inter (Modern)"),
   POPPINS("Poppins (Rounded)"),
+  MONTSERRAT("Montserrat (Bold)"),
+  BEBAS_NEUE("Bebas Neue (Condensed)"),
+  OSWALD("Oswald (Tall Impact)"),
+  SPACE_GROTESK("Space Grotesk (Tech)"),
+  PLUS_JAKARTA("Jakarta Sans (Soft)"),
   PLAYFAIR("Playfair (Editorial)"),
+  CINZEL("Cinzel (Cinematic)"),
+  BODONI_MODA("Bodoni Moda (Video Didone)"),
+  INSTRUMENT_SERIF("Instrument Serif (Tall)"),
   SERIF("Georgia (Classic Serif)"),
   MONO("JetBrains Mono")
 }
@@ -270,8 +278,8 @@ data class ThemeConfig(
   val customBgPath: String = "",
   val customBgVideoPath: String = "",
   val customFallbackCoverPath: String = "",
-  val bgBlurDp: Float = 14f,
-  val bgDimAlpha: Float = 0.28f,
+  val bgBlurDp: Float = 0f,
+  val bgDimAlpha: Float = 0f,
   val glassEnabled: Boolean = false,
   val glassBlurDp: Float = 16f,
   val glassCardTintHex: Long = 0xFFFFFFFF,
@@ -299,7 +307,7 @@ data class CustomLyricsFont(
 
 @Immutable
 data class LyricsSettings(
-  val style: LyricsAnimStyle = LyricsAnimStyle.SWIPE,
+  val style: LyricsAnimStyle = LyricsAnimStyle.KINETIC_SPOTLIGHT,
   val font: LyricsFontOption = LyricsFontOption.SERIF,
   val customFonts: List<CustomLyricsFont> = emptyList(),
   val activeCustomFontId: String = "",
@@ -326,7 +334,7 @@ data class LyricsSettings(
   val kineticTextColorHex: Long = 0xFFFFFFFF,
   val kineticGlowColorHex: Long = 0xFFFFEA8A,
   val kineticGlowIntensity: Float = 0.90f,
-  val kineticSpotlightClearScale: Float = 1.0f
+  val kineticSpotlightClearScale: Float = 0.55f
 )
 
 @Immutable

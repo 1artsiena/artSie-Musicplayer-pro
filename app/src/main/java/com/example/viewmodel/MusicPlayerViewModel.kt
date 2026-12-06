@@ -147,6 +147,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   private var lastNonZeroVolume: Float = 0.75f
   private var lastAutoSyncCheckAtMs: Long = 0L
   private var lastLockedVolumeNoticeAtMs: Long = 0L
+  @Volatile private var openedExternalUriThisLaunch: Boolean = false
 
   private companion object {
     const val AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000L
@@ -525,7 +526,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         it.copy(
           activeTab = session.activeTab,
           playlistSubTab = session.playlistSubTab,
-          activePlayerTab = session.activePlayerTab,
+          activePlayerTab = if (openedExternalUriThisLaunch) it.activePlayerTab else session.activePlayerTab,
           sortOrder = session.sortOrder,
           isLibraryPaneHidden = session.isLibraryPaneHidden
         )
@@ -576,7 +577,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             mediaStoreAutoScanEnabled = true
           )
           saveAppSettingsImmediate(updated)
-          if (!s.hasCompletedQuickTutorial) {
+          if (!s.hasCompletedQuickTutorial && !openedExternalUriThisLaunch) {
             _uiState.update { it.copy(showQuickTutorialModal = true) }
           }
           if (updated.autoSyncOnStart && needsAutoSync) {
@@ -584,7 +585,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             syncLibrary(silentIfEmpty = true, force = false)
           }
         } else {
-          _uiState.update { it.copy(showWelcomeSyncModal = true) }
+          if (!openedExternalUriThisLaunch) {
+            _uiState.update { it.copy(showWelcomeSyncModal = true) }
+          }
           if (s.autoSyncOnStart && needsAutoSync && repository.hasLinkedFolders()) {
             delay(2800L)
             syncLibrary(silentIfEmpty = true, force = false)
@@ -1448,6 +1451,30 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       } else {
         showToast("Import finished")
       }
+    }
+  }
+
+  fun openExternalAudioUri(uri: Uri) {
+    openedExternalUriThisLaunch = true
+    hasShownSplashThisProcess = true
+    _uiState.update {
+      it.copy(
+        isSplashVisible = false,
+        showWelcomeSyncModal = false,
+        showQuickTutorialModal = false
+      )
+    }
+    viewModelScope.launch {
+      val track = repository.resolveOrImportExternalAudioUri(uri)
+      if (track == null) {
+        showToast("Unable to open this audio file")
+        return@launch
+      }
+      val library = tracks.value
+      val queue = if (library.any { it.id == track.id }) library else listOf(track) + library
+      playTrack(track, queue)
+      openFullScreen(PlayerSheetTab.NOW_PLAYING)
+      showToast("Playing ${track.title}")
     }
   }
 

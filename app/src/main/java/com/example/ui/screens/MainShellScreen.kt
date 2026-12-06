@@ -327,13 +327,23 @@ fun MainShellScreen(
           )
         }
       }
+      val dimOverlayModifier = when {
+        palette.isDark -> Modifier.background(Color.Black.copy(alpha = themeConfig.bgDimAlpha.coerceIn(0f, 0.85f)))
+        themeConfig.bgDimAlpha <= 0.01f -> Modifier.background(
+          androidx.compose.ui.graphics.Brush.verticalGradient(
+            colorStops = arrayOf(
+              0.0f to Color.White.copy(alpha = 0.56f),
+              0.32f to Color.White.copy(alpha = 0.14f),
+              1.0f to Color.Transparent
+            )
+          )
+        )
+        else -> Modifier.background(Color.White.copy(alpha = (0.30f + themeConfig.bgDimAlpha * 0.62f).coerceIn(0.24f, 0.88f)))
+      }
       Box(
         modifier = Modifier
           .fillMaxSize()
-          .background(
-            if (palette.isDark) Color.Black.copy(alpha = themeConfig.bgDimAlpha.coerceIn(0.15f, 0.85f))
-            else Color.White.copy(alpha = (0.50f + themeConfig.bgDimAlpha * 0.42f).coerceIn(0.35f, 0.88f))
-          )
+          .then(dimOverlayModifier)
       )
     }
 
