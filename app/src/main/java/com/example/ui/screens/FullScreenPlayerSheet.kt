@@ -135,6 +135,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.model.AppSettings
+import com.example.model.BitPerfectStatus
 import com.example.model.CoverAnimStyle
 import com.example.model.DuetPart
 import com.example.model.LyricLine
@@ -221,6 +222,9 @@ fun FullScreenPlayerSheet(
   onRemoveFromQueue: (Track) -> Unit,
   onPickAudioFiles: () -> Unit,
   onSwitchPlaybackSource: (PlaybackSource) -> Unit = {},
+  bitPerfectStatus: BitPerfectStatus = BitPerfectStatus(),
+  onOpenAudioSettings: () -> Unit = onOpenSettings,
+  onLockedVolumeAttempt: () -> Unit = {},
   voiceState: VoiceUiState = VoiceUiState(),
   onMicTap: () -> Unit = {},
   modifier: Modifier = Modifier
@@ -449,6 +453,7 @@ fun FullScreenPlayerSheet(
           activeSource = playbackState.activeSource,
           hasMidiAttachment = playbackState.hasMidiAttachment,
           attachedMidiName = playbackState.attachedMidiName,
+          bitPerfectStatus = bitPerfectStatus,
           voiceState = voiceState,
           onMicTap = onMicTap,
           onSwitchSource = onSwitchPlaybackSource,
@@ -460,7 +465,8 @@ fun FullScreenPlayerSheet(
           onEditLyrics = onEditLyrics,
           onImportLrc = onImportLrc,
           onAddToPlaylist = onAddToPlaylist,
-          onOpenSettings = onOpenSettings
+          onOpenSettings = onOpenSettings,
+          onOpenAudioSettings = onOpenAudioSettings
         )
 
         // Infinite-swiping Stage Pager: Now playing <-> Lyrics <-> Shuffle
@@ -585,7 +591,9 @@ fun FullScreenPlayerSheet(
           StageVolumeOverlay(
             visible = activeTab == PlayerSheetTab.NOW_PLAYING || activeTab == PlayerSheetTab.LYRICS,
             volume = playbackState.volume,
+            isVolumeLocked = bitPerfectStatus.isBitPerfectActive && playbackState.activeSource == PlaybackSource.AUDIO,
             onVolumeChange = onSetVolume,
+            onLockedVolumeAttempt = onLockedVolumeAttempt,
             compact = isCompactHeight,
             accent = palette.accent,
             teal = palette.teal,
@@ -648,6 +656,7 @@ private fun FullScreenTopBar(
   activeSource: PlaybackSource,
   hasMidiAttachment: Boolean,
   attachedMidiName: String,
+  bitPerfectStatus: BitPerfectStatus,
   voiceState: VoiceUiState,
   onMicTap: () -> Unit,
   onSwitchSource: (PlaybackSource) -> Unit,
@@ -659,7 +668,8 @@ private fun FullScreenTopBar(
   onEditLyrics: () -> Unit,
   onImportLrc: () -> Unit,
   onAddToPlaylist: () -> Unit,
-  onOpenSettings: () -> Unit
+  onOpenSettings: () -> Unit,
+  onOpenAudioSettings: () -> Unit
 ) {
   val palette = LocalPlayerPalette.current
   val btnSize = if (compact) 34.dp else 40.dp
@@ -855,6 +865,14 @@ private fun FullScreenTopBar(
               )
             )
           }
+          if (activeTab == PlayerSheetTab.NOW_PLAYING && bitPerfectStatus.nowPlayingBadgeText.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            BitPerfectNowPlayingBadge(
+              status = bitPerfectStatus,
+              compact = true,
+              onClick = onOpenAudioSettings
+            )
+          }
         }
       }
 
@@ -911,6 +929,14 @@ private fun FullScreenTopBar(
             )
           )
         }
+        if (activeTab == PlayerSheetTab.NOW_PLAYING && bitPerfectStatus.nowPlayingBadgeText.isNotEmpty()) {
+          Spacer(modifier = Modifier.height(3.dp))
+          BitPerfectNowPlayingBadge(
+            status = bitPerfectStatus,
+            compact = compact,
+            onClick = onOpenAudioSettings
+          )
+        }
       }
 
       Row(
@@ -919,6 +945,56 @@ private fun FullScreenTopBar(
       ) {
         MoreMenuButton()
       }
+    }
+  }
+}
+
+@Composable
+private fun BitPerfectNowPlayingBadge(
+  status: BitPerfectStatus,
+  compact: Boolean,
+  onClick: () -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val badgeText = status.nowPlayingBadgeText
+  if (badgeText.isEmpty()) return
+  val active = status.isBitPerfectActive
+  val pillColor = if (active) palette.teal else Color.White.copy(alpha = 0.85f)
+  val bgColor = if (active) palette.teal.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.12f)
+  val borderColor = if (active) palette.teal.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.25f)
+
+  Surface(
+    shape = CircleShape,
+    color = bgColor,
+    border = BorderStroke(1.dp, borderColor),
+    modifier = Modifier
+      .clip(CircleShape)
+      .clickable(onClick = onClick)
+      .testTag("fs_bit_perfect_badge")
+  ) {
+    Row(
+      modifier = Modifier.padding(
+        horizontal = if (compact) 7.dp else 9.dp,
+        vertical = if (compact) 2.dp else 3.dp
+      ),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+      Icon(
+        imageVector = AppIcons.Usb,
+        contentDescription = "Bit-Perfect USB audio status",
+        tint = pillColor,
+        modifier = Modifier.size(if (compact) 11.dp else 12.dp)
+      )
+      Text(
+        text = badgeText,
+        fontSize = if (compact) 9.sp else 9.5.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.4.sp,
+        color = pillColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
     }
   }
 }
@@ -2248,7 +2324,9 @@ private fun buildWaveformProfile(seedKey: String, count: Int): FloatArray {
 private fun StageVolumeOverlay(
   visible: Boolean,
   volume: Float,
+  isVolumeLocked: Boolean = false,
   onVolumeChange: (Float) -> Unit,
+  onLockedVolumeAttempt: () -> Unit = {},
   compact: Boolean,
   accent: Color,
   teal: Color,
@@ -2262,7 +2340,9 @@ private fun StageVolumeOverlay(
   ) {
     VerticalVolumeSlider(
       volume = volume,
+      isVolumeLocked = isVolumeLocked,
       onVolumeChange = onVolumeChange,
+      onLockedVolumeAttempt = onLockedVolumeAttempt,
       compact = compact,
       accent = accent,
       teal = teal
@@ -2273,17 +2353,21 @@ private fun StageVolumeOverlay(
 @Composable
 private fun VerticalVolumeSlider(
   volume: Float,
+  isVolumeLocked: Boolean,
   onVolumeChange: (Float) -> Unit,
+  onLockedVolumeAttempt: () -> Unit,
   compact: Boolean,
   accent: Color,
   teal: Color,
   modifier: Modifier = Modifier
 ) {
-  val clampedVolume = volume.coerceIn(0f, 1f)
+  val clampedVolume = if (isVolumeLocked) 1.0f else volume.coerceIn(0f, 1f)
   val currentOnVolumeChange by rememberUpdatedState(onVolumeChange)
+  val currentOnLockedAttempt by rememberUpdatedState(onLockedVolumeAttempt)
+  val currentIsLocked by rememberUpdatedState(isVolumeLocked)
   var isDragging by remember { mutableStateOf(false) }
   var lastNonZeroVolume by remember { mutableFloatStateOf(1.0f) }
-  if (clampedVolume > 0.02f) {
+  if (!isVolumeLocked && clampedVolume > 0.02f) {
     lastNonZeroVolume = clampedVolume
   }
 
@@ -2292,7 +2376,7 @@ private fun VerticalVolumeSlider(
     animationSpec = spring(stiffness = 600f, dampingRatio = 0.85f),
     label = "verticalVolume"
   )
-  val displayVol = if (isDragging) clampedVolume else animatedVol
+  val displayVol = if (isVolumeLocked) 1.0f else if (isDragging) clampedVolume else animatedVol
   val percentInt = (displayVol * 100).roundToInt().coerceIn(0, 100)
   val volumeLabel = stringResource(R.string.volume_slider_label)
   val muteToggleLabel = stringResource(R.string.volume_mute_toggle)
@@ -2312,13 +2396,13 @@ private fun VerticalVolumeSlider(
       Surface(
         shape = RoundedCornerShape(12.dp),
         color = Color.Black.copy(alpha = 0.68f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+        border = BorderStroke(1.dp, if (isVolumeLocked) teal.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.24f))
       ) {
         Text(
-          text = "$percentInt%",
+          text = if (isVolumeLocked) "100% DAC" else "$percentInt%",
           fontSize = 11.5.sp,
           fontWeight = FontWeight.Bold,
-          color = Color.White,
+          color = if (isVolumeLocked) teal else Color.White,
           modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
       }
@@ -2330,7 +2414,7 @@ private fun VerticalVolumeSlider(
         .height(sliderHeight)
         .semantics {
           contentDescription = volumeLabel
-          stateDescription = "$percentInt%"
+          stateDescription = if (isVolumeLocked) "100% DAC locked" else "$percentInt%"
         }
         .testTag("fs_vertical_volume_slider"),
       contentAlignment = Alignment.Center
@@ -2347,6 +2431,10 @@ private fun VerticalVolumeSlider(
             .fillMaxWidth()
             .pointerInput(Unit) {
               detectTapGestures { offset ->
+                if (currentIsLocked) {
+                  currentOnLockedAttempt()
+                  return@detectTapGestures
+                }
                 val padPx = 6.dp.toPx()
                 val usableH = (size.height.toFloat() - padPx * 2f).coerceAtLeast(1f)
                 val next = (1f - ((offset.y - padPx) / usableH)).coerceIn(0f, 1f)
@@ -2357,6 +2445,10 @@ private fun VerticalVolumeSlider(
               detectVerticalDragGestures(
                 onDragStart = { offset ->
                   isDragging = true
+                  if (currentIsLocked) {
+                    currentOnLockedAttempt()
+                    return@detectVerticalDragGestures
+                  }
                   val padPx = 6.dp.toPx()
                   val usableH = (size.height.toFloat() - padPx * 2f).coerceAtLeast(1f)
                   val next = (1f - ((offset.y - padPx) / usableH)).coerceIn(0f, 1f)
@@ -2366,6 +2458,7 @@ private fun VerticalVolumeSlider(
                 onDragCancel = { isDragging = false },
                 onVerticalDrag = { change, _ ->
                   change.consume()
+                  if (currentIsLocked) return@detectVerticalDragGestures
                   val padPx = 6.dp.toPx()
                   val usableH = (size.height.toFloat() - padPx * 2f).coerceAtLeast(1f)
                   val next = (1f - ((change.position.y - padPx) / usableH)).coerceIn(0f, 1f)
@@ -2431,7 +2524,9 @@ private fun VerticalVolumeSlider(
             .size(width = 48.dp, height = if (compact) 30.dp else 34.dp)
             .clip(CircleShape)
             .clickable {
-              if (clampedVolume > 0.01f) {
+              if (currentIsLocked) {
+                currentOnLockedAttempt()
+              } else if (clampedVolume > 0.01f) {
                 currentOnVolumeChange(0f)
               } else {
                 currentOnVolumeChange(lastNonZeroVolume.coerceIn(0.2f, 1f))
@@ -2442,12 +2537,17 @@ private fun VerticalVolumeSlider(
         ) {
           Icon(
             imageVector = when {
+              isVolumeLocked -> AppIcons.Usb
               displayVol <= 0.01f -> AppIcons.VolumeOff
               displayVol < 0.5f -> AppIcons.VolumeDown
               else -> AppIcons.VolumeUp
             },
-            contentDescription = muteToggleLabel,
-            tint = if (displayVol <= 0.01f) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.92f),
+            contentDescription = if (isVolumeLocked) "Volume locked at 100% for Bit-Perfect USB DAC" else muteToggleLabel,
+            tint = when {
+              isVolumeLocked -> teal
+              displayVol <= 0.01f -> Color.White.copy(alpha = 0.55f)
+              else -> Color.White.copy(alpha = 0.92f)
+            },
             modifier = Modifier.size(if (compact) 16.dp else 18.dp)
           )
         }

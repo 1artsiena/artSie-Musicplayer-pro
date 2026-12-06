@@ -320,9 +320,50 @@ data class VisualizerSettings(
 )
 
 @Immutable
+data class BitPerfectStatus(
+  val preferenceEnabled: Boolean = false,
+  val isOsSupported: Boolean = false,
+  val usbDeviceConnected: Boolean = false,
+  val usbDeviceName: String = "",
+  val isBitPerfectActive: Boolean = false,
+  val sampleRateHz: Int = 0,
+  val bitDepthLabel: String = "",
+  val channelCount: Int = 0,
+  val statusDetail: String = "Off"
+) {
+  val compactFormatLabel: String
+    get() {
+      val khz = if (sampleRateHz > 0) {
+        if (sampleRateHz % 1000 == 0) "${sampleRateHz / 1000}k" else "${"%.1f".format(sampleRateHz / 1000f)}k"
+      } else ""
+      val bits = when {
+        bitDepthLabel.contains("24") -> "24b"
+        bitDepthLabel.contains("32") -> "32b"
+        bitDepthLabel.contains("16") -> "16b"
+        bitDepthLabel.contains("Float", ignoreCase = true) -> "32f"
+        else -> ""
+      }
+      return listOf(khz, bits).filter { it.isNotEmpty() }.joinToString("/")
+    }
+
+  val nowPlayingBadgeText: String
+    get() = when {
+      isBitPerfectActive -> {
+        val fmt = compactFormatLabel
+        if (fmt.isNotEmpty()) "BIT-PERFECT • $fmt" else "BIT-PERFECT"
+      }
+      preferenceEnabled && usbDeviceConnected -> "USB • STANDARD"
+      preferenceEnabled -> "BIT-PERFECT • NO DAC"
+      usbDeviceConnected -> "USB DAC"
+      else -> ""
+    }
+}
+
+@Immutable
 data class AppSettings(
   val crossfade: Boolean = true,
   val playbackSpeed: Float = 1.0f,
+  val bitPerfectUsbEnabled: Boolean = false,
   val eq: EqSettings = EqSettings(),
   val lyrics: LyricsSettings = LyricsSettings(),
   val visualizer: VisualizerSettings = VisualizerSettings(),

@@ -77,6 +77,7 @@ class SettingsDataStore(private val context: Context) {
     // Audio & EQ
     val CROSSFADE = booleanPreferencesKey("crossfade")
     val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+    val BIT_PERFECT_USB_ENABLED = booleanPreferencesKey("bit_perfect_usb_enabled")
     val EQ_BASS = floatPreferencesKey("eq_bass")
     val EQ_MID = floatPreferencesKey("eq_mid")
     val EQ_TREBLE = floatPreferencesKey("eq_treble")
@@ -207,6 +208,7 @@ class SettingsDataStore(private val context: Context) {
     AppSettings(
       crossfade = p[Keys.CROSSFADE] ?: d.crossfade,
       playbackSpeed = p[Keys.PLAYBACK_SPEED] ?: d.playbackSpeed,
+      bitPerfectUsbEnabled = p[Keys.BIT_PERFECT_USB_ENABLED] ?: d.bitPerfectUsbEnabled,
       eq = EqSettings(
         bassDb = p[Keys.EQ_BASS] ?: d.eq.bassDb,
         midDb = p[Keys.EQ_MID] ?: d.eq.midDb,
@@ -371,6 +373,7 @@ class SettingsDataStore(private val context: Context) {
     context.musicDataStore.edit { p ->
       p[Keys.CROSSFADE] = s.crossfade
       p[Keys.PLAYBACK_SPEED] = s.playbackSpeed
+      p[Keys.BIT_PERFECT_USB_ENABLED] = s.bitPerfectUsbEnabled
       p[Keys.EQ_BASS] = s.eq.bassDb
       p[Keys.EQ_MID] = s.eq.midDb
       p[Keys.EQ_TREBLE] = s.eq.trebleDb

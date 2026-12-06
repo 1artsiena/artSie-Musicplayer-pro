@@ -163,6 +163,7 @@ fun LibraryTabHost(
   onRemoveFromPlaylist: (Playlist, Track) -> Unit,
   onDeletePlaylist: (String) -> Unit,
   onShuffleAll: () -> Unit,
+  onShuffleTracks: (List<Track>) -> Unit = {},
   onPickAudioFiles: () -> Unit,
   onLinkFolder: () -> Unit = {},
   modifier: Modifier = Modifier
@@ -210,6 +211,7 @@ fun LibraryTabHost(
           onCreatePlaylist = onCreatePlaylist,
           onRemoveFromPlaylist = onRemoveFromPlaylist,
           onDeletePlaylist = onDeletePlaylist,
+          onShuffleTracks = onShuffleTracks,
           onPickAudioFiles = onPickAudioFiles,
           onLinkFolder = onLinkFolder
         )
@@ -252,6 +254,7 @@ fun LibraryTabHost(
           onToggleFavorite = onToggleFavorite,
           onEditTrack = onEditTrack,
           onPickPlaylistForTrack = onPickPlaylistForTrack,
+          onShuffleTracks = onShuffleTracks,
           onPickAudioFiles = onPickAudioFiles
         )
 
@@ -274,6 +277,7 @@ fun LibraryTabHost(
           onToggleFavorite = onToggleFavorite,
           onEditTrack = onEditTrack,
           onPickPlaylistForTrack = onPickPlaylistForTrack,
+          onShuffleTracks = onShuffleTracks,
           onPickAudioFiles = onPickAudioFiles
         )
 
@@ -296,6 +300,7 @@ fun LibraryTabHost(
           onToggleFavorite = onToggleFavorite,
           onEditTrack = onEditTrack,
           onPickPlaylistForTrack = onPickPlaylistForTrack,
+          onShuffleTracks = onShuffleTracks,
           onPickAudioFiles = onPickAudioFiles
         )
       }
@@ -330,6 +335,7 @@ private fun PlaylistsTabContent(
   onCreatePlaylist: (String) -> Unit,
   onRemoveFromPlaylist: (Playlist, Track) -> Unit,
   onDeletePlaylist: (String) -> Unit,
+  onShuffleTracks: (List<Track>) -> Unit,
   onPickAudioFiles: () -> Unit,
   onLinkFolder: () -> Unit
 ) {
@@ -550,13 +556,19 @@ private fun PlaylistsTabContent(
           }
           if (favoriteTracks.isNotEmpty()) {
             PillButton(
-              onClick = { onPlayTrack(favoriteTracks.first(), favoriteTracks) },
+              onClick = { onShuffleTracks(favoriteTracks) },
               primary = true,
-              modifier = Modifier.testTag("play_favorites_button")
+              modifier = Modifier.testTag("shuffle_favorites_button")
             ) {
-              Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-              Spacer(Modifier.width(3.dp))
-              Text("Play All", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+              Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text(
+                text = "Shuffle All",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+              )
             }
           }
         }
@@ -606,7 +618,7 @@ private fun PlaylistsTabContent(
           val plTracks = subFilterTracks
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
           ) {
             Row(
@@ -641,12 +653,19 @@ private fun PlaylistsTabContent(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
               if (plTracks.isNotEmpty()) {
                 PillButton(
-                  onClick = { onPlayTrack(plTracks.first(), plTracks) },
+                  onClick = { onShuffleTracks(plTracks) },
                   primary = true,
-                  modifier = Modifier.testTag("play_playlist_button")
+                  modifier = Modifier.testTag("shuffle_playlist_button")
                 ) {
-                  Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                  Text("Play", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                  Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Spacer(Modifier.width(4.dp))
+                  Text(
+                    text = "Shuffle All",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                  )
                 }
               }
               PillButton(
@@ -769,7 +788,7 @@ private fun PlaylistsTabContent(
           val folderParent = if (activeFolderPath.contains('/')) activeFolderPath.substringBeforeLast('/') else ""
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
           ) {
             Row(
@@ -809,13 +828,19 @@ private fun PlaylistsTabContent(
             }
             if (folderTracks.isNotEmpty()) {
               PillButton(
-                onClick = { onPlayTrack(folderTracks.first(), folderTracks) },
+                onClick = { onShuffleTracks(folderTracks) },
                 primary = true,
-                modifier = Modifier.testTag("play_folder_button")
+                modifier = Modifier.testTag("shuffle_folder_button")
               ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(3.dp))
-                Text("Play All", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  text = "Shuffle All",
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  softWrap = false
+                )
               }
             }
           }
@@ -1174,6 +1199,7 @@ private fun GroupedMediaTabContent(
   onToggleFavorite: (Track) -> Unit,
   onEditTrack: (Track) -> Unit,
   onPickPlaylistForTrack: (Track) -> Unit,
+  onShuffleTracks: (List<Track>) -> Unit,
   onPickAudioFiles: () -> Unit
 ) {
   val palette = LocalPlayerPalette.current
@@ -1188,7 +1214,7 @@ private fun GroupedMediaTabContent(
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
       ) {
         Row(
@@ -1222,12 +1248,19 @@ private fun GroupedMediaTabContent(
         }
         if (groupTracks.isNotEmpty()) {
           PillButton(
-            onClick = { onPlayTrack(groupTracks.first(), groupTracks) },
+            onClick = { onShuffleTracks(groupTracks) },
             primary = true,
-            modifier = Modifier.testTag("${groupType}_play_all_button")
+            modifier = Modifier.testTag("${groupType}_shuffle_all_button")
           ) {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-            Text("Play All", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(
+              text = "Shuffle All",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              softWrap = false
+            )
           }
         }
       }

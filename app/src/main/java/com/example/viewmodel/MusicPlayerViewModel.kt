@@ -34,6 +34,8 @@ import com.example.model.THEME_PRESETS
 import com.example.model.ThemeConfig
 import com.example.model.ThemePreset
 import com.example.model.Track
+import com.example.model.BitPerfectStatus
+import com.example.player.BitPerfectAudioCoordinator
 import com.example.player.PlaybackUiState
 import com.example.player.PlayerController
 import com.example.player.SpectrumAudioSink
@@ -131,17 +133,20 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   private val voiceCoordinator = ArtCVoiceCoordinator.getInstance(application)
   private val talkBackSpeaker = VoiceTalkBackSpeaker(application)
   private val systemTalkBackMonitor = SystemTalkBackMonitor(application)
+  private val bitPerfectCoordinator = BitPerfectAudioCoordinator.getInstance(application)
 
   private val _uiState = MutableStateFlow(MusicUiState(isSplashVisible = !hasShownSplashThisProcess))
   val uiState: StateFlow<MusicUiState> = _uiState.asStateFlow()
   val voiceState: StateFlow<VoiceUiState> = voiceCoordinator.voiceState
   val availableTtsVoices: StateFlow<List<TtsVoiceOption>> = talkBackSpeaker.availableVoices
+  val bitPerfectStatus: StateFlow<BitPerfectStatus> = bitPerfectCoordinator.status
   private var pendingAssistantCommand: VoiceCommand? = null
   private var lastAnnouncedTrackId: String? = null
   private var suppressTrackAnnounceUntilMs: Long = 0L
   private var initializedTrackAnnouncer: Boolean = false
   private var lastNonZeroVolume: Float = 0.75f
   private var lastAutoSyncCheckAtMs: Long = 0L
+  private var lastLockedVolumeNoticeAtMs: Long = 0L
 
   private companion object {
     const val AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000L
@@ -393,6 +398,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   @Volatile private var hasPendingSettingsSave = false
 
   init {
+    bitPerfectCoordinator.initialize()
     playerController.connect()
     viewModelScope.launch {
       settingsStore.themeConfigFlow.collect { stored ->
@@ -406,6 +412,11 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         if (!hasPendingSettingsSave) {
           _appSettings.value = stored
         }
+      }
+    }
+    viewModelScope.launch {
+      appSettings.map { it.bitPerfectUsbEnabled }.distinctUntilChanged().collect { enabled ->
+        bitPerfectCoordinator.setPreferenceEnabled(enabled)
       }
     }
     viewModelScope.launch {
@@ -871,7 +882,22 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     playerController.next()
   }
 
+  private fun isBitPerfectVolumeLocked(): Boolean =
+    bitPerfectStatus.value.isBitPerfectActive && playbackState.value.activeSource == PlaybackSource.AUDIO
+
+  fun notifyBitPerfectVolumeLocked() {
+    val now = System.currentTimeMillis()
+    if (now - lastLockedVolumeNoticeAtMs > 2200L) {
+      lastLockedVolumeNoticeAtMs = now
+      showToast("Volume locked at 100% in Bit-Perfect mode — use DAC volume")
+    }
+  }
+
   fun setVolume(volume: Float) {
+    if (isBitPerfectVolumeLocked()) {
+      notifyBitPerfectVolumeLocked()
+      return
+    }
     val clamped = volume.coerceIn(0f, 1f)
     if (clamped > 0.02f) {
       lastNonZeroVolume = clamped
@@ -1193,27 +1219,43 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       }
 
       is VoiceCommand.AdjustVolume -> {
-        val nextVol = (playbackState.value.volume + command.delta).coerceIn(0f, 1f)
-        setVolume(nextVol)
-        confirmVoice("Volume ${(nextVol * 100f).roundToInt()}%", isSuccess = true)
+        if (isBitPerfectVolumeLocked()) {
+          confirmVoice("Volume locked at 100% in Bit-Perfect mode", isSuccess = false)
+        } else {
+          val nextVol = (playbackState.value.volume + command.delta).coerceIn(0f, 1f)
+          setVolume(nextVol)
+          confirmVoice("Volume ${(nextVol * 100f).roundToInt()}%", isSuccess = true)
+        }
       }
 
       is VoiceCommand.SetVolume -> {
-        val clamped = command.level.coerceIn(0f, 1f)
-        setVolume(clamped)
-        confirmVoice("Volume ${(clamped * 100f).roundToInt()}%", isSuccess = true)
+        if (isBitPerfectVolumeLocked()) {
+          confirmVoice("Volume locked at 100% in Bit-Perfect mode", isSuccess = false)
+        } else {
+          val clamped = command.level.coerceIn(0f, 1f)
+          setVolume(clamped)
+          confirmVoice("Volume ${(clamped * 100f).roundToInt()}%", isSuccess = true)
+        }
       }
 
       VoiceCommand.Mute -> {
-        playbackState.value.volume.takeIf { it > 0.02f }?.let { lastNonZeroVolume = it }
-        setVolume(0f)
-        confirmVoice("Volume muted", isSuccess = true)
+        if (isBitPerfectVolumeLocked()) {
+          confirmVoice("Volume locked at 100% in Bit-Perfect mode", isSuccess = false)
+        } else {
+          playbackState.value.volume.takeIf { it > 0.02f }?.let { lastNonZeroVolume = it }
+          setVolume(0f)
+          confirmVoice("Volume muted", isSuccess = true)
+        }
       }
 
       VoiceCommand.Unmute -> {
-        val restored = lastNonZeroVolume.coerceIn(0.10f, 1f)
-        setVolume(restored)
-        confirmVoice("Volume ${(restored * 100f).roundToInt()}%", isSuccess = true)
+        if (isBitPerfectVolumeLocked()) {
+          confirmVoice("Volume locked at 100% in Bit-Perfect mode", isSuccess = false)
+        } else {
+          val restored = lastNonZeroVolume.coerceIn(0.10f, 1f)
+          setVolume(restored)
+          confirmVoice("Volume ${(restored * 100f).roundToInt()}%", isSuccess = true)
+        }
       }
 
       VoiceCommand.AnnounceVolume -> {
@@ -1293,6 +1335,18 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       settingsStore.savePlaybackMode(true, playbackState.value.repeatMode)
     }
     showToast("Shuffling ${favTracks.size} favorite songs")
+  }
+
+  fun shuffleTracks(queue: List<Track>) {
+    if (queue.isEmpty()) {
+      showToast("No songs to shuffle")
+      return
+    }
+    playerController.playShuffled(queue, autoPlay = true)
+    viewModelScope.launch {
+      settingsStore.savePlaybackMode(true, playbackState.value.repeatMode)
+    }
+    showToast("Shuffling ${queue.size} song${if (queue.size == 1) "" else "s"}")
   }
 
   fun reshuffleUpNext() {

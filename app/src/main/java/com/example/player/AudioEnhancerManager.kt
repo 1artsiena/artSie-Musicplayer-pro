@@ -17,6 +17,23 @@ class AudioEnhancerManager {
   private var loudnessEnhancer: LoudnessEnhancer? = null
   private var lastSettings: EqSettings = EqSettings()
   private var hasAppliedSettings: Boolean = false
+  private var isBitPerfectBypassed: Boolean = false
+
+  fun setBitPerfectBypass(bypass: Boolean) {
+    if (isBitPerfectBypassed == bypass) return
+    isBitPerfectBypassed = bypass
+    if (bypass) {
+      disableAllEffects()
+    } else if (currentSessionId != 0) {
+      applySettings(lastSettings, force = true)
+    }
+  }
+
+  private fun disableAllEffects() {
+    runCatching { equalizer?.enabled = false }
+    runCatching { bassBoost?.enabled = false }
+    runCatching { loudnessEnhancer?.enabled = false }
+  }
 
   fun attachToAudioSession(audioSessionId: Int, settings: EqSettings) {
     if (audioSessionId == 0) {
@@ -32,21 +49,31 @@ class AudioEnhancerManager {
     currentSessionId = audioSessionId
 
     runCatching {
-      equalizer = Equalizer(0, audioSessionId).apply { enabled = true }
+      equalizer = Equalizer(0, audioSessionId).apply { enabled = !isBitPerfectBypassed }
     }
     runCatching {
-      bassBoost = BassBoost(0, audioSessionId).apply { enabled = settings.studioClarityEnabled }
+      bassBoost = BassBoost(0, audioSessionId).apply {
+        enabled = !isBitPerfectBypassed && settings.studioClarityEnabled
+      }
     }
     runCatching {
-      loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply { enabled = settings.studioClarityEnabled }
+      loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
+        enabled = !isBitPerfectBypassed && settings.studioClarityEnabled
+      }
     }
-    applySettings(settings)
+    applySettings(settings, force = true)
   }
 
-  fun applySettings(settings: EqSettings) {
-    if (hasAppliedSettings && settings == lastSettings) return
+  fun applySettings(settings: EqSettings, force: Boolean = false) {
+    if (!force && hasAppliedSettings && settings == lastSettings) return
     lastSettings = settings
     hasAppliedSettings = true
+
+    if (isBitPerfectBypassed) {
+      disableAllEffects()
+      return
+    }
+
     equalizer?.let { eq ->
       runCatching {
         eq.enabled = true

@@ -295,7 +295,8 @@ fun StyledSlider(
 fun StyledSwitch(
   checked: Boolean,
   onCheckedChange: (Boolean) -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  enabled: Boolean = true
 ) {
   val palette = LocalPlayerPalette.current
   Box(
@@ -305,13 +306,18 @@ fun StyledSwitch(
     Switch(
       checked = checked,
       onCheckedChange = onCheckedChange,
+      enabled = enabled,
       modifier = Modifier.scale(0.8f),
       colors = SwitchDefaults.colors(
         checkedThumbColor = Color.White,
         checkedTrackColor = palette.accent,
         uncheckedThumbColor = Color.White,
         uncheckedTrackColor = palette.border,
-        uncheckedBorderColor = Color.Transparent
+        uncheckedBorderColor = Color.Transparent,
+        disabledCheckedThumbColor = Color.White.copy(alpha = 0.7f),
+        disabledCheckedTrackColor = palette.accent.copy(alpha = 0.45f),
+        disabledUncheckedThumbColor = Color.White.copy(alpha = 0.7f),
+        disabledUncheckedTrackColor = palette.border.copy(alpha = 0.5f)
       )
     )
   }

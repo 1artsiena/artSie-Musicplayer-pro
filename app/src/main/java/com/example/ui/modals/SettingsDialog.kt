@@ -68,6 +68,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.model.AppSettings
+import com.example.model.BitPerfectStatus
 import com.example.model.CoverAnimStyle
 import com.example.model.DEFAULT_TALKBACK_VOICE_LABEL
 import com.example.model.DEFAULT_TALKBACK_VOICE_NAME
@@ -77,6 +78,7 @@ import com.example.model.TabTransitionStyle
 import com.example.model.VisualizerStyle
 import com.example.model.VoiceDuckingBehavior
 import com.example.model.VoiceTalkBackPreset
+import com.example.ui.icons.AppIcons
 import com.example.ui.components.ColorSwatchButton
 import com.example.ui.components.PillButton
 import com.example.ui.components.SettingsGroupCard
@@ -92,6 +94,7 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsDialog(
   settings: AppSettings,
+  bitPerfectStatus: BitPerfectStatus = BitPerfectStatus(),
   selectedCategory: Int,
   sleepTimerRemainingSec: Long?,
   sleepTimerEndOfTrack: Boolean,
@@ -201,6 +204,7 @@ fun SettingsDialog(
           when (selectedCategory) {
             0 -> AudioAndEqTab(
               settings = settings,
+              bitPerfectStatus = bitPerfectStatus,
               sleepTimerRemainingSec = sleepTimerRemainingSec,
               sleepTimerEndOfTrack = sleepTimerEndOfTrack,
               onOpenSleepTimer = onOpenSleepTimer,
@@ -231,6 +235,7 @@ fun SettingsDialog(
 @Composable
 private fun AudioAndEqTab(
   settings: AppSettings,
+  bitPerfectStatus: BitPerfectStatus,
   sleepTimerRemainingSec: Long?,
   sleepTimerEndOfTrack: Boolean,
   onOpenSleepTimer: () -> Unit,
@@ -240,8 +245,105 @@ private fun AudioAndEqTab(
 ) {
   val palette = LocalPlayerPalette.current
   val speedChoices = listOf(0.75f, 1.0f, 1.25f, 1.5f)
+  val bitPerfectActive = bitPerfectStatus.isBitPerfectActive
 
-  SettingsGroupCard(title = "Playback Behavior") {
+  SettingsGroupCard(
+    title = "Bit-Perfect USB Audio",
+    trailing = {
+      val (pillText, pillColor) = when {
+        bitPerfectActive -> "Active" to palette.teal
+        bitPerfectStatus.preferenceEnabled && !bitPerfectStatus.isOsSupported -> "Android 14+" to palette.muted
+        bitPerfectStatus.preferenceEnabled && bitPerfectStatus.usbDeviceConnected -> "Fallback" to palette.accent
+        bitPerfectStatus.preferenceEnabled -> "Waiting" to palette.accent
+        bitPerfectStatus.usbDeviceConnected -> "DAC Ready" to palette.teal
+        else -> "Off" to palette.muted
+      }
+      Surface(
+        shape = CircleShape,
+        color = pillColor.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, pillColor.copy(alpha = 0.45f)),
+        modifier = Modifier.testTag("settings_bit_perfect_status_pill")
+      ) {
+        Text(
+          text = pillText,
+          fontSize = 10.sp,
+          fontWeight = FontWeight.Bold,
+          color = pillColor,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+        )
+      }
+    }
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Row(
+        modifier = Modifier.weight(1f).padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+      ) {
+        Icon(
+          imageVector = AppIcons.Usb,
+          contentDescription = null,
+          tint = if (bitPerfectActive) palette.teal else palette.text,
+          modifier = Modifier.size(16.dp)
+        )
+        Text(
+          text = "Bit-Perfect USB Mode",
+          fontSize = 12.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = palette.text
+        )
+      }
+      StyledSwitch(
+        checked = settings.bitPerfectUsbEnabled && bitPerfectStatus.isOsSupported,
+        enabled = bitPerfectStatus.isOsSupported,
+        onCheckedChange = { checked ->
+          onUpdateSettings { it.copy(bitPerfectUsbEnabled = checked) }
+        },
+        modifier = Modifier.testTag("settings_bit_perfect_switch")
+      )
+    }
+
+    if (bitPerfectStatus.usbDeviceConnected && bitPerfectStatus.usbDeviceName.isNotBlank()) {
+      Text(
+        text = "USB Device: ${bitPerfectStatus.usbDeviceName}",
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = if (bitPerfectActive) palette.teal else palette.text,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
+    }
+
+    Text(
+      text = bitPerfectStatus.statusDetail,
+      fontSize = 10.5.sp,
+      color = if (bitPerfectActive) palette.teal else palette.muted,
+      lineHeight = 14.sp,
+      modifier = Modifier.testTag("settings_bit_perfect_detail")
+    )
+
+    if (bitPerfectActive) {
+      Text(
+        text = "App volume is locked at 100% (use DAC/device volume). EQ, Clarity, Crossfade, Speed (1.0x) & Voice Ducking are auto-bypassed and restore automatically afterward.",
+        fontSize = 10.sp,
+        color = palette.muted,
+        lineHeight = 13.5.sp
+      )
+    }
+  }
+
+  SettingsGroupCard(
+    title = "Playback Behavior",
+    trailing = if (bitPerfectActive) {
+      {
+        BitPerfectBypassTag(color = palette.teal)
+      }
+    } else null
+  ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -301,16 +403,24 @@ private fun AudioAndEqTab(
   SettingsGroupCard(
     title = "3-Band Equalizer (AudioFX)",
     trailing = {
-      PillButton(
-        onClick = {
-          onUpdateSettings {
-            it.copy(eq = it.eq.copy(bassDb = 0f, midDb = 0f, trebleDb = 0f))
-          }
-        },
-        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp),
-        modifier = Modifier.testTag("reset_eq_button")
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
       ) {
-        Text("Reset EQ", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+        if (bitPerfectActive) {
+          BitPerfectBypassTag(color = palette.teal)
+        }
+        PillButton(
+          onClick = {
+            onUpdateSettings {
+              it.copy(eq = it.eq.copy(bassDb = 0f, midDb = 0f, trebleDb = 0f))
+            }
+          },
+          contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp),
+          modifier = Modifier.testTag("reset_eq_button")
+        ) {
+          Text("Reset EQ", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+        }
       }
     }
   ) {
@@ -324,7 +434,14 @@ private fun AudioAndEqTab(
     }
   }
 
-  SettingsGroupCard(title = "Studio Audio Clarity") {
+  SettingsGroupCard(
+    title = "Studio Audio Clarity",
+    trailing = if (bitPerfectActive) {
+      {
+        BitPerfectBypassTag(color = palette.teal)
+      }
+    } else null
+  ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -1370,3 +1487,21 @@ private fun PreviewStrokedText(
     )
   }
 }
+
+@Composable
+private fun BitPerfectBypassTag(color: Color) {
+  Surface(
+    shape = CircleShape,
+    color = color.copy(alpha = 0.14f),
+    border = BorderStroke(1.dp, color.copy(alpha = 0.4f))
+  ) {
+    Text(
+      text = "Bypassed",
+      fontSize = 9.5.sp,
+      fontWeight = FontWeight.Bold,
+      color = color,
+      modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+    )
+  }
+}
+

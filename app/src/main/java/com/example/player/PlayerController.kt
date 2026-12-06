@@ -28,6 +28,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -54,7 +56,8 @@ data class PlaybackUiState(
   val upNextTrackIds: List<String> = emptyList(),
   val activeSource: PlaybackSource = PlaybackSource.AUDIO,
   val hasMidiAttachment: Boolean = false,
-  val attachedMidiName: String = ""
+  val attachedMidiName: String = "",
+  val isBitPerfectActive: Boolean = false
 )
 
 class PlayerController(private val context: Context) {
@@ -101,6 +104,15 @@ class PlayerController(private val context: Context) {
   private var lastSyncedShuffle: Boolean? = null
   private var lastSyncedCurrIdx: Int = C.INDEX_UNSET
   private var lastMetadataTracks: List<Track>? = null
+  private val bitPerfectCoordinator = BitPerfectAudioCoordinator.getInstance(context)
+  @Volatile private var isBitPerfectActive: Boolean = false
+  private var bitPerfectObserveJob: Job? = null
+
+  private fun isAudioBitPerfectActive(): Boolean =
+    isBitPerfectActive && _playbackState.value.activeSource == PlaybackSource.AUDIO
+
+  private fun effectiveAudioSpeed(): Float =
+    if (isAudioBitPerfectActive()) 1.0f else targetSpeed
 
   private val midiSynth: MidiSynthEngine = MidiSynthEngine(
     onPositionChanged = { posMs, durMs ->
@@ -245,6 +257,7 @@ class PlayerController(private val context: Context) {
         midiSynth.seekTo(clampedPos)
       }
 
+      bitPerfectCoordinator.setMidiPlaybackActive(true)
       _playbackState.update {
         it.copy(
           activeSource = PlaybackSource.MIDI,
@@ -252,7 +265,10 @@ class PlayerController(private val context: Context) {
           attachedMidiName = attached.displayName,
           currentPositionMs = clampedPos,
           durationMs = if (midiDur > 0L) midiDur else it.durationMs,
-          isPlaying = wasPlaying
+          isPlaying = wasPlaying,
+          playbackSpeed = targetSpeed,
+          volume = userVolume,
+          isBitPerfectActive = false
         )
       }
       stopPositionPolling()
@@ -319,12 +335,16 @@ class PlayerController(private val context: Context) {
         controller.seekTo(clampedPos)
       }
 
+      bitPerfectCoordinator.setMidiPlaybackActive(false)
       _playbackState.update {
         it.copy(
           activeSource = PlaybackSource.AUDIO,
           currentPositionMs = clampedPos,
           durationMs = audioDur,
-          isPlaying = wasPlaying
+          isPlaying = wasPlaying,
+          playbackSpeed = effectiveAudioSpeed(),
+          volume = effectiveVolume(),
+          isBitPerfectActive = isBitPerfectActive
         )
       }
 
@@ -408,6 +428,7 @@ class PlayerController(private val context: Context) {
     val attached = findValidMidiForTrack(newTrackId)
     val controller = mediaController
     if (attached != null) {
+      bitPerfectCoordinator.setMidiPlaybackActive(true)
       controller?.pause()
       val dur = midiSynth.loadMidi(attached.filePath)
       midiSynth.setVolume(effectiveVolume())
@@ -420,7 +441,10 @@ class PlayerController(private val context: Context) {
           attachedMidiName = attached.displayName,
           currentPositionMs = 0L,
           durationMs = if (dur > 0L) dur else it.durationMs,
-          isPlaying = autoPlay
+          isPlaying = autoPlay,
+          playbackSpeed = targetSpeed,
+          volume = userVolume,
+          isBitPerfectActive = false
         )
       }
       if (autoPlay) {
@@ -432,12 +456,16 @@ class PlayerController(private val context: Context) {
         midiSynth.pause()
       }
     } else {
+      bitPerfectCoordinator.setMidiPlaybackActive(false)
       midiSynth.clearMidi()
       _playbackState.update {
         it.copy(
           activeSource = PlaybackSource.AUDIO,
           hasMidiAttachment = false,
-          attachedMidiName = ""
+          attachedMidiName = "",
+          playbackSpeed = effectiveAudioSpeed(),
+          volume = effectiveVolume(),
+          isBitPerfectActive = isBitPerfectActive
         )
       }
       if (autoPlay && controller != null) {
@@ -496,6 +524,44 @@ class PlayerController(private val context: Context) {
   fun isConnected(): Boolean = mediaController != null
 
   fun connect() {
+    if (bitPerfectObserveJob == null) {
+      bitPerfectCoordinator.initialize()
+      bitPerfectObserveJob = scope.launch {
+        bitPerfectCoordinator.status
+          .map { it.isBitPerfectActive }
+          .distinctUntilChanged()
+          .collect { active ->
+            val wasActive = isBitPerfectActive
+            isBitPerfectActive = active
+            if (active && _playbackState.value.activeSource == PlaybackSource.AUDIO) {
+              rampJob?.cancel()
+              duckAnimJob?.cancel()
+              voiceDuckMultiplier = 1.0f
+              mediaController?.setPlaybackParameters(PlaybackParameters(1.0f))
+              mediaController?.volume = 1.0f
+              _playbackState.update {
+                it.copy(
+                  isBitPerfectActive = true,
+                  playbackSpeed = 1.0f,
+                  volume = 1.0f
+                )
+              }
+            } else if (!active && wasActive) {
+              if (_playbackState.value.activeSource == PlaybackSource.AUDIO) {
+                mediaController?.setPlaybackParameters(PlaybackParameters(targetSpeed))
+              }
+              syncVolumesToEngines()
+              _playbackState.update {
+                it.copy(
+                  isBitPerfectActive = false,
+                  playbackSpeed = targetSpeed,
+                  volume = effectiveVolume()
+                )
+              }
+            }
+          }
+      }
+    }
     if (controllerFuture != null) return
     val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
     val future = MediaController.Builder(context, token).buildAsync()
@@ -509,7 +575,7 @@ class PlayerController(private val context: Context) {
           restoredRepeat?.let { controller.repeatMode = it.toPlayerRepeatMode() }
         }
         attachListener(controller)
-        controller.setPlaybackParameters(PlaybackParameters(targetSpeed))
+        controller.setPlaybackParameters(PlaybackParameters(effectiveAudioSpeed()))
         controller.volume = effectiveVolume()
         pendingPlayTrackId?.let { id ->
           val auto = pendingAutoPlay
@@ -683,9 +749,11 @@ class PlayerController(private val context: Context) {
 
   fun setPlaybackSpeed(speed: Float) {
     targetSpeed = speed.coerceIn(0.5f, 2.0f)
-    mediaController?.setPlaybackParameters(PlaybackParameters(targetSpeed))
     midiSynth.setSpeed(targetSpeed)
-    _playbackState.update { it.copy(playbackSpeed = targetSpeed) }
+    if (!isAudioBitPerfectActive()) {
+      mediaController?.setPlaybackParameters(PlaybackParameters(targetSpeed))
+      _playbackState.update { it.copy(playbackSpeed = targetSpeed) }
+    }
   }
 
   fun updateQueueMetadata(tracks: List<Track>) {
@@ -783,7 +851,7 @@ class PlayerController(private val context: Context) {
     }
     controller.setMediaItems(mediaItems, exoIdx, clampedStart)
     controller.prepare()
-    controller.setPlaybackParameters(PlaybackParameters(targetSpeed))
+    controller.setPlaybackParameters(PlaybackParameters(effectiveAudioSpeed()))
 
     _playbackState.update {
       it.copy(
@@ -833,7 +901,7 @@ class PlayerController(private val context: Context) {
     val mediaItems = shuffled.map { it.toMediaItem() }
     controller.setMediaItems(mediaItems, 0, 0L)
     controller.prepare()
-    controller.setPlaybackParameters(PlaybackParameters(targetSpeed))
+    controller.setPlaybackParameters(PlaybackParameters(effectiveAudioSpeed()))
     val firstTrack = shuffled.first()
     _playbackState.update {
       it.copy(
@@ -1057,13 +1125,15 @@ class PlayerController(private val context: Context) {
     mediaController?.pause()
   }
 
-  private fun effectiveVolume(): Float =
-    (userVolume * sleepFadeMultiplier * voiceDuckMultiplier).coerceIn(0f, 1f)
+  private fun effectiveVolume(): Float {
+    if (isAudioBitPerfectActive()) return 1.0f
+    return (userVolume * sleepFadeMultiplier * voiceDuckMultiplier).coerceIn(0f, 1f)
+  }
 
   private fun syncVolumesToEngines() {
     val vol = effectiveVolume()
     if (sourceSwitchJob?.isActive == true) {
-      mediaController?.volume = vol * activeAudioFadeFactor
+      mediaController?.volume = if (isAudioBitPerfectActive()) 1.0f else vol * activeAudioFadeFactor
       midiSynth.setVolume(vol * activeMidiFadeFactor)
     } else {
       mediaController?.volume = vol
@@ -1073,13 +1143,18 @@ class PlayerController(private val context: Context) {
 
   fun setVolume(vol: Float) {
     val clamped = vol.coerceIn(0f, 1f)
+    if (isAudioBitPerfectActive()) {
+      mediaController?.volume = 1.0f
+      _playbackState.update { it.copy(volume = 1.0f) }
+      return
+    }
     userVolume = clamped
     syncVolumesToEngines()
     _playbackState.update { it.copy(volume = clamped) }
   }
 
   fun setSleepFadeMultiplier(multiplier: Float) {
-    sleepFadeMultiplier = multiplier.coerceIn(0f, 1f)
+    sleepFadeMultiplier = if (isAudioBitPerfectActive()) 1.0f else multiplier.coerceIn(0f, 1f)
     syncVolumesToEngines()
   }
 
@@ -1149,7 +1224,11 @@ class PlayerController(private val context: Context) {
           desiredPlaying = true
           resumeActiveEngineAfterDuck()
         }
-        animateVoiceDuckMultiplier(currentDuckLevel, durationMs = 140L)
+        if (isAudioBitPerfectActive()) {
+          animateVoiceDuckMultiplier(1.0f, durationMs = 80L)
+        } else {
+          animateVoiceDuckMultiplier(currentDuckLevel, durationMs = 140L)
+        }
       }
       VoiceDuckingBehavior.OFF -> Unit
     }
@@ -1191,7 +1270,7 @@ class PlayerController(private val context: Context) {
   private fun rampPlay(controller: MediaController) {
     rampJob?.cancel()
     val target = effectiveVolume()
-    if (crossfadeEnabled && target > 0.08f) {
+    if (crossfadeEnabled && !isAudioBitPerfectActive() && target > 0.08f) {
       val start = min(0.08f, target)
       controller.volume = start
       controller.play()
@@ -1230,7 +1309,7 @@ class PlayerController(private val context: Context) {
         transitionMidiOrRevertToAudio(nextId, autoPlay = true)
       } else {
         refreshCurrentTrackMidiMeta(nextId)
-        if (crossfadeEnabled) {
+        if (crossfadeEnabled && !isAudioBitPerfectActive()) {
           rampPlay(controller)
         } else {
           controller.volume = effectiveVolume()
@@ -1263,7 +1342,7 @@ class PlayerController(private val context: Context) {
         transitionMidiOrRevertToAudio(prevId, autoPlay = true)
       } else {
         refreshCurrentTrackMidiMeta(prevId)
-        if (crossfadeEnabled) {
+        if (crossfadeEnabled && !isAudioBitPerfectActive()) {
           rampPlay(controller)
         } else {
           controller.volume = effectiveVolume()
@@ -1339,6 +1418,7 @@ class PlayerController(private val context: Context) {
     rampJob?.cancel()
     pausedByVoiceDuck = false
     desiredPlaying = false
+    bitPerfectCoordinator.setMidiPlaybackActive(false)
     midiSynth.clearMidi()
     mediaController?.stop()
     mediaController?.clearMediaItems()
@@ -1352,7 +1432,8 @@ class PlayerController(private val context: Context) {
         upNextTrackIds = emptyList(),
         activeSource = PlaybackSource.AUDIO,
         hasMidiAttachment = false,
-        attachedMidiName = ""
+        attachedMidiName = "",
+        isBitPerfectActive = false
       )
     }
   }
@@ -1385,6 +1466,8 @@ class PlayerController(private val context: Context) {
   }
 
   fun release() {
+    bitPerfectObserveJob?.cancel()
+    bitPerfectObserveJob = null
     stopPositionPolling()
     queuePrepareJob?.cancel()
     queueSyncJob?.cancel()

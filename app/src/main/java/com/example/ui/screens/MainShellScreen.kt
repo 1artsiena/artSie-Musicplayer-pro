@@ -756,11 +756,13 @@ fun MainShellScreen(
     }
 
     if (uiState.showSettingsModal) {
+      val bitPerfectStatus by viewModel.bitPerfectStatus.collectAsStateWithLifecycle()
       LaunchedEffect(Unit) {
         viewModel.refreshTalkBackVoices()
       }
       SettingsDialog(
         settings = appSettings,
+        bitPerfectStatus = bitPerfectStatus,
         selectedCategory = uiState.settingsCategoryIndex,
         sleepTimerRemainingSec = uiState.sleepTimerRemainingSec,
         sleepTimerEndOfTrack = uiState.sleepTimerEndOfTrack,
@@ -1476,6 +1478,7 @@ private fun FullScreenPlayerSheetSection(
 ) {
   val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
   val spectrumFrame by viewModel.spectrumFrame.collectAsStateWithLifecycle()
+  val bitPerfectStatus by viewModel.bitPerfectStatus.collectAsStateWithLifecycle()
 
   FullScreenPlayerSheet(
     track = track,
@@ -1523,6 +1526,9 @@ private fun FullScreenPlayerSheetSection(
     onRemoveFromQueue = { viewModel.removeTrackFromQueue(it) },
     onPickAudioFiles = onPickAudioFiles,
     onSwitchPlaybackSource = { viewModel.switchPlaybackSource(it) },
+    bitPerfectStatus = bitPerfectStatus,
+    onOpenAudioSettings = { viewModel.setShowSettingsModal(true, 0) },
+    onLockedVolumeAttempt = { viewModel.notifyBitPerfectVolumeLocked() },
     voiceState = voiceState,
     onMicTap = onMicTap
   )
@@ -1641,6 +1647,7 @@ private fun LibraryPagerContent(
             onRemoveFromPlaylist = { pl, track -> viewModel.removeTrackFromPlaylist(pl, track) },
             onDeletePlaylist = { viewModel.deletePlaylist(it) },
             onShuffleAll = { viewModel.shuffleAllTracks() },
+            onShuffleTracks = { viewModel.shuffleTracks(it) },
             onPickAudioFiles = onPickAudioFiles,
             onLinkFolder = onLinkFolder
           )
@@ -1689,6 +1696,7 @@ private fun LibraryPagerContent(
             onRemoveFromPlaylist = { pl, track -> viewModel.removeTrackFromPlaylist(pl, track) },
             onDeletePlaylist = { viewModel.deletePlaylist(it) },
             onShuffleAll = { viewModel.shuffleAllTracks() },
+            onShuffleTracks = { viewModel.shuffleTracks(it) },
             onPickAudioFiles = onPickAudioFiles
           )
         }
@@ -1739,6 +1747,7 @@ private fun LibraryPagerContent(
             onRemoveFromPlaylist = { pl, track -> viewModel.removeTrackFromPlaylist(pl, track) },
             onDeletePlaylist = { viewModel.deletePlaylist(it) },
             onShuffleAll = { viewModel.shuffleAllTracks() },
+            onShuffleTracks = { viewModel.shuffleTracks(it) },
             onPickAudioFiles = onPickAudioFiles
           )
         }

@@ -62,21 +62,27 @@ class PlaybackService : MediaSessionService() {
   override fun onCreate() {
     super.onCreate()
 
+    val bitPerfectCoordinator = BitPerfectAudioCoordinator.getInstance(this).apply {
+      initialize()
+    }
+
     val renderersFactory = object : DefaultRenderersFactory(this) {
       override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean
       ): AudioSink {
-        return DefaultAudioSink.Builder(context)
+        val defaultSink = DefaultAudioSink.Builder(context)
           .setAudioProcessors(
             arrayOf(
-              TeeAudioProcessor(SpectrumAudioSink)
+              TeeAudioProcessor(SpectrumAudioSink),
+              BitPerfectPcmPadProcessor(bitPerfectCoordinator)
             )
           )
           .setEnableFloatOutput(enableFloatOutput)
           .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
           .build()
+        return BitPerfectAwareAudioSink(defaultSink, bitPerfectCoordinator)
       }
     }
 
@@ -99,6 +105,45 @@ class PlaybackService : MediaSessionService() {
       if (sessionId == 0) return
       hasAttachedEnhancer = true
       audioEnhancer.attachToAudioSession(sessionId, latestEqSettings)
+    }
+
+    serviceScope.launch {
+      settingsStore.appSettingsFlow
+        .map { it.bitPerfectUsbEnabled }
+        .distinctUntilChanged()
+        .collect { enabled ->
+          bitPerfectCoordinator.setPreferenceEnabled(enabled)
+        }
+    }
+
+    serviceScope.launch {
+      bitPerfectCoordinator.status
+        .map { it.isBitPerfectActive }
+        .distinctUntilChanged()
+        .collect { active ->
+          audioEnhancer.setBitPerfectBypass(active)
+        }
+    }
+
+    bitPerfectCoordinator.setOnRebindRequiredListener {
+      mainHandler.post {
+        val activePlayer = exoPlayer ?: return@post
+        if (activePlayer.mediaItemCount > 0 && activePlayer.playbackState != Player.STATE_IDLE) {
+          val wasPlaying = activePlayer.playWhenReady
+          val currentIdx = activePlayer.currentMediaItemIndex
+          val currentPos = activePlayer.currentPosition.coerceAtLeast(0L)
+          activePlayer.stop()
+          if (currentIdx != C.INDEX_UNSET) {
+            activePlayer.seekTo(currentIdx, currentPos)
+          } else {
+            activePlayer.seekTo(currentPos)
+          }
+          activePlayer.prepare()
+          if (wasPlaying) {
+            activePlayer.play()
+          }
+        }
+      }
     }
 
     serviceScope.launch {
@@ -279,6 +324,7 @@ class PlaybackService : MediaSessionService() {
   }
 
   override fun onDestroy() {
+    BitPerfectAudioCoordinator.getInstance(this).setOnRebindRequiredListener(null)
     abandonAudioFocus()
     mediaSession?.run {
       player.release()
