@@ -167,7 +167,7 @@ fun LocalAsyncImage(
       contentScale = contentScale,
       modifier = modifier.then(alphaModifier)
     )
-  } else if (fallbackResId != null && (cachedImmediate == null && !loadedAsync || loadedAsync)) {
+  } else if (fallbackResId != null && loadedAsync) {
     Image(
       painter = painterResource(id = fallbackResId),
       contentDescription = contentDescription,
@@ -202,7 +202,8 @@ private fun decodeSampledImageBitmap(
     }
 
     val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    openStream()?.use { BitmapFactory.decodeStream(it, null, boundsOpts) } ?: return null
+    val boundsStream = openStream() ?: return null
+    boundsStream.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
     if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
 
     val exifRotation = if (source !is Int) {

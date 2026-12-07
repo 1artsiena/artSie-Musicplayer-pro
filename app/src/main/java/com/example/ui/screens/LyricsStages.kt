@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -83,6 +84,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.ClassicLineEffect
+import com.example.model.DuetPart
 import com.example.model.KineticWordSizeTier
 import com.example.model.LyricLine
 import com.example.model.LyricsSettings
@@ -697,6 +699,9 @@ fun ClassicLineLyricsStage(
 
   val highlightColor = Color(ls.classicHighlightColorHex)
   val inactiveColor = Color(ls.classicInactiveColorHex)
+  val v1Color = Color(ls.v1ColorHex)
+  val v2Color = Color(ls.v2ColorHex)
+  val duetColor = Color(ls.duetColorHex)
   val inactiveAlpha = ls.classicInactiveOpacity.coerceIn(0.15f, 0.80f)
   val align = if (ls.classicCenterAlign) TextAlign.Center else TextAlign.Start
   val colAlign = if (ls.classicCenterAlign) Alignment.CenterHorizontally else Alignment.Start
@@ -714,13 +719,6 @@ fun ClassicLineLyricsStage(
         blurRadius = ls.shadowBlurDp * 2f
       )
     } else null
-  }
-  val spotlightShadow = remember(highlightColor) {
-    Shadow(
-      color = highlightColor.copy(alpha = 0.72f),
-      offset = Offset.Zero,
-      blurRadius = 24f
-    )
   }
   val supportsHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
@@ -771,19 +769,34 @@ fun ClassicLineLyricsStage(
         } else {
           0.dp
         }
+        val lineHighlightColor = when (line.part) {
+          DuetPart.V1 -> v1Color
+          DuetPart.V2 -> v2Color
+          DuetPart.BOTH -> duetColor
+          DuetPart.CENTER -> highlightColor
+        }
+        val lineInactiveColor = if (line.part != DuetPart.CENTER) {
+          lerp(inactiveColor, lineHighlightColor, 0.45f)
+        } else {
+          inactiveColor
+        }
         val activeShadow = if (isCurrent && ls.classicEffect == ClassicLineEffect.SPOTLIGHT_SCALE) {
-          spotlightShadow
+          Shadow(
+            color = lineHighlightColor.copy(alpha = 0.72f),
+            offset = Offset.Zero,
+            blurRadius = 24f
+          )
         } else {
           baseShadow
         }
 
         val pillBg = if (isCurrent && ls.classicEffect == ClassicLineEffect.PILL_BAR) {
-          highlightColor.copy(alpha = 0.14f)
+          lineHighlightColor.copy(alpha = 0.14f)
         } else {
           Color.Transparent
         }
         val pillBorder = if (isCurrent && ls.classicEffect == ClassicLineEffect.PILL_BAR) {
-          BorderStroke(1.dp, highlightColor.copy(alpha = 0.30f))
+          BorderStroke(1.dp, lineHighlightColor.copy(alpha = 0.30f))
         } else {
           null
         }
@@ -812,7 +825,7 @@ fun ClassicLineLyricsStage(
             .minimumInteractiveComponentSize()
             .testTag("classic_lyric_line_$index")
         ) {
-          val textColor = if (isCurrent) highlightColor else inactiveColor
+          val textColor = if (isCurrent) lineHighlightColor else lineInactiveColor
           val strokeColor = if (isCurrent) highlightStrokeColor else baseStrokeColor
           val strokePx = if (isCurrent) activeStrokePx else inactiveStrokePx
           val fontSize = (if (isCurrent) ls.textSizeSp else (ls.textSizeSp * 0.88f).coerceAtLeast(13f)).sp

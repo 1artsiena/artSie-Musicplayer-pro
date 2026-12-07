@@ -1089,7 +1089,7 @@ private fun LyricsAndVisualizerTab(
           .testTag("classic_mode_notice_banner")
       ) {
         Text(
-          text = "Karaoke duet layout is disabled in Classic mode. Customize the Classic Line Highlight effect below:",
+          text = "Classic Line Highlight applies Vocal 1, Vocal 2 & Duet colors to duet-tagged lines, and Active/Inactive colors to solo lines:",
           fontSize = 10.5.sp,
           color = palette.muted,
           lineHeight = 14.sp,
@@ -1162,6 +1162,46 @@ private fun LyricsAndVisualizerTab(
         }
       }
 
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+          modifier = Modifier.weight(1f)
+        ) {
+          ColorSwatchButton("Vocal 1", ls.v1ColorHex) { hex ->
+            onUpdateSettings { it.copy(lyrics = it.lyrics.copy(v1ColorHex = hex)) }
+          }
+          ColorSwatchButton("Vocal 2", ls.v2ColorHex) { hex ->
+            onUpdateSettings { it.copy(lyrics = it.lyrics.copy(v2ColorHex = hex)) }
+          }
+          ColorSwatchButton("Duet", ls.duetColorHex) { hex ->
+            onUpdateSettings { it.copy(lyrics = it.lyrics.copy(duetColorHex = hex)) }
+          }
+        }
+        PillButton(
+          onClick = {
+            onUpdateSettings {
+              it.copy(
+                lyrics = it.lyrics.copy(
+                  v1ColorHex = it.lyrics.v2ColorHex,
+                  v2ColorHex = it.lyrics.v1ColorHex
+                )
+              )
+            }
+          },
+          contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp),
+          modifier = Modifier
+            .padding(start = 6.dp)
+            .testTag("lyrics_swap_duet_colors_button")
+        ) {
+          Text("Swap V1 / V2", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+        }
+      }
+
       val classicAlign = if (ls.classicCenterAlign) TextAlign.Center else TextAlign.Start
       val classicInactiveColor = Color(ls.classicInactiveColorHex).copy(alpha = ls.classicInactiveOpacity.coerceIn(0.15f, 0.80f))
       val classicActiveColor = Color(ls.classicHighlightColorHex)
@@ -1187,8 +1227,8 @@ private fun LyricsAndVisualizerTab(
           horizontalAlignment = if (ls.classicCenterAlign) Alignment.CenterHorizontally else Alignment.Start
         ) {
           PreviewStrokedText(
-            text = "Previous lyric line fades out",
-            fillColor = classicInactiveColor,
+            text = "Vocal 1 line fades in duet tint",
+            fillColor = Color(ls.v1ColorHex).copy(alpha = (ls.classicInactiveOpacity + 0.12f).coerceIn(0.25f, 0.90f)),
             strokeColor = Color(ls.baseStrokeColorHex),
             strokeWidthPx = previewStrokeWidth * 0.75f,
             fontFamily = previewFontFamily,
@@ -1224,8 +1264,8 @@ private fun LyricsAndVisualizerTab(
             )
           }
           PreviewStrokedText(
-            text = "Upcoming lyric line waits below",
-            fillColor = classicInactiveColor,
+            text = "Upcoming V2 / Duet line waits below",
+            fillColor = Color(ls.duetColorHex).copy(alpha = (ls.classicInactiveOpacity + 0.12f).coerceIn(0.25f, 0.90f)),
             strokeColor = Color(ls.baseStrokeColorHex),
             strokeWidthPx = previewStrokeWidth * 0.75f,
             fontFamily = previewFontFamily,
