@@ -81,6 +81,13 @@ android {
         "META-INF/AL2.0",
         "META-INF/LGPL2.1",
         "META-INF/DEPENDENCIES",
+        "META-INF/androidx/**",
+        "META-INF/*.version",
+        "META-INF/proguard/**",
+        "kotlin/*.kotlin_builtins",
+        "kotlin/*.kotlin_metadata",
+        "kotlin/**/*.kotlin_builtins",
+        "kotlin/**/*.kotlin_metadata",
         "DebugProbesKt.bin"
       )
     }
@@ -127,7 +134,7 @@ dependencies {
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.work.runtime.ktx)
-  implementation(libs.coil.compose)
+  // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:

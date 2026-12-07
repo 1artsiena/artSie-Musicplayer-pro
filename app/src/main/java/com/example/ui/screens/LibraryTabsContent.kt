@@ -99,6 +99,12 @@ import com.example.ui.theme.DangerRed
 import com.example.ui.theme.FavoritePink
 import com.example.ui.theme.LocalAppSettings
 import com.example.ui.theme.LocalPlayerPalette
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.ui.theme.LocalModalViewportBounds
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -166,6 +172,7 @@ fun LibraryTabHost(
   onShuffleTracks: (List<Track>) -> Unit = {},
   onPickAudioFiles: () -> Unit,
   onLinkFolder: () -> Unit = {},
+  onRemoveFolder: (FolderGroupSummary) -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val palette = LocalPlayerPalette.current
@@ -213,7 +220,8 @@ fun LibraryTabHost(
           onDeletePlaylist = onDeletePlaylist,
           onShuffleTracks = onShuffleTracks,
           onPickAudioFiles = onPickAudioFiles,
-          onLinkFolder = onLinkFolder
+          onLinkFolder = onLinkFolder,
+          onRemoveFolder = onRemoveFolder
         )
 
         MainTab.SONGS -> SongsTabContent(
@@ -337,7 +345,8 @@ private fun PlaylistsTabContent(
   onDeletePlaylist: (String) -> Unit,
   onShuffleTracks: (List<Track>) -> Unit,
   onPickAudioFiles: () -> Unit,
-  onLinkFolder: () -> Unit
+  onLinkFolder: () -> Unit,
+  onRemoveFolder: (FolderGroupSummary) -> Unit
 ) {
   val palette = LocalPlayerPalette.current
   val subTabScrollState = rememberScrollState()
@@ -918,6 +927,8 @@ private fun PlaylistsTabContent(
               modifier = Modifier.weight(1f)
             )
           } else {
+            var pendingRemoveFolder by remember { mutableStateOf<FolderGroupSummary?>(null) }
+
             LazyColumn(
               state = scrollStates.foldersListState,
               modifier = Modifier.weight(1f),
@@ -931,10 +942,129 @@ private fun PlaylistsTabContent(
               ) { group ->
                 FolderRowCard(
                   group = group,
-                  onClick = { onOpenSubFilter("folder", group.pathKey) }
+                  onClick = { onOpenSubFilter("folder", group.pathKey) },
+                  onLongClick = { pendingRemoveFolder = group }
                 )
               }
             }
+
+            pendingRemoveFolder?.let { target ->
+              RemoveFolderDialog(
+                group = target,
+                onDismiss = { pendingRemoveFolder = null },
+                onConfirmRemove = {
+                  pendingRemoveFolder = null
+                  onRemoveFolder(target)
+                }
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RemoveFolderDialog(
+  group: FolderGroupSummary,
+  onDismiss: () -> Unit,
+  onConfirmRemove: () -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val settings = LocalAppSettings.current
+  val modalBounds = LocalModalViewportBounds.current
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape((settings.cornerRadiusDp * 1.1f).dp),
+      color = palette.card,
+      border = BorderStroke(1.dp, palette.border),
+      shadowElevation = 16.dp,
+      modifier = Modifier
+        .width(modalBounds.modalWidth(0.88f).coerceAtMost(420.dp))
+        .heightIn(max = modalBounds.modalMaxHeight(360.dp))
+    ) {
+      Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          Box(
+            modifier = Modifier
+              .size(40.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .background(DangerRed.copy(alpha = 0.14f))
+              .border(1.dp, DangerRed.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = AppIcons.DeleteOutline,
+              contentDescription = null,
+              tint = DangerRed,
+              modifier = Modifier.size(20.dp)
+            )
+          }
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = "Remove Folder?",
+              fontSize = 16.sp,
+              fontWeight = FontWeight.Bold,
+              color = palette.text
+            )
+            Text(
+              text = "${group.displayName} • ${group.count} song${if (group.count == 1) "" else "s"}",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = palette.muted,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
+
+        if (group.parentPath.isNotBlank()) {
+          Text(
+            text = "Path: ${group.pathKey}",
+            fontSize = 11.5.sp,
+            color = palette.muted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
+
+        Text(
+          text = "Removes this folder and all ${group.count} song${if (group.count == 1) "" else "s"} inside it from your library, playlists, favorites, and offline cache.",
+          fontSize = 12.5.sp,
+          lineHeight = 18.sp,
+          color = palette.text.copy(alpha = 0.85f)
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          PillButton(
+            onClick = onDismiss,
+            modifier = Modifier.testTag("cancel_remove_folder_button")
+          ) {
+            Text("Cancel", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+          }
+          PillButton(
+            onClick = onConfirmRemove,
+            danger = true,
+            modifier = Modifier.testTag("confirm_remove_folder_button")
+          ) {
+            Icon(AppIcons.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Remove", fontSize = 12.sp, fontWeight = FontWeight.Bold)
           }
         }
       }
@@ -945,10 +1075,12 @@ private fun PlaylistsTabContent(
 @Composable
 private fun FolderRowCard(
   group: FolderGroupSummary,
-  onClick: () -> Unit
+  onClick: () -> Unit,
+  onLongClick: () -> Unit = {}
 ) {
   val palette = LocalPlayerPalette.current
   val settings = LocalAppSettings.current
+  val haptic = LocalHapticFeedback.current
   val radius = (settings.cornerRadiusDp * 0.72f).coerceAtLeast(6f).dp
 
   Surface(
@@ -959,7 +1091,13 @@ private fun FolderRowCard(
     modifier = Modifier
       .fillMaxWidth()
       .clip(RoundedCornerShape(radius))
-      .interactiveTap(onClick = onClick)
+      .interactiveTap(
+        onClick = onClick,
+        onLongClick = {
+          haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+          onLongClick()
+        }
+      )
       .testTag("folder_row_${group.displayName.lowercase().replace(" ", "_")}")
   ) {
     Row(

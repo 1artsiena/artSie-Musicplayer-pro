@@ -136,9 +136,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import coil.size.Precision
 import com.example.model.AppSettings
 import com.example.model.BitPerfectStatus
 import com.example.model.CoverAnimStyle
@@ -155,6 +152,7 @@ import com.example.player.SpectrumFrame
 import com.example.ui.components.AudioVisualizerCanvas
 import com.example.ui.components.BackgroundVideoPlayer
 import com.example.ui.components.CoverArtImage
+import com.example.ui.components.LocalAsyncImage
 import com.example.ui.components.computePagerTabSelectionWeight
 import com.example.ui.components.drawPagerSlidingPill
 import com.example.ui.components.formatMillis
@@ -400,18 +398,14 @@ fun FullScreenPlayerSheet(
   Box(modifier = containerModifier) {
     if (hasAnyBackdrop && !isSplitPane) {
       if (bgImageModel != null) {
-        val sheetBackdropRequest = remember(context, bgImageModel) {
-          ImageRequest.Builder(context)
-            .data(bgImageModel)
-            .size(1080)
-            .precision(Precision.INEXACT)
-            .crossfade(true)
-            .build()
-        }
-        AsyncImage(
-          model = sheetBackdropRequest,
+        LocalAsyncImage(
+          model = bgImageModel,
           contentDescription = null,
           contentScale = ContentScale.Crop,
+          targetSizePx = 1080,
+          allowRgb565 = false,
+          crossfade = true,
+          fallbackResId = R.drawable.default_bg_wallpaper,
           modifier = Modifier
             .fillMaxSize()
             .then(

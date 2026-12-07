@@ -270,11 +270,11 @@ private fun selectKineticRowTiers(
 ): List<KineticWordSizeTier> {
   if (rows.isEmpty()) return emptyList()
   val allowedScaleIndices = rows.indices.filter { !rowHasLongWord(rows[it]) }.toSet()
-  if (allowedScaleIndices.isEmpty()) {
-    return List(rows.size) { KineticWordSizeTier.SMALL }
-  }
+  val longRowCount = rows.size - allowedScaleIndices.size
   if (rows.size <= 1) {
-    return listOf(KineticWordSizeTier.LARGE)
+    return listOf(
+      if (allowedScaleIndices.isEmpty()) KineticWordSizeTier.SMALL else KineticWordSizeTier.LARGE
+    )
   }
 
   var hash = (lineIndex * 131 + beatIndex * 313 + 29) and 0x7FFFFFFF
@@ -285,15 +285,17 @@ private fun selectKineticRowTiers(
   if (rows.size == 2) {
     if (allowedScaleIndices.size == 1) {
       val shortIdx = allowedScaleIndices.first()
-      val shortTier = if (shortIdx != previousLargeIndex || !rowHasMultiCharWord(rows[shortIdx])) {
-        if (shortIdx != previousLargeIndex) KineticWordSizeTier.LARGE else KineticWordSizeTier.MEDIUM
+      val shortTier = if (shortIdx != previousLargeIndex) {
+        KineticWordSizeTier.LARGE
       } else {
         KineticWordSizeTier.MEDIUM
       }
       return List(2) { idx -> if (idx == shortIdx) shortTier else KineticWordSizeTier.SMALL }
     }
-    val validLarge = allowedScaleIndices.filter { rowHasMultiCharWord(rows[it]) }.toSet()
-      .ifEmpty { allowedScaleIndices }
+    // When both lines have 7+ letters, apply random tiered sizing instead of collapsing all lines to 1x
+    val candidateIndices = if (allowedScaleIndices.isEmpty()) rows.indices.toSet() else allowedScaleIndices
+    val validLarge = candidateIndices.filter { rowHasMultiCharWord(rows[it]) }.toSet()
+      .ifEmpty { candidateIndices }
     val nonOneChar = KINETIC_2_TIER_PERMUTATIONS.filter {
       it.indexOf(KineticWordSizeTier.LARGE) in validLarge
     }.ifEmpty { KINETIC_2_TIER_PERMUTATIONS }
@@ -303,31 +305,42 @@ private fun selectKineticRowTiers(
     return varied[hash % varied.size]
   }
 
-  // 3 rows: handle 1 short row (2 long rows forced SMALL) vs >=2 short rows
-  if (allowedScaleIndices.size == 1) {
-    val shortIdx = allowedScaleIndices.first()
-    val shortTier = if (shortIdx != previousLargeIndex) {
-      KineticWordSizeTier.LARGE
-    } else {
-      KineticWordSizeTier.MEDIUM
-    }
-    return List(3) { idx -> if (idx == shortIdx) shortTier else KineticWordSizeTier.SMALL }
+  // 3 rows:
+  // If only 1 long line exists (longRowCount == 1), keep that single 7+ letter line SMALL
+  // and give the remaining 2 shorter lines LARGE & MEDIUM.
+  if (longRowCount == 1) {
+    val scaleCompliant = KINETIC_3_TIER_PERMUTATIONS.filter { perm ->
+      perm.indices.all { idx ->
+        idx in allowedScaleIndices || perm[idx] == KineticWordSizeTier.SMALL
+      }
+    }.ifEmpty { KINETIC_3_TIER_PERMUTATIONS }
+
+    val validLargeIndices = allowedScaleIndices
+      .filter { rowHasMultiCharWord(rows[it]) }
+      .ifEmpty { allowedScaleIndices.toList() }
+      .toSet()
+
+    val nonOneCharPerms = scaleCompliant.filter { perm ->
+      perm.indexOf(KineticWordSizeTier.LARGE) in validLargeIndices
+    }.ifEmpty { scaleCompliant }
+
+    val variedPerms = nonOneCharPerms.filter { perm ->
+      perm.indexOf(KineticWordSizeTier.LARGE) != previousLargeIndex
+    }.ifEmpty { nonOneCharPerms }
+
+    return variedPerms[hash % variedPerms.size]
   }
 
-  val scaleCompliant = KINETIC_3_TIER_PERMUTATIONS.filter { perm ->
-    perm.indices.all { idx ->
-      idx in allowedScaleIndices || perm[idx] == KineticWordSizeTier.SMALL
-    }
+  // When 2 or 3 lines in a 3-line beat have 7+ letters (or when 0 lines do),
+  // apply random 3-size (SMALL, MEDIUM, LARGE) across all 3 lines so it won't collapse to 1x for all lines.
+  val preferredLargeCandidates = if (allowedScaleIndices.isNotEmpty()) {
+    allowedScaleIndices
+  } else {
+    rows.indices.filter { rowHasMultiCharWord(rows[it]) }.toSet().ifEmpty { rows.indices.toSet() }
+  }
+  val nonOneCharPerms = KINETIC_3_TIER_PERMUTATIONS.filter { perm ->
+    perm.indexOf(KineticWordSizeTier.LARGE) in preferredLargeCandidates
   }.ifEmpty { KINETIC_3_TIER_PERMUTATIONS }
-
-  val validLargeIndices = allowedScaleIndices
-    .filter { rowHasMultiCharWord(rows[it]) }
-    .ifEmpty { allowedScaleIndices.toList() }
-    .toSet()
-
-  val nonOneCharPerms = scaleCompliant.filter { perm ->
-    perm.indexOf(KineticWordSizeTier.LARGE) in validLargeIndices
-  }.ifEmpty { scaleCompliant }
 
   val variedPerms = nonOneCharPerms.filter { perm ->
     perm.indexOf(KineticWordSizeTier.LARGE) != previousLargeIndex
@@ -1250,11 +1263,13 @@ private fun KineticBeatStack(
   ) {
     val displayRows = beat.lines.ifEmpty { beat.words.map { KineticLineRow(listOf(it)) } }
     displayRows.forEachIndexed { idx, row ->
-      val tier = if (rowHasLongWord(row)) {
-        KineticWordSizeTier.SMALL
-      } else {
-        beat.wordTiers.getOrElse(idx) {
-          if (idx == beat.focalIndex) KineticWordSizeTier.LARGE else KineticWordSizeTier.MEDIUM
+      val tier = beat.wordTiers.getOrElse(idx) {
+        if (rowHasLongWord(row) && displayRows.size <= 1) {
+          KineticWordSizeTier.SMALL
+        } else if (idx == beat.focalIndex) {
+          KineticWordSizeTier.LARGE
+        } else {
+          KineticWordSizeTier.MEDIUM
         }
       }
       val isFocal = idx == beat.focalIndex
@@ -1294,9 +1309,9 @@ private fun KineticBeatStack(
       }
       val fittedSp = if (measuredWidthPx > allowedWidthPx && measuredWidthPx > 0f) {
         val minSp = when (tier) {
-          KineticWordSizeTier.SMALL -> 11f
-          KineticWordSizeTier.MEDIUM -> 16f
-          KineticWordSizeTier.LARGE -> 24f
+          KineticWordSizeTier.SMALL -> 10f
+          KineticWordSizeTier.MEDIUM -> 14f
+          KineticWordSizeTier.LARGE -> 18f
         }
         (targetSp * (allowedWidthPx / measuredWidthPx) * 0.96f).coerceIn(minSp, targetSp)
       } else {

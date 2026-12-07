@@ -5,13 +5,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import coil.size.Precision
 import com.example.R
 import com.example.ui.theme.LocalThemeConfig
 import java.io.File
@@ -25,7 +21,6 @@ fun CoverArtImage(
   thumbnailSizeDp: Dp? = null
 ) {
   val themeConfig = LocalThemeConfig.current
-  val context = LocalContext.current
   val density = LocalDensity.current
 
   val rawPath = remember(artworkPath, themeConfig.customFallbackCoverPath) {
@@ -42,7 +37,7 @@ fun CoverArtImage(
     }
   }
 
-  val coilData = remember(rawPath) {
+  val imageSource = remember(rawPath) {
     when {
       rawPath == null -> null
       rawPath.startsWith("content://") || rawPath.startsWith("file://") || rawPath.startsWith("android.resource://") ->
@@ -51,46 +46,25 @@ fun CoverArtImage(
     }
   }
 
-  if (coilData != null) {
-    val request = remember(context, coilData, targetPx) {
-      ImageRequest.Builder(context)
-        .data(coilData)
-        .error(R.drawable.artsie_cover_art)
-        .fallback(R.drawable.artsie_cover_art)
-        .allowRgb565(true)
-        .apply {
-          if (targetPx != null) {
-            size(targetPx)
-            precision(Precision.INEXACT)
-            crossfade(false)
-          } else {
-            size(640)
-            precision(Precision.INEXACT)
-            crossfade(true)
-          }
-        }
-        .build()
-    }
-    AsyncImage(
-      model = request,
+  if (imageSource != null) {
+    LocalAsyncImage(
+      model = imageSource,
       contentDescription = contentDescription,
       contentScale = ContentScale.Crop,
+      targetSizePx = targetPx ?: 640,
+      allowRgb565 = true,
+      crossfade = targetPx == null,
+      fallbackResId = R.drawable.artsie_cover_art,
       modifier = modifier
     )
   } else if (targetPx != null) {
-    val fallbackRequest = remember(context, targetPx) {
-      ImageRequest.Builder(context)
-        .data(R.drawable.artsie_cover_art)
-        .size(targetPx)
-        .precision(Precision.INEXACT)
-        .allowRgb565(true)
-        .crossfade(false)
-        .build()
-    }
-    AsyncImage(
-      model = fallbackRequest,
+    LocalAsyncImage(
+      model = R.drawable.artsie_cover_art,
       contentDescription = contentDescription,
       contentScale = ContentScale.Crop,
+      targetSizePx = targetPx,
+      allowRgb565 = true,
+      crossfade = false,
       modifier = modifier
     )
   } else {

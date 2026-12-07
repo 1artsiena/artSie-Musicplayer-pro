@@ -54,7 +54,8 @@ object LibrarySyncCoordinator {
         repository.syncMediaStoreAudio(
           skipShortClipsUnder15s = settings.skipShortClipsUnder15s,
           pruneMissing = false,
-          musicFolderOnly = true
+          musicFolderOnly = true,
+          excludedFolderPaths = settings.excludedFolderPaths
         )
       } else {
         SyncResult(0, 0, 0)

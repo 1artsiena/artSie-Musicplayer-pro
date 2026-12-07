@@ -17,7 +17,13 @@
 -keep class com.example.data.local.MusicDatabase_Impl { *; }
 -keep class com.example.data.local.MusicDao_Impl { *; }
 
-# Keep Media3 / AudioSink and immutable model classes referenced cleanly
+# Keep Media3 / AudioSink referenced cleanly
 -keep class com.example.player.SpectrumAudioSink { *; }
--keep class com.example.model.** { *; }
+
+# Strip verbose and debug logging calls in minified builds
+-assumenosideeffects class android.util.Log {
+  public static int v(...);
+  public static int d(...);
+  public static int i(...);
+}
 

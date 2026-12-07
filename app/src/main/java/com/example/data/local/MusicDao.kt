@@ -32,6 +32,9 @@ interface MusicDao {
   @Query("SELECT * FROM playlists ORDER BY createdAt ASC")
   fun observePlaylists(): Flow<List<PlaylistEntity>>
 
+  @Query("SELECT * FROM playlists ORDER BY createdAt ASC")
+  suspend fun getPlaylistsOnce(): List<PlaylistEntity>
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertPlaylist(playlist: PlaylistEntity)
 

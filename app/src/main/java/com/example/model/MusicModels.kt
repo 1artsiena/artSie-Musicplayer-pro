@@ -432,5 +432,6 @@ data class AppSettings(
   val customSoundFontPath: String = "",
   val customSoundFontName: String = "",
   val lastSyncAt: Long = 0L,
-  val lastSyncDiff: String = "+0 / -0"
+  val lastSyncDiff: String = "+0 / -0",
+  val excludedFolderPaths: Set<String> = emptySet()
 )

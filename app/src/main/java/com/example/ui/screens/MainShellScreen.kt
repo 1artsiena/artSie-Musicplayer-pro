@@ -104,9 +104,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import coil.size.Precision
 import com.example.R
 import com.example.data.local.LocalLibraryRepository
 import com.example.data.local.TrackExportDraft
@@ -122,6 +119,7 @@ import com.example.model.ThemeConfig
 import com.example.model.Track
 import com.example.player.PlaybackUiState
 import com.example.ui.components.BackgroundVideoPlayer
+import com.example.ui.components.LocalAsyncImage
 import com.example.ui.components.PillButton
 import com.example.ui.components.computePagerTabSelectionWeight
 import com.example.ui.components.drawPagerSlidingPill
@@ -296,18 +294,14 @@ fun MainShellScreen(
     // Full-bleed Wallpaper (custom or bundled default) / Video BGV / Cover Backdrop spanning portrait & landscape
     if (showBackdrop) {
       if (bgImageModel != null) {
-        val backdropRequest = remember(context, bgImageModel) {
-          ImageRequest.Builder(context)
-            .data(bgImageModel)
-            .size(1080)
-            .precision(Precision.INEXACT)
-            .crossfade(true)
-            .build()
-        }
-        AsyncImage(
-          model = backdropRequest,
+        LocalAsyncImage(
+          model = bgImageModel,
           contentDescription = null,
           contentScale = ContentScale.Crop,
+          targetSizePx = 1080,
+          allowRgb565 = false,
+          crossfade = true,
+          fallbackResId = R.drawable.default_bg_wallpaper,
           modifier = Modifier
             .fillMaxSize()
             .then(
@@ -1688,7 +1682,8 @@ private fun LibraryPagerContent(
             onShuffleAll = { viewModel.shuffleAllTracks() },
             onShuffleTracks = { viewModel.shuffleTracks(it) },
             onPickAudioFiles = onPickAudioFiles,
-            onLinkFolder = onLinkFolder
+            onLinkFolder = onLinkFolder,
+            onRemoveFolder = { viewModel.removeFolderAndContents(it) }
           )
         }
 

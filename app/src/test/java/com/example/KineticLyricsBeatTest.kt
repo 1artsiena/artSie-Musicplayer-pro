@@ -302,9 +302,10 @@ class KineticLyricsBeatTest {
     assertEquals(2, beats.size)
     assertEquals(listOf("I am", "in the", "dark"), beats[0].lines.map { it.displayText })
     assertEquals(listOf("forever"), beats[1].lines.map { it.displayText })
+    // Trailing 1-line beat with a single 7+ letter word ("forever") still stays SMALL
     assertEquals(listOf(KineticWordSizeTier.SMALL), beats[1].wordTiers)
 
-    // Beat where ALL 3 words have 7+ letters -> all 3 must stay SMALL (never 2x or 3x)
+    // Beat where ALL 3 lines have 7+ letters -> applies random 3-size (SMALL, MEDIUM, LARGE), NOT 1x for all lines
     val allLong = LyricLine(
       timeSec = 12f,
       endSec = 16f,
@@ -314,9 +315,35 @@ class KineticLyricsBeatTest {
     val longBeats = buildKineticSongBeats(listOf(allLong))
     assertEquals(1, longBeats.size)
     assertEquals(
-      listOf(KineticWordSizeTier.SMALL, KineticWordSizeTier.SMALL, KineticWordSizeTier.SMALL),
-      longBeats[0].wordTiers
+      setOf(KineticWordSizeTier.SMALL, KineticWordSizeTier.MEDIUM, KineticWordSizeTier.LARGE),
+      longBeats[0].wordTiers.toSet()
     )
+
+    // Beat where 2 of 3 lines have 7+ letters -> applies all 3 sizes (never collapses to 1x)
+    val twoLongOfThree = LyricLine(
+      timeSec = 17f,
+      endSec = 20f,
+      text = "calling waiting now",
+      part = DuetPart.CENTER
+    )
+    val twoLongBeats = buildKineticSongBeats(listOf(twoLongOfThree))
+    assertEquals(1, twoLongBeats.size)
+    assertEquals(
+      setOf(KineticWordSizeTier.SMALL, KineticWordSizeTier.MEDIUM, KineticWordSizeTier.LARGE),
+      twoLongBeats[0].wordTiers.toSet()
+    )
+
+    // Beat where 2 of 2 lines have 7+ letters -> mixed sizing with LARGE highlight (not [SMALL, SMALL])
+    val allLongTwoLines = LyricLine(
+      timeSec = 21f,
+      endSec = 24f,
+      text = "tonight forever",
+      part = DuetPart.CENTER
+    )
+    val twoLineLongBeats = buildKineticSongBeats(listOf(allLongTwoLines))
+    assertEquals(1, twoLineLongBeats.size)
+    assertTrue(KineticWordSizeTier.LARGE in twoLineLongBeats[0].wordTiers)
+    assertTrue(twoLineLongBeats[0].wordTiers.toSet().size >= 2)
 
     // Consecutive 1-3 letter words separated by a long >2s silence do NOT merge onto one line
     val gapShort0 = LyricLine(timeSec = 1f, endSec = 2f, text = "you", part = DuetPart.CENTER)

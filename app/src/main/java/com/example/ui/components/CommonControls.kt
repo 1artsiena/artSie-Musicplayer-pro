@@ -5,9 +5,11 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -116,20 +118,32 @@ fun Modifier.tvFocusHighlight(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.interactiveTap(
   focusShape: Shape = RoundedCornerShape(12.dp),
+  onLongClick: (() -> Unit)? = null,
   onClick: () -> Unit
 ): Modifier {
   val interactionSource = remember { MutableInteractionSource() }
   val palette = LocalPlayerPalette.current
-  return this
-    .tvFocusHighlight(shape = focusShape)
-    .clickable(
+  val clickableModifier = if (onLongClick != null) {
+    Modifier.combinedClickable(
+      interactionSource = interactionSource,
+      indication = ripple(color = palette.accent),
+      onClick = onClick,
+      onLongClick = onLongClick
+    )
+  } else {
+    Modifier.clickable(
       interactionSource = interactionSource,
       indication = ripple(color = palette.accent),
       onClick = onClick
     )
+  }
+  return this
+    .tvFocusHighlight(shape = focusShape)
+    .then(clickableModifier)
 }
 
 @Composable

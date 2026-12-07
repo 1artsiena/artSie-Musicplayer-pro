@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppSettings
 import com.example.model.ClassicLineEffect
@@ -166,6 +167,7 @@ class SettingsDataStore(private val context: Context) {
     val CUSTOM_SOUNDFONT_NAME = stringPreferencesKey("custom_soundfont_name")
     val LAST_SYNC_AT = longPreferencesKey("last_sync_at")
     val LAST_SYNC_DIFF = stringPreferencesKey("last_sync_diff")
+    val EXCLUDED_FOLDER_PATHS = stringSetPreferencesKey("excluded_folder_paths")
 
     // Session & Playback State
     val SORT_ORDER = stringPreferencesKey("session_sort_order")
@@ -379,7 +381,8 @@ class SettingsDataStore(private val context: Context) {
       customSoundFontPath = p[Keys.CUSTOM_SOUNDFONT_PATH] ?: d.customSoundFontPath,
       customSoundFontName = p[Keys.CUSTOM_SOUNDFONT_NAME] ?: d.customSoundFontName,
       lastSyncAt = p[Keys.LAST_SYNC_AT] ?: d.lastSyncAt,
-      lastSyncDiff = p[Keys.LAST_SYNC_DIFF] ?: d.lastSyncDiff
+      lastSyncDiff = p[Keys.LAST_SYNC_DIFF] ?: d.lastSyncDiff,
+      excludedFolderPaths = p[Keys.EXCLUDED_FOLDER_PATHS] ?: d.excludedFolderPaths
     )
   }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
@@ -497,6 +500,13 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.CUSTOM_SOUNDFONT_NAME] = s.customSoundFontName
       p[Keys.LAST_SYNC_AT] = s.lastSyncAt
       p[Keys.LAST_SYNC_DIFF] = s.lastSyncDiff
+      p[Keys.EXCLUDED_FOLDER_PATHS] = s.excludedFolderPaths
+    }
+  }
+
+  suspend fun saveExcludedFolderPaths(paths: Set<String>) {
+    context.musicDataStore.edit { p ->
+      p[Keys.EXCLUDED_FOLDER_PATHS] = paths
     }
   }
 

@@ -36,6 +36,11 @@ data class SyncResult(
   val removed: Int
 )
 
+data class FolderRemovalResult(
+  val removedTrackIds: List<String>,
+  val unlinkedFolderIds: List<String>
+)
+
 private data class MediaStoreCandidate(
   val id: Long,
   val uri: Uri,
@@ -495,6 +500,7 @@ class LocalLibraryRepository(
     skipShortClipsUnder15s: Boolean,
     pruneMissing: Boolean,
     musicFolderOnly: Boolean = false,
+    excludedFolderPaths: Set<String> = emptySet(),
     onProgress: (Int, Int) -> Unit = { _, _ -> }
   ): SyncResult = withContext(Dispatchers.IO) {
     if (!hasAudioReadPermission(context)) {
@@ -583,6 +589,7 @@ class LocalLibraryRepository(
           val albumId = if (albumIdCol >= 0) cursor.getLong(albumIdCol).coerceAtLeast(0L) else 0L
           val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
           val folderPath = normalizeMediaStoreFolderPath(relPath, dataPath)
+          if (excludedFolderPaths.contains(folderPath)) continue
 
           candidates.add(
             MediaStoreCandidate(
@@ -888,6 +895,87 @@ class LocalLibraryRepository(
         )
       )
     }
+  }
+
+  suspend fun removeFolderAndContents(folderPathKey: String): FolderRemovalResult = withContext(Dispatchers.IO) {
+    val allTracks = dao.getAllTracksOnce()
+    val linkedFolders = dao.getLinkedFoldersOnce()
+    val folderNamesById = linkedFolders.associate { it.id to it.name }
+
+    val matching = allTracks.filter {
+      com.example.viewmodel.resolveTrackFolderKey(it.toDomain(), folderNamesById) == folderPathKey
+    }
+    val matchingIdSet = matching.map { it.id }.toHashSet()
+    val remaining = allTracks.filterNot { it.id in matchingIdSet }
+    val remainingSignatures = remaining.map { it.signature }.toHashSet()
+    val removedSignatures = matching.map { it.signature }.filterNot { it in remainingSignatures }.toHashSet()
+
+    if (removedSignatures.isNotEmpty()) {
+      val playlists = dao.getPlaylistsOnce()
+      playlists.forEach { pl ->
+        val existingSigs = pl.trackSignaturesJoined.split("\n").filter { it.isNotBlank() }
+        val filteredSigs = existingSigs.filterNot { it in removedSignatures }
+        if (filteredSigs.size != existingSigs.size) {
+          dao.upsertPlaylist(
+            pl.copy(trackSignaturesJoined = filteredSigs.joinToString("\n"))
+          )
+        }
+      }
+
+      val customMidiBySig = dao.getCustomMidiOnce().associateBy { it.trackSignature }
+      for (sig in removedSignatures) {
+        dao.removeFavorite(sig)
+        dao.deleteCustomLyrics(sig)
+        dao.deleteCustomMidi(sig)
+        customMidiBySig[sig]?.let { runCatching { File(it.midiPath).delete() } }
+      }
+    }
+
+    for (entity in matching) {
+      if (entity.uriString.startsWith("file://")) {
+        runCatching {
+          val file = File(Uri.parse(entity.uriString).path ?: "")
+          if (file.exists() && file.parentFile?.name == "offline_audio") {
+            file.delete()
+          }
+        }
+      }
+    }
+
+    if (matching.isNotEmpty()) {
+      matching.map { it.id }.chunked(400).forEach { chunk ->
+        dao.deleteTracksByIds(chunk)
+      }
+    }
+
+    val matchingFolderIds = matching.mapNotNull { it.folderId }.filter { it != MEDIASTORE_SOURCE_ID }.toSet()
+    val remainingFolderIds = remaining.mapNotNull { it.folderId }.toSet()
+    val foldersToUnlink = linkedFolders.filter { folder ->
+      val folderRootMatch = folder.name == folderPathKey || folderPathKey == "Linked Folder"
+      val hadTracksInFolder = folder.id in matchingFolderIds || folderRootMatch
+      hadTracksInFolder && folder.id !in remainingFolderIds
+    }
+    val remainingTreeUris = linkedFolders
+      .filter { candidate -> foldersToUnlink.none { it.id == candidate.id } }
+      .map { it.treeUri }
+      .toSet()
+
+    foldersToUnlink.forEach { folder ->
+      dao.deleteLinkedFolder(folder.id)
+      if (folder.treeUri !in remainingTreeUris) {
+        runCatching {
+          context.contentResolver.releasePersistableUriPermission(
+            Uri.parse(folder.treeUri),
+            Intent.FLAG_GRANT_READ_URI_PERMISSION
+          )
+        }
+      }
+    }
+
+    FolderRemovalResult(
+      removedTrackIds = matching.map { it.id },
+      unlinkedFolderIds = foldersToUnlink.map { it.id }
+    )
   }
 
   suspend fun deleteTrack(track: Track) = withContext(Dispatchers.IO) {

@@ -1533,7 +1533,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         saveAppSettingsImmediate(
           current.copy(
             hasCompletedSyncOnboarding = true,
-            mediaStoreAutoScanEnabled = true
+            mediaStoreAutoScanEnabled = true,
+            excludedFolderPaths = emptySet()
           )
         )
         _uiState.update { it.copy(syncPermissionDenied = false) }
@@ -1547,8 +1548,26 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   fun linkFolderAndSync(treeUri: Uri) {
     viewModelScope.launch {
       val current = settingsStore.appSettingsFlow.first()
-      if (!current.hasCompletedSyncOnboarding) {
-        saveAppSettingsImmediate(current.copy(hasCompletedSyncOnboarding = true))
+      val pickedName = androidx.documentfile.provider.DocumentFile
+        .fromTreeUri(getApplication(), treeUri)
+        ?.name
+        ?.trim()
+        .orEmpty()
+      val nextExcluded = if (pickedName.isNotEmpty()) {
+        current.excludedFolderPaths.filterNot { path ->
+          path.equals(pickedName, ignoreCase = true) ||
+            path.startsWith("$pickedName/", ignoreCase = true)
+        }.toSet()
+      } else {
+        current.excludedFolderPaths
+      }
+      if (!current.hasCompletedSyncOnboarding || nextExcluded != current.excludedFolderPaths) {
+        saveAppSettingsImmediate(
+          current.copy(
+            hasCompletedSyncOnboarding = true,
+            excludedFolderPaths = nextExcluded
+          )
+        )
       }
       _uiState.update {
         it.copy(
@@ -1574,6 +1593,36 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     viewModelScope.launch {
       repository.unlinkFolder(folderId)
       showToast("Unlinked folder")
+    }
+  }
+
+  fun removeFolderAndContents(group: FolderGroupSummary) {
+    viewModelScope.launch {
+      val current = settingsStore.appSettingsFlow.first()
+      val res = repository.removeFolderAndContents(group.pathKey)
+      val nextExcluded = current.excludedFolderPaths + group.pathKey
+      if (nextExcluded != current.excludedFolderPaths) {
+        saveAppSettingsImmediate(current.copy(excludedFolderPaths = nextExcluded))
+      }
+
+      val removedIds = res.removedTrackIds.toSet()
+      val activeId = playbackState.value.currentTrackId
+      if (activeId != null && activeId in removedIds) {
+        playerController.clearPlayback()
+        settingsStore.saveLastPlaybackPosition("", 0L)
+      }
+      for (removedId in res.removedTrackIds) {
+        if (removedId != activeId) {
+          playerController.removeFromQueue(removedId)
+        }
+      }
+
+      if (_uiState.value.subFilter?.let { it.type == "folder" && it.value == group.pathKey } == true) {
+        _uiState.update { it.copy(subFilter = null) }
+      }
+
+      val count = res.removedTrackIds.size
+      showToast("Removed \"${group.displayName}\" ($count song${if (count == 1) "" else "s"})")
     }
   }
 
@@ -1620,7 +1669,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         if (canScanMediaStore) {
           mediaRes = repository.syncMediaStoreAudio(
             skipShortClipsUnder15s = s.skipShortClipsUnder15s,
-            pruneMissing = s.pruneDeletedOnSync
+            pruneMissing = s.pruneDeletedOnSync,
+            excludedFolderPaths = s.excludedFolderPaths
           ) { done, total ->
             if (!silentIfEmpty) {
               _uiState.update {
@@ -1906,6 +1956,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     viewModelScope.launch {
       playerController.clearPlayback()
       settingsStore.saveLastPlaybackPosition("", 0L)
+      val current = settingsStore.appSettingsFlow.first()
+      if (current.excludedFolderPaths.isNotEmpty()) {
+        saveAppSettingsImmediate(current.copy(excludedFolderPaths = emptySet()))
+      }
       repository.clearLibrary()
       showToast("Library & offline storage cleared")
     }
