@@ -77,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -119,6 +120,7 @@ import com.example.model.SortOrder
 import com.example.model.TabTransitionStyle
 import com.example.model.ThemeConfig
 import com.example.model.Track
+import com.example.player.PlaybackUiState
 import com.example.ui.components.BackgroundVideoPlayer
 import com.example.ui.components.PillButton
 import com.example.ui.components.computePagerTabSelectionWeight
@@ -665,14 +667,27 @@ fun MainShellScreen(
                 }
               }
           ) {
+            val isBackdropVideoVisible by remember {
+              derivedStateOf { sheetProgress.value > 0.005f }
+            }
             Box(
               modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                  translationY = (1f - sheetProgress.value) * fullHeightPx
-                  clip = true
-                  val cornerPx = ((1f - sheetProgress.value) * 24f).coerceAtLeast(0f) * this.density
-                  shape = RoundedCornerShape(topStart = cornerPx, topEnd = cornerPx)
+                  val p = sheetProgress.value
+                  translationY = (1f - p) * fullHeightPx
+                  if (p < 0.998f) {
+                    val cornerPx = ((1f - p) * 24f).coerceAtLeast(0f) * this.density
+                    clip = cornerPx > 0.5f
+                    shape = if (cornerPx > 0.5f) {
+                      RoundedCornerShape(topStart = cornerPx, topEnd = cornerPx)
+                    } else {
+                      RectangleShape
+                    }
+                  } else {
+                    clip = false
+                    shape = RectangleShape
+                  }
                 }
             ) {
               FullScreenPlayerSheetSection(
@@ -686,7 +701,7 @@ fun MainShellScreen(
                 activeTab = uiState.activePlayerTab,
                 isSplitPane = false,
                 isLandscape = isLandscape,
-                isBackdropVideoVisible = sheetProgress.value > 0.005f,
+                isBackdropVideoVisible = isBackdropVideoVisible,
                 sleepTimerRemainingSec = uiState.sleepTimerRemainingSec,
                 sleepTimerEndOfTrack = uiState.sleepTimerEndOfTrack,
                 themeConfig = themeConfig,
@@ -1365,12 +1380,18 @@ private fun MiniPlayerSection(
   onSheetDragEnd: (Float) -> Unit,
   onEmptyLibraryAction: () -> Unit
 ) {
-  val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+  val playbackMeta by remember(viewModel) {
+    viewModel.playbackState.map { it.copy(currentPositionMs = 0L) }.distinctUntilChanged()
+  }.collectAsStateWithLifecycle(initialValue = PlaybackUiState())
+  val positionMsState = remember(viewModel) {
+    viewModel.playbackState.map { it.currentPositionMs }.distinctUntilChanged()
+  }.collectAsStateWithLifecycle(initialValue = 0L)
   val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
   MiniPlayerBar(
     currentTrack = currentTrack,
     hasTracks = hasTracks,
-    playbackState = playbackState,
+    playbackState = playbackMeta,
+    positionMsProvider = { positionMsState.value },
     voiceState = voiceState,
     onExpandFullScreen = { viewModel.openFullScreen() },
     onSheetDragStart = onSheetDragStart,
@@ -1488,16 +1509,22 @@ private fun FullScreenPlayerSheetSection(
   onPickLrcFile: () -> Unit,
   onPickAudioFiles: () -> Unit
 ) {
-  val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
-  val spectrumFrame by viewModel.spectrumFrame.collectAsStateWithLifecycle()
+  val playbackMeta by remember(viewModel) {
+    viewModel.playbackState.map { it.copy(currentPositionMs = 0L) }.distinctUntilChanged()
+  }.collectAsStateWithLifecycle(initialValue = PlaybackUiState())
+  val positionMsState = remember(viewModel) {
+    viewModel.playbackState.map { it.currentPositionMs }.distinctUntilChanged()
+  }.collectAsStateWithLifecycle(initialValue = 0L)
+  val spectrumState = viewModel.spectrumFrame.collectAsStateWithLifecycle()
   val bitPerfectStatus by viewModel.bitPerfectStatus.collectAsStateWithLifecycle()
 
   FullScreenPlayerSheet(
     track = track,
     allTracks = allTracks,
     upNextTracks = upNextTracks,
-    playbackState = playbackState,
-    spectrum = spectrumFrame,
+    playbackState = playbackMeta,
+    positionMsProvider = { positionMsState.value },
+    spectrumProvider = { spectrumState.value },
     lyrics = lyrics,
     isFavorite = isFavorite,
     favoriteCount = favoriteCount,

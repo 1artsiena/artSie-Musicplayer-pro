@@ -1430,9 +1430,9 @@ private fun LyricsAndVisualizerTab(
       val pSmallSp = (ls.kineticSmallSizeSp.coerceIn(12f, 26f) * 0.56f).coerceIn(7.5f, 13f)
       val pMedSp = (pSmallSp * ls.kineticMediumScale.coerceIn(1.3f, 2.8f) * 0.85f).coerceIn(11f, 22f)
       val pLargeSp = (pSmallSp * ls.kineticLargeScale.coerceIn(2.0f, 4.2f) * 0.80f).coerceIn(16f, 30f)
-      val kWord1 = if (ls.kineticAllCaps) "EVERY" else "Every"
-      val kWord2 = if (ls.kineticAllCaps) "ASININE" else "Asinine"
-      val kWord3 = if (ls.kineticAllCaps) "DECISION" else "Decision"
+      val kWord1 = if (ls.kineticAllCaps) "IN THE" else "In the"
+      val kWord2 = if (ls.kineticAllCaps) "NIGHT" else "Night"
+      val kWord3 = if (ls.kineticAllCaps) "GLOW" else "Glow"
       Box(
         modifier = Modifier
           .fillMaxWidth()

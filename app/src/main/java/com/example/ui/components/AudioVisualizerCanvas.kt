@@ -38,13 +38,14 @@ import kotlin.math.sin
  */
 @Composable
 fun AudioVisualizerCanvas(
-  spectrum: SpectrumFrame,
+  spectrum: SpectrumFrame = SpectrumFrame(),
   settings: VisualizerSettings,
   isPlaying: Boolean,
   isLyricsMode: Boolean,
   discCenterOffset: Offset?,
   discRadiusPx: Float,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  spectrumProvider: () -> SpectrumFrame = { spectrum }
 ) {
   if (!settings.enabled) return
   val palette = LocalPlayerPalette.current
@@ -54,7 +55,7 @@ fun AudioVisualizerCanvas(
   val isRadialMode = settings.style == VisualizerStyle.NEBULA_WAVE ||
     settings.style == VisualizerStyle.AURORA
 
-  val latestSpectrum by rememberUpdatedState(spectrum)
+  val currentSpectrumProvider by rememberUpdatedState(spectrumProvider)
   var tNow by remember { mutableFloatStateOf(0f) }
   var frameTick by remember { mutableIntStateOf(0) }
   val shockwaveAges = remember { FloatArray(4) { -1f } }
@@ -64,6 +65,7 @@ fun AudioVisualizerCanvas(
   val nebulaCrestPath = remember { Path() }
   val nebulaFillPath = remember { Path() }
   val auroraRibbonPath = remember { Path() }
+  val brushCache = remember(c1, c2) { VisualizerBrushCache(c1, c2) }
 
   LaunchedEffect(settings.enabled, isPlaying, isLyricsMode, isRadialMode, settings.style) {
     if (!settings.enabled) return@LaunchedEffect
@@ -84,8 +86,9 @@ fun AudioVisualizerCanvas(
         tNow = curSec
 
         if (isPlaying && settings.style == VisualizerStyle.NEBULA_WAVE) {
-          val imp = latestSpectrum.bassImpulse
-          val bp = latestSpectrum.bassPeak
+          val liveSpec = currentSpectrumProvider()
+          val imp = liveSpec.bassImpulse
+          val bp = liveSpec.bassPeak
           val risingEdge = imp > 0.24f && (imp - lastTriggeredImpulse) > 0.09f && (curSec - lastTriggerSec) > 0.16f
           val heavySubHold = bp > 0.78f && (curSec - lastTriggerSec) > 0.30f
           if (risingEdge || heavySubHold) {
@@ -110,6 +113,7 @@ fun AudioVisualizerCanvas(
   }
 
   Canvas(modifier = modifier.fillMaxSize()) {
+    val spectrum = currentSpectrumProvider()
     val w = size.width
     val h = size.height
     val widthFrac = (settings.widthPercent / 100f).coerceIn(0.2f, 1f)
@@ -128,14 +132,7 @@ fun AudioVisualizerCanvas(
       if (isRadialMode && !isLyricsMode) {
         val glowRadius = (baseRadius + 18f * density).coerceAtLeast(10f)
         drawCircle(
-          brush = Brush.radialGradient(
-            colorStops = arrayOf(
-              0.72f to c1.copy(alpha = 0.14f),
-              1.0f to Color.Transparent
-            ),
-            center = Offset(cx, cy),
-            radius = glowRadius
-          ),
+          brush = brushCache.idleHalo(cx, cy, glowRadius),
           radius = glowRadius,
           center = Offset(cx, cy)
         )
@@ -165,11 +162,7 @@ fun AudioVisualizerCanvas(
       min(w, h) * 0.20f
     }
     val maxRay = radialBudget * heightScale
-    val sweepBrush = Brush.linearGradient(
-      colors = listOf(c1, c2),
-      start = Offset(0f, h),
-      end = Offset(w, 0f)
-    )
+    val sweepBrush = brushCache.sweep(w, h)
 
     when (settings.style) {
       /* ========== NEBULA WAVE (Bass-Reactive Cosmic Plasma + Shockwaves) ========== */
@@ -270,7 +263,7 @@ fun AudioVisualizerCanvas(
             }
             drawPath(
               path = layerPath,
-              brush = if (layer < 2) sweepBrush else Brush.linearGradient(listOf(c1, c2)),
+              brush = sweepBrush,
               alpha = ringAlpha * 0.28f,
               style = Stroke(width = ringStroke * 2.6f, cap = StrokeCap.Round)
             )
@@ -485,17 +478,10 @@ fun AudioVisualizerCanvas(
           if (i == 0) ribbonPath.moveTo(px, py) else ribbonPath.lineTo(px, py)
         }
         ribbonPath.close()
+        val ribbonRadius = (baseRadius + maxRay).coerceAtLeast(10f)
         drawPath(
           path = ribbonPath,
-          brush = Brush.radialGradient(
-            colorStops = arrayOf(
-              0.45f to c1.copy(alpha = 0.09f),
-              0.78f to c2.copy(alpha = 0.20f),
-              1.0f to c1.copy(alpha = 0.05f)
-            ),
-            center = Offset(cx, cy),
-            radius = (baseRadius + maxRay).coerceAtLeast(10f)
-          )
+          brush = brushCache.auroraRibbon(cx, cy, ribbonRadius)
         )
 
         // Outer neon stroke + soft bloom halo
@@ -567,6 +553,7 @@ fun AudioVisualizerCanvas(
         val barW = max(2f * density, step * 0.62f)
         val maxBarH = h * 0.52f
         val corner = CornerRadius(min(barW * 0.5f, 5f * density), min(barW * 0.5f, 5f * density))
+        val barBrush = brushCache.barsGradient(h - maxBarH, h)
 
         for (i in 0 until count) {
           val binIdx = ((i.toFloat() / (count - 1).coerceAtLeast(1)) * (binCount - 1)).toInt().coerceIn(0, binCount - 1)
@@ -577,15 +564,7 @@ fun AudioVisualizerCanvas(
 
           // Main bar
           drawRoundRect(
-            brush = Brush.verticalGradient(
-              colorStops = arrayOf(
-                0.0f to c2.copy(alpha = 0.62f),
-                0.45f to c2.copy(alpha = 0.88f),
-                1.0f to c1.copy(alpha = 0.95f)
-              ),
-              startY = y,
-              endY = h
-            ),
+            brush = barBrush,
             topLeft = Offset(x, y),
             size = Size(barW, barH),
             cornerRadius = corner,
@@ -616,31 +595,20 @@ fun AudioVisualizerCanvas(
 
         // Soft center glow line
         drawLine(
-          brush = Brush.horizontalGradient(
-            colors = listOf(Color.Transparent, c1.copy(alpha = 0.38f), Color.Transparent),
-            startX = startX,
-            endX = startX + drawW
-          ),
+          brush = brushCache.mirrorCenterLine(startX, startX + drawW),
           start = Offset(startX, midY),
           end = Offset(startX + drawW, midY),
           strokeWidth = 1.5f * density
         )
 
+        val mirrorBrush = brushCache.mirrorBarGradient(midY - maxHalfH, midY + maxHalfH)
         for (i in 0 until count) {
           val binIdx = ((i.toFloat() / (count - 1).coerceAtLeast(1)) * (binCount - 1)).toInt().coerceIn(0, binCount - 1)
           val amp = (bins[binIdx] * heightScale).coerceIn(0f, 1.4f)
           val halfH = max(2f * density, amp * maxHalfH)
           val x = startX + i * step + (step - barW) * 0.5f
           drawRoundRect(
-            brush = Brush.verticalGradient(
-              colorStops = arrayOf(
-                0.0f to c2.copy(alpha = 0.85f),
-                0.5f to c1.copy(alpha = 0.95f),
-                1.0f to c2.copy(alpha = 0.85f)
-              ),
-              startY = midY - halfH,
-              endY = midY + halfH
-            ),
+            brush = mirrorBrush,
             topLeft = Offset(x, midY - halfH),
             size = Size(barW, halfH * 2f),
             cornerRadius = corner,
@@ -650,5 +618,125 @@ fun AudioVisualizerCanvas(
       }
 
     }
+  }
+}
+
+private class VisualizerBrushCache(
+  private val c1: Color,
+  private val c2: Color
+) {
+  private var sweepW = -1f
+  private var sweepH = -1f
+  private var sweepBrush: Brush? = null
+
+  private var idleCx = -1f
+  private var idleCy = -1f
+  private var idleR = -1f
+  private var idleBrush: Brush? = null
+
+  private var auroraCx = -1f
+  private var auroraCy = -1f
+  private var auroraR = -1f
+  private var auroraBrush: Brush? = null
+
+  private var barsTop = -1f
+  private var barsBottom = -1f
+  private var barsBrush: Brush? = null
+
+  private var lineStartX = -1f
+  private var lineEndX = -1f
+  private var lineBrush: Brush? = null
+
+  private var mirrorTop = -1f
+  private var mirrorBottom = -1f
+  private var mirrorBrush: Brush? = null
+
+  fun sweep(w: Float, h: Float): Brush {
+    val existing = sweepBrush
+    if (existing != null && sweepW == w && sweepH == h) return existing
+    sweepW = w
+    sweepH = h
+    return Brush.linearGradient(
+      colors = listOf(c1, c2),
+      start = Offset(0f, h),
+      end = Offset(w, 0f)
+    ).also { sweepBrush = it }
+  }
+
+  fun idleHalo(cx: Float, cy: Float, r: Float): Brush {
+    val existing = idleBrush
+    if (existing != null && idleCx == cx && idleCy == cy && idleR == r) return existing
+    idleCx = cx
+    idleCy = cy
+    idleR = r
+    return Brush.radialGradient(
+      colorStops = arrayOf(
+        0.72f to c1.copy(alpha = 0.14f),
+        1.0f to Color.Transparent
+      ),
+      center = Offset(cx, cy),
+      radius = r
+    ).also { idleBrush = it }
+  }
+
+  fun auroraRibbon(cx: Float, cy: Float, r: Float): Brush {
+    val existing = auroraBrush
+    if (existing != null && auroraCx == cx && auroraCy == cy && auroraR == r) return existing
+    auroraCx = cx
+    auroraCy = cy
+    auroraR = r
+    return Brush.radialGradient(
+      colorStops = arrayOf(
+        0.45f to c1.copy(alpha = 0.09f),
+        0.78f to c2.copy(alpha = 0.20f),
+        1.0f to c1.copy(alpha = 0.05f)
+      ),
+      center = Offset(cx, cy),
+      radius = r
+    ).also { auroraBrush = it }
+  }
+
+  fun barsGradient(startY: Float, endY: Float): Brush {
+    val existing = barsBrush
+    if (existing != null && barsTop == startY && barsBottom == endY) return existing
+    barsTop = startY
+    barsBottom = endY
+    return Brush.verticalGradient(
+      colorStops = arrayOf(
+        0.0f to c2.copy(alpha = 0.62f),
+        0.45f to c2.copy(alpha = 0.88f),
+        1.0f to c1.copy(alpha = 0.95f)
+      ),
+      startY = startY,
+      endY = endY
+    ).also { barsBrush = it }
+  }
+
+  fun mirrorCenterLine(startX: Float, endX: Float): Brush {
+    val existing = lineBrush
+    if (existing != null && lineStartX == startX && lineEndX == endX) return existing
+    lineStartX = startX
+    lineEndX = endX
+    return Brush.horizontalGradient(
+      colors = listOf(Color.Transparent, c1.copy(alpha = 0.38f), Color.Transparent),
+      startX = startX,
+      endX = endX
+    ).also { lineBrush = it }
+  }
+
+  fun mirrorBarGradient(startY: Float, endY: Float): Brush {
+    val existing = mirrorBrush
+    if (existing != null && mirrorTop == startY && mirrorBottom == endY) return existing
+    mirrorTop = startY
+    mirrorBottom = endY
+    return Brush.verticalGradient(
+      colorStops = arrayOf(
+        0.0f to c2.copy(alpha = 0.85f),
+        0.5f to c1.copy(alpha = 0.95f),
+        1.0f to c2.copy(alpha = 0.85f)
+      ),
+      startY = startY,
+      endY = endY
+    ).also { mirrorBrush = it }
   }
 }

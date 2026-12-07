@@ -44,11 +44,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -76,6 +78,7 @@ fun MiniPlayerBar(
   currentTrack: Track?,
   hasTracks: Boolean,
   playbackState: PlaybackUiState,
+  positionMsProvider: () -> Long = { playbackState.currentPositionMs },
   voiceState: VoiceUiState = VoiceUiState(),
   onExpandFullScreen: () -> Unit,
   onSheetDragStart: () -> Unit = {},
@@ -88,9 +91,6 @@ fun MiniPlayerBar(
 ) {
   val palette = LocalPlayerPalette.current
   val durationMs = playbackState.durationMs.takeIf { it > 0 } ?: currentTrack?.durationMs ?: 0L
-  val progressFrac = if (durationMs > 0L) {
-    (playbackState.currentPositionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-  } else 0f
 
   val isVoiceActivelyListening = voiceState.mode == VoiceListeningMode.ONE_SHOT
 
@@ -195,20 +195,25 @@ fun MiniPlayerBar(
         }
         .navigationBarsPadding()
     ) {
-      // Hairline live progress bar along the top edge
-      Box(
+      // Hairline live progress bar along the top edge (draw-phase only, zero recomposition)
+      val progressBrush = remember(palette.accent, palette.teal) {
+        Brush.horizontalGradient(listOf(palette.accent, palette.teal))
+      }
+      val trackBgColor = palette.border.copy(alpha = 0.35f)
+      Canvas(
         modifier = Modifier
           .fillMaxWidth()
           .height(2.5.dp)
-          .background(palette.border.copy(alpha = 0.35f))
       ) {
-        if (progressFrac > 0f) {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth(progressFrac)
-              .height(2.5.dp)
-              .background(Brush.horizontalGradient(listOf(palette.accent, palette.teal)))
-          )
+        drawRect(color = trackBgColor)
+        if (durationMs > 0L) {
+          val frac = (positionMsProvider().toFloat() / durationMs).coerceIn(0f, 1f)
+          if (frac > 0f) {
+            drawRect(
+              brush = progressBrush,
+              size = Size(width = size.width * frac, height = size.height)
+            )
+          }
         }
       }
 

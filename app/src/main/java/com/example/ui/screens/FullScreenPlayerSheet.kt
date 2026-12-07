@@ -7,6 +7,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -78,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -89,6 +91,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -110,6 +113,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -129,6 +133,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -181,7 +186,9 @@ fun FullScreenPlayerSheet(
   allTracks: List<Track>,
   upNextTracks: List<Track>,
   playbackState: PlaybackUiState,
-  spectrum: SpectrumFrame,
+  positionMsProvider: () -> Long = { playbackState.currentPositionMs },
+  spectrum: SpectrumFrame = SpectrumFrame(),
+  spectrumProvider: () -> SpectrumFrame = { spectrum },
   lyrics: List<LyricLine>,
   isFavorite: Boolean,
   favoriteCount: Int,
@@ -238,6 +245,9 @@ fun FullScreenPlayerSheet(
   var canvasOriginInRoot by remember { mutableStateOf(Offset.Zero) }
   var discCenterInRoot by remember { mutableStateOf<Offset?>(null) }
   var discRadiusPx by remember { mutableFloatStateOf(0f) }
+  var kineticSpotCenterInRoot by remember { mutableStateOf<Offset?>(null) }
+  var kineticLyricsSizePx by remember { mutableStateOf(IntSize.Zero) }
+  var veilOriginInRoot by remember { mutableStateOf(Offset.Zero) }
 
   val tabs = PlayerSheetTab.entries
   val tabCount = tabs.size
@@ -323,8 +333,8 @@ fun FullScreenPlayerSheet(
   }
   val hasAnyBackdrop = bgImageModel != null || bgVideoFile != null
 
-  val lyricsClockSec = rememberSmoothPlaybackSec(
-    currentPositionMs = playbackState.currentPositionMs,
+  val lyricsClockSecState = rememberSmoothPlaybackSecState(
+    positionMsProvider = positionMsProvider,
     isPlaying = playbackState.isPlaying && activeTab == PlayerSheetTab.LYRICS,
     playbackSpeed = playbackState.playbackSpeed
   )
@@ -338,28 +348,12 @@ fun FullScreenPlayerSheet(
       emptyList()
     }
   }
-  val kineticFrame = remember(isKineticSpotlightActive, lyricsClockSec, kineticBeats) {
-    if (isKineticSpotlightActive) {
-      computeKineticSongSpotlightFrame(kineticBeats, lyricsClockSec)
-    } else {
-      null
+  LaunchedEffect(isKineticSpotlightActive, track?.id) {
+    if (!isKineticSpotlightActive) {
+      kineticSpotCenterInRoot = null
+      kineticLyricsSizePx = IntSize.Zero
     }
   }
-  val backdropSpotIntensity by animateFloatAsState(
-    targetValue = kineticFrame?.intensity ?: 0f,
-    animationSpec = tween(durationMillis = if ((kineticFrame?.intensity ?: 0f) > 0.4f) 90 else 230),
-    label = "kineticBackdropIntensity"
-  )
-  val backdropSpotX by animateFloatAsState(
-    targetValue = kineticFrame?.spotNormX ?: 0.5f,
-    animationSpec = tween(durationMillis = 190),
-    label = "kineticBackdropSpotX"
-  )
-  val backdropSpotY by animateFloatAsState(
-    targetValue = kineticFrame?.spotNormY ?: 0.5f,
-    animationSpec = tween(durationMillis = 190),
-    label = "kineticBackdropSpotY"
-  )
 
   val visualizerAlpha by animateFloatAsState(
     targetValue = when {
@@ -441,13 +435,24 @@ fun FullScreenPlayerSheet(
       }
       if (isKineticSpotlightActive) {
         KineticSpotlightBackdropVeil(
-          intensity = backdropSpotIntensity,
-          spotNormX = backdropSpotX,
-          spotNormY = backdropSpotY,
+          beats = kineticBeats,
+          curSecState = lyricsClockSecState,
           clearAreaScale = settings.lyrics.kineticSpotlightClearScale,
+          targetCenterInRoot = kineticSpotCenterInRoot,
+          veilOriginInRoot = veilOriginInRoot,
+          lyricsSizePx = kineticLyricsSizePx,
           glowColor = Color(settings.lyrics.kineticGlowColorHex),
           glowIntensity = settings.lyrics.kineticGlowIntensity,
-          modifier = Modifier.fillMaxSize()
+          modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+              if (coords.isAttached) {
+                val origin = coords.positionInRoot()
+                if (abs(origin.x - veilOriginInRoot.x) > 0.5f || abs(origin.y - veilOriginInRoot.y) > 0.5f) {
+                  veilOriginInRoot = origin
+                }
+              }
+            }
         )
       } else {
         Box(
@@ -458,29 +463,43 @@ fun FullScreenPlayerSheet(
       }
     } else if (isSplitPane && isKineticSpotlightActive) {
       KineticSpotlightBackdropVeil(
-        intensity = backdropSpotIntensity,
-        spotNormX = backdropSpotX,
-        spotNormY = backdropSpotY,
+        beats = kineticBeats,
+        curSecState = lyricsClockSecState,
         clearAreaScale = settings.lyrics.kineticSpotlightClearScale,
+        targetCenterInRoot = kineticSpotCenterInRoot,
+        veilOriginInRoot = veilOriginInRoot,
+        lyricsSizePx = kineticLyricsSizePx,
         glowColor = Color(settings.lyrics.kineticGlowColorHex),
         glowIntensity = settings.lyrics.kineticGlowIntensity,
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+          .fillMaxSize()
+          .onGloballyPositioned { coords ->
+            if (coords.isAttached) {
+              val origin = coords.positionInRoot()
+              if (abs(origin.x - veilOriginInRoot.x) > 0.5f || abs(origin.y - veilOriginInRoot.y) > 0.5f) {
+                veilOriginInRoot = origin
+              }
+            }
+          }
       )
     }
 
     // Real-time Audio Visualizer Backdrop
     AudioVisualizerCanvas(
-      spectrum = spectrum,
       settings = settings.visualizer,
       isPlaying = playbackState.isPlaying,
       isLyricsMode = activeTab != PlayerSheetTab.NOW_PLAYING,
       discCenterOffset = discCenterInRoot?.let { it - canvasOriginInRoot },
       discRadiusPx = discRadiusPx,
+      spectrumProvider = spectrumProvider,
       modifier = Modifier
         .fillMaxSize()
         .alpha(visualizerAlpha)
         .onGloballyPositioned { coords ->
-          canvasOriginInRoot = coords.positionInRoot()
+          val origin = coords.positionInRoot()
+          if (abs(origin.x - canvasOriginInRoot.x) > 0.5f || abs(origin.y - canvasOriginInRoot.y) > 0.5f) {
+            canvasOriginInRoot = origin
+          }
         }
     )
 
@@ -551,13 +570,13 @@ fun FullScreenPlayerSheet(
             modifier = Modifier.fillMaxSize()
           ) { virtualPage ->
             val pageTab = tabs[((virtualPage % tabCount) + tabCount) % tabCount]
-            val pageOffset = (playerPagerState.currentPage - virtualPage) + playerPagerState.currentPageOffsetFraction
-            val absOff = abs(pageOffset).coerceIn(0f, 1f)
 
             Box(
               modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
+                  val pageOffset = (playerPagerState.currentPage - virtualPage) + playerPagerState.currentPageOffsetFraction
+                  val absOff = abs(pageOffset).coerceIn(0f, 1f)
                   alpha = (1f - absOff * 0.35f).coerceIn(0f, 1f)
                 },
               contentAlignment = Alignment.Center
@@ -567,13 +586,18 @@ fun FullScreenPlayerSheet(
                   DiscCoverStage(
                     track = track,
                     isPlaying = playbackState.isPlaying,
-                    bassEnergy = spectrum.bassEnergy,
+                    bassEnergyProvider = { spectrumProvider().bassEnergy },
                     isCompactHeight = isCompactHeight,
                     settings = settings,
                     onPositioned = { centerInRoot, radius ->
-                      if (absOff < 0.08f) {
-                        discCenterInRoot = centerInRoot
-                        discRadiusPx = radius
+                      if (playerPagerState.currentPage == virtualPage) {
+                        val prevC = discCenterInRoot
+                        if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
+                          discCenterInRoot = centerInRoot
+                        }
+                        if (abs(radius - discRadiusPx) > 0.5f) {
+                          discRadiusPx = radius
+                        }
                       }
                     }
                   )
@@ -582,7 +606,7 @@ fun FullScreenPlayerSheet(
                 PlayerSheetTab.LYRICS -> {
                   KaraokeLyricsStage(
                     lyrics = lyrics,
-                    curSec = lyricsClockSec,
+                    curSecState = lyricsClockSecState,
                     activeSource = playbackState.activeSource,
                     hasMidiAttachment = playbackState.hasMidiAttachment,
                     attachedMidiName = playbackState.attachedMidiName,
@@ -591,7 +615,17 @@ fun FullScreenPlayerSheet(
                     isSplitPane = isSplitPane,
                     settings = settings,
                     precomputedKineticBeats = kineticBeats,
-                    precomputedKineticFrame = kineticFrame,
+                    onKineticBoundsPositioned = { centerInRoot, sizePx ->
+                      if (playerPagerState.currentPage == virtualPage) {
+                        val prevC = kineticSpotCenterInRoot
+                        if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
+                          kineticSpotCenterInRoot = centerInRoot
+                        }
+                        if (sizePx != kineticLyricsSizePx) {
+                          kineticLyricsSizePx = sizePx
+                        }
+                      }
+                    },
                     onSwitchSource = onSwitchPlaybackSource,
                     onSeekToMs = onSeekTo
                   )
@@ -676,6 +710,7 @@ fun FullScreenPlayerSheet(
           CompactPlayerControlsDeck(
             track = track,
             playbackState = playbackState,
+            positionMsProvider = positionMsProvider,
             isFavorite = isFavorite,
             activeTab = activeTab,
             playerPagerState = playerPagerState,
@@ -1069,6 +1104,7 @@ private fun BitPerfectNowPlayingBadge(
 private fun CompactPlayerControlsDeck(
   track: Track?,
   playbackState: PlaybackUiState,
+  positionMsProvider: () -> Long = { playbackState.currentPositionMs },
   isFavorite: Boolean,
   activeTab: PlayerSheetTab,
   playerPagerState: PagerState,
@@ -1089,9 +1125,6 @@ private fun CompactPlayerControlsDeck(
 ) {
   val palette = LocalPlayerPalette.current
   val durationMs = playbackState.durationMs.takeIf { it > 0 } ?: track?.durationMs ?: 0L
-  val progress = if (durationMs > 0L) {
-    (playbackState.currentPositionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-  } else 0f
 
   Column(
     modifier = modifier.fillMaxWidth(),
@@ -1186,18 +1219,17 @@ private fun CompactPlayerControlsDeck(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-      Text(
-        text = formatMillis(playbackState.currentPositionMs),
-        style = TextStyle(
-          fontSize = if (compact) 11.sp else 12.sp,
-          color = Color.White.copy(alpha = 0.88f),
-          fontWeight = FontWeight.Medium,
-          fontFeatureSettings = "tnum"
-        )
+      PlaybackPositionLabel(
+        positionMsProvider = positionMsProvider,
+        compact = compact
       )
 
       WaveformScrubber(
-        progress = progress,
+        progressProvider = {
+          if (durationMs > 0L) {
+            (positionMsProvider().toFloat() / durationMs).coerceIn(0f, 1f)
+          } else 0f
+        },
         trackKey = track?.signature ?: "default",
         accent = palette.accent,
         teal = palette.teal,
@@ -1499,10 +1531,30 @@ private fun PlayerSheetTabPillItem(
 }
 
 @Composable
+private fun PlaybackPositionLabel(
+  positionMsProvider: () -> Long,
+  compact: Boolean
+) {
+  val formatted by remember(positionMsProvider) {
+    derivedStateOf { formatMillis(positionMsProvider()) }
+  }
+  Text(
+    text = formatted,
+    style = TextStyle(
+      fontSize = if (compact) 11.sp else 12.sp,
+      color = Color.White.copy(alpha = 0.88f),
+      fontWeight = FontWeight.Medium,
+      fontFeatureSettings = "tnum"
+    )
+  )
+}
+
+@Composable
 private fun DiscCoverStage(
   track: Track?,
   isPlaying: Boolean,
-  bassEnergy: Float,
+  bassEnergy: Float = 0f,
+  bassEnergyProvider: () -> Float = { bassEnergy },
   isCompactHeight: Boolean,
   settings: AppSettings,
   onPositioned: (Offset, Float) -> Unit
@@ -1519,21 +1571,29 @@ private fun DiscCoverStage(
     label = "discPhase"
   )
 
+  val currentBassProvider by rememberUpdatedState(bassEnergyProvider)
   val bounceStrength = if (settings.coverBeatBounce) settings.coverBounceIntensity.coerceIn(0f, 2f) else 0f
-  val bounceTarget = if (isPlaying && bounceStrength > 0.01f) {
-    1f + (Math.pow(bassEnergy.toDouble(), 1.25).toFloat() * 0.22f * bounceStrength).coerceIn(0f, 0.36f)
-  } else 1f
-  val animatedBounce by animateFloatAsState(
-    targetValue = bounceTarget,
-    animationSpec = spring(stiffness = 480f, dampingRatio = 0.72f),
-    label = "bassBounce"
-  )
+  var smoothedBass by remember { mutableFloatStateOf(0f) }
+
+  LaunchedEffect(isPlaying, bounceStrength) {
+    if (!isPlaying || bounceStrength <= 0.01f) {
+      smoothedBass = 0f
+      return@LaunchedEffect
+    }
+    var prevMs = withInfiniteAnimationFrameMillis { it }
+    while (isActive) {
+      withInfiniteAnimationFrameMillis { nowMs ->
+        val dt = ((nowMs - prevMs).coerceIn(1L, 50L)) / 1000f
+        prevMs = nowMs
+        val target = currentBassProvider().coerceIn(0f, 1.5f)
+        val blend = (dt * 18f).coerceIn(0.12f, 0.65f)
+        smoothedBass += (target - smoothedBass) * blend
+      }
+    }
+  }
 
   val c1 = if (settings.visualizer.matchThemeColors) palette.accent else Color(settings.visualizer.color1Hex)
   val c2 = if (settings.visualizer.matchThemeColors) palette.teal else Color(settings.visualizer.color2Hex)
-  val glowAlpha = if (isPlaying && bounceStrength > 0.01f) {
-    ((0.32f + bassEnergy * 0.45f) * bounceStrength.coerceIn(0.35f, 1.35f)).coerceIn(0f, 0.90f)
-  } else 0f
 
   BoxWithConstraints(
     modifier = Modifier.fillMaxSize(),
@@ -1547,6 +1607,9 @@ private fun DiscCoverStage(
     val sizeScale = (settings.coverDiscSizePercent / 100f).coerceIn(0.60f, 1.30f)
     val discDp = (baseDiscDp * sizeScale).coerceIn(64.dp, (availableMin * 0.92f).coerceAtLeast(64.dp))
 
+    var lastCenter by remember { mutableStateOf(Offset.Unspecified) }
+    var lastRadius by remember { mutableFloatStateOf(-1f) }
+
     Box(
       modifier = Modifier
         .size(discDp)
@@ -1554,33 +1617,60 @@ private fun DiscCoverStage(
           val pos = coords.positionInRoot()
           val w = coords.size.width.toFloat()
           val h = coords.size.height.toFloat()
-          onPositioned(Offset(pos.x + w / 2f, pos.y + h / 2f), minOf(w, h) / 2f)
+          val nextCenter = Offset(pos.x + w / 2f, pos.y + h / 2f)
+          val nextRadius = minOf(w, h) / 2f
+          if (lastCenter == Offset.Unspecified ||
+            abs(nextCenter.x - lastCenter.x) > 0.5f ||
+            abs(nextCenter.y - lastCenter.y) > 0.5f ||
+            abs(nextRadius - lastRadius) > 0.5f
+          ) {
+            lastCenter = nextCenter
+            lastRadius = nextRadius
+            onPositioned(nextCenter, nextRadius)
+          }
         },
       contentAlignment = Alignment.Center
     ) {
-      if (glowAlpha > 0.02f) {
+      if (isPlaying && bounceStrength > 0.01f) {
+        var cachedRadius by remember { mutableFloatStateOf(-1f) }
+        var cachedHaloBrush by remember(c1, c2) { mutableStateOf<Brush?>(null) }
+
         Canvas(
           modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-              val haloScale = animatedBounce * (1.22f + bassEnergy * 0.18f)
+              val bass = smoothedBass
+              val bounce = 1f + (Math.pow(bass.toDouble(), 1.25).toFloat() * 0.22f * bounceStrength).coerceIn(0f, 0.36f)
+              val haloScale = bounce * (1.22f + bass * 0.18f)
               scaleX = haloScale
               scaleY = haloScale
             }
         ) {
+          val bass = smoothedBass
+          val glowAlpha = ((0.32f + bass * 0.45f) * bounceStrength.coerceIn(0.35f, 1.35f)).coerceIn(0f, 0.90f)
+          if (glowAlpha <= 0.02f) return@Canvas
           val radius = size.minDimension / 2f
-          drawCircle(
-            brush = Brush.radialGradient(
+          val brush = if (cachedHaloBrush != null && abs(cachedRadius - radius) < 0.5f) {
+            cachedHaloBrush!!
+          } else {
+            Brush.radialGradient(
               colorStops = arrayOf(
-                0.55f to c1.copy(alpha = glowAlpha),
-                0.80f to c2.copy(alpha = glowAlpha * 0.55f),
+                0.55f to c1,
+                0.80f to c2.copy(alpha = 0.55f),
                 1.0f to Color.Transparent
               ),
               center = center,
               radius = radius
-            ),
+            ).also {
+              cachedRadius = radius
+              cachedHaloBrush = it
+            }
+          }
+          drawCircle(
+            brush = brush,
             radius = radius,
-            center = center
+            center = center,
+            alpha = glowAlpha
           )
         }
       }
@@ -1589,8 +1679,11 @@ private fun DiscCoverStage(
         modifier = Modifier
           .fillMaxSize()
           .graphicsLayer {
-            scaleX = animatedBounce
-            scaleY = animatedBounce
+            val bounce = if (isPlaying && bounceStrength > 0.01f) {
+              1f + (Math.pow(smoothedBass.toDouble(), 1.25).toFloat() * 0.22f * bounceStrength).coerceIn(0f, 0.36f)
+            } else 1f
+            scaleX = bounce
+            scaleY = bounce
             if (isPlaying) {
               when (settings.coverAnim) {
                 CoverAnimStyle.SPIN -> rotationZ = phase * 360f
@@ -1628,20 +1721,23 @@ private fun DiscCoverStage(
 }
 
 @Composable
-private fun rememberSmoothPlaybackSec(
-  currentPositionMs: Long,
+private fun rememberSmoothPlaybackSecState(
+  positionMsProvider: () -> Long,
   isPlaying: Boolean,
   playbackSpeed: Float
-): Float {
-  var anchorPosMs by remember { mutableLongStateOf(currentPositionMs) }
+): State<Float> {
+  val currentPosProvider by rememberUpdatedState(positionMsProvider)
+  var anchorPosMs by remember { mutableLongStateOf(currentPosProvider()) }
   var anchorWallMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-  var smoothPosMs by remember { mutableLongStateOf(currentPositionMs) }
+  val smoothSecState = remember { mutableFloatStateOf(anchorPosMs / 1000f) }
 
-  LaunchedEffect(currentPositionMs, isPlaying) {
-    anchorPosMs = currentPositionMs
-    anchorWallMs = System.currentTimeMillis()
-    if (!isPlaying) {
-      smoothPosMs = currentPositionMs
+  LaunchedEffect(isPlaying) {
+    snapshotFlow { currentPosProvider() }.collect { posMs ->
+      anchorPosMs = posMs
+      anchorWallMs = System.currentTimeMillis()
+      if (!isPlaying) {
+        smoothSecState.floatValue = posMs / 1000f
+      }
     }
   }
 
@@ -1650,37 +1746,108 @@ private fun rememberSmoothPlaybackSec(
     while (isActive) {
       withInfiniteAnimationFrameMillis {
         val elapsed = (System.currentTimeMillis() - anchorWallMs).coerceIn(0L, 120L)
-        smoothPosMs = anchorPosMs + (elapsed * playbackSpeed).toLong()
+        smoothSecState.floatValue = (anchorPosMs + (elapsed * playbackSpeed).toLong()) / 1000f
       }
     }
   }
-  return smoothPosMs / 1000f
+  return smoothSecState
 }
 
 @Composable
 private fun KineticSpotlightBackdropVeil(
-  intensity: Float,
-  spotNormX: Float,
-  spotNormY: Float,
+  beats: List<KineticBeat>,
+  curSecState: State<Float>,
   clearAreaScale: Float,
+  targetCenterInRoot: Offset?,
+  veilOriginInRoot: Offset,
+  lyricsSizePx: IntSize,
   glowColor: Color,
   glowIntensity: Float,
   modifier: Modifier = Modifier
 ) {
-  Canvas(modifier = modifier) {
-    val active = intensity.coerceIn(0f, 1f)
-    val glowStrength = glowIntensity.coerceIn(0f, 1f)
-    val areaScale = clearAreaScale.coerceIn(0.35f, 1.85f)
-    val spotCenter = Offset(size.width * spotNormX, size.height * spotNormY)
-    val beamRadius = (size.minDimension * (0.48f + 0.22f * active) * areaScale).coerceAtLeast(32f)
+  val beatTarget by remember(beats) {
+    derivedStateOf {
+      val f = computeKineticSongSpotlightFrame(beats, curSecState.value)
+      KineticBeatTarget(
+        showBeat = f.showBeat,
+        beatIndex = f.beatIndex,
+        spotNormX = f.spotNormX,
+        spotNormY = f.spotNormY,
+        expandScale = f.expandScale
+      )
+    }
+  }
+  val smoothSpotX by animateFloatAsState(
+    targetValue = beatTarget.spotNormX,
+    animationSpec = tween(durationMillis = 190),
+    label = "kineticBackdropSpotX"
+  )
+  val smoothSpotY by animateFloatAsState(
+    targetValue = beatTarget.spotNormY,
+    animationSpec = tween(durationMillis = 190),
+    label = "kineticBackdropSpotY"
+  )
+  val smoothExpandScale by animateFloatAsState(
+    targetValue = beatTarget.expandScale,
+    animationSpec = tween(durationMillis = 160),
+    label = "kineticBackdropExpandScale"
+  )
 
-    // Black shade veil over the wallpaper: deep black when spotlight is gone, clearing dramatically inside the beam
+  var veilSizePx by remember { mutableStateOf(IntSize.Zero) }
+  val desiredCenter = if (targetCenterInRoot != null && veilSizePx.width > 0 && veilSizePx.height > 0) {
+    val local = targetCenterInRoot - veilOriginInRoot
+    Offset(
+      x = local.x.coerceIn(0f, veilSizePx.width.toFloat()),
+      y = local.y.coerceIn(0f, veilSizePx.height.toFloat())
+    )
+  } else {
+    Offset(veilSizePx.width * smoothSpotX, veilSizePx.height * smoothSpotY)
+  }
+  val smoothSpotCenter by animateOffsetAsState(
+    targetValue = desiredCenter,
+    animationSpec = tween(durationMillis = 150),
+    label = "kineticBackdropSpotCenter"
+  )
+  val smoothLyricsW by animateFloatAsState(
+    targetValue = lyricsSizePx.width.toFloat(),
+    animationSpec = tween(durationMillis = 160),
+    label = "kineticBackdropLyricsW"
+  )
+  val smoothLyricsH by animateFloatAsState(
+    targetValue = lyricsSizePx.height.toFloat(),
+    animationSpec = tween(durationMillis = 160),
+    label = "kineticBackdropLyricsH"
+  )
+
+  Canvas(
+    modifier = modifier.onSizeChanged { if (it != veilSizePx) veilSizePx = it }
+  ) {
+    val activeBeat = beats.getOrNull(beatTarget.beatIndex)
+    val active = if (beatTarget.showBeat && activeBeat != null) {
+      computeKineticBeatIntensity(activeBeat, curSecState.value, showBeat = true).coerceIn(0f, 1f)
+    } else 0f
+    val glowStrength = glowIntensity.coerceIn(0f, 1f)
+    val spotCenter = if (veilSizePx.width > 0 && veilSizePx.height > 0) {
+      smoothSpotCenter
+    } else {
+      Offset(size.width * smoothSpotX, size.height * smoothSpotY)
+    }
+    val beamRadius = computeKineticSpotlightRadiusPx(
+      minDimensionPx = size.minDimension,
+      active = active,
+      clearAreaScale = clearAreaScale,
+      expandScale = smoothExpandScale,
+      lyricsWidthPx = smoothLyricsW,
+      lyricsHeightPx = smoothLyricsH
+    )
+
+    // Black shade veil over the wallpaper: deep black when spotlight is gone, clearing around centered lyrics
     drawRect(
       brush = Brush.radialGradient(
         colorStops = arrayOf(
-          0.00f to Color.Black.copy(alpha = (0.91f - 0.77f * active).coerceIn(0.12f, 0.94f)),
-          0.42f to Color.Black.copy(alpha = (0.92f - 0.56f * active).coerceIn(0.28f, 0.94f)),
-          0.78f to Color.Black.copy(alpha = (0.93f - 0.20f * active).coerceIn(0.68f, 0.95f)),
+          0.00f to Color.Black.copy(alpha = (0.91f - 0.79f * active).coerceIn(0.10f, 0.94f)),
+          0.48f to Color.Black.copy(alpha = (0.92f - 0.62f * active).coerceIn(0.24f, 0.94f)),
+          0.80f to Color.Black.copy(alpha = (0.93f - 0.22f * active).coerceIn(0.66f, 0.95f)),
           1.00f to Color.Black.copy(alpha = (0.94f - 0.06f * active).coerceIn(0.84f, 0.96f))
         ),
         center = spotCenter,
@@ -1710,7 +1877,8 @@ private fun KineticSpotlightBackdropVeil(
 @Composable
 private fun KaraokeLyricsStage(
   lyrics: List<LyricLine>,
-  curSec: Float,
+  curSec: Float = 0f,
+  curSecState: State<Float>? = null,
   activeSource: PlaybackSource,
   hasMidiAttachment: Boolean,
   attachedMidiName: String,
@@ -1720,14 +1888,16 @@ private fun KaraokeLyricsStage(
   settings: AppSettings,
   precomputedKineticBeats: List<KineticBeat> = emptyList(),
   precomputedKineticFrame: KineticSpotlightFrame? = null,
+  onKineticBoundsPositioned: (Offset, IntSize) -> Unit = { _, _ -> },
   onSwitchSource: (PlaybackSource) -> Unit,
   onSeekToMs: (Long) -> Unit
 ) {
   val palette = LocalPlayerPalette.current
   val ls = settings.lyrics
+  val clockState = curSecState ?: rememberUpdatedState(curSec)
 
-  val activeIndex = remember(lyrics, curSec) {
-    findActiveLyricIndex(lyrics, curSec)
+  val activeIndex by remember(lyrics, clockState) {
+    derivedStateOf { findActiveLyricIndex(lyrics, clockState.value) }
   }
 
   val v1Color = Color(ls.v1ColorHex)
@@ -1739,13 +1909,15 @@ private fun KaraokeLyricsStage(
   val resolvedFontFamily = remember(ls.font, ls.activeCustomFontId, ls.customFonts) {
     resolveLyricsFontFamily(ls)
   }
-  val textShadow = if (ls.shadowEnabled) {
-    Shadow(
-      color = Color(ls.shadowColorHex).copy(alpha = ls.shadowOpacity.coerceIn(0f, 1f)),
-      offset = Offset(0f, ls.shadowOffsetYDp * 2f),
-      blurRadius = ls.shadowBlurDp * 2f
-    )
-  } else null
+  val textShadow = remember(ls.shadowEnabled, ls.shadowColorHex, ls.shadowOpacity, ls.shadowOffsetYDp, ls.shadowBlurDp) {
+    if (ls.shadowEnabled) {
+      Shadow(
+        color = Color(ls.shadowColorHex).copy(alpha = ls.shadowOpacity.coerceIn(0f, 1f)),
+        offset = Offset(0f, ls.shadowOffsetYDp * 2f),
+        blurRadius = ls.shadowBlurDp * 2f
+      )
+    } else null
+  }
 
   Column(
     modifier = Modifier.fillMaxSize(),
@@ -1812,13 +1984,14 @@ private fun KaraokeLyricsStage(
         KineticSpotlightLyricsStage(
           lyrics = lyrics,
           activeIndex = activeIndex,
-          curSec = curSec,
+          curSecState = clockState,
           ls = ls,
           fontFamily = resolvedFontFamily,
           isLandscape = isLandscape,
           onSeekToMs = onSeekToMs,
-          precomputedBeats = precomputedKineticBeats.takeIf { it.isNotEmpty() },
+          precomputedBeats = precomputedKineticBeats,
           precomputedFrame = precomputedKineticFrame,
+          onLyricsBoundsPositioned = onKineticBoundsPositioned,
           modifier = Modifier.fillMaxSize()
         )
       } else {
@@ -1841,7 +2014,7 @@ private fun KaraokeLyricsStage(
             slotIndex = topIndex,
             clampedActiveIndex = clampedActive,
             lyrics = lyrics,
-            curSec = curSec,
+            curSecState = clockState,
             ls = ls,
             fontFamily = resolvedFontFamily,
             v1Color = v1Color,
@@ -1860,7 +2033,7 @@ private fun KaraokeLyricsStage(
             slotIndex = bottomIndex,
             clampedActiveIndex = clampedActive,
             lyrics = lyrics,
-            curSec = curSec,
+            curSecState = clockState,
             ls = ls,
             fontFamily = resolvedFontFamily,
             v1Color = v1Color,
@@ -1894,7 +2067,7 @@ private fun KaraokeSlotContainer(
   slotIndex: Int?,
   clampedActiveIndex: Int,
   lyrics: List<LyricLine>,
-  curSec: Float,
+  curSecState: State<Float>,
   ls: com.example.model.LyricsSettings,
   fontFamily: FontFamily,
   v1Color: Color,
@@ -1928,7 +2101,7 @@ private fun KaraokeSlotContainer(
         slot = slot,
         line = line,
         isCurrent = targetSlotIdx == clampedActiveIndex,
-        curSec = curSec,
+        curSecState = curSecState,
         ls = ls,
         fontFamily = fontFamily,
         v1Color = v1Color,
@@ -1963,7 +2136,7 @@ private fun KaraokeLyricLineItem(
   slot: KaraokeSlot,
   line: LyricLine,
   isCurrent: Boolean,
-  curSec: Float,
+  curSecState: State<Float>,
   ls: com.example.model.LyricsSettings,
   fontFamily: FontFamily,
   v1Color: Color,
@@ -2017,9 +2190,10 @@ private fun KaraokeLyricLineItem(
     with(LocalDensity.current) { scaledDp.dp.toPx() }
   } else 0f
 
+  val curSecForActive = if (isCurrent && ls.style != LyricsAnimStyle.CLASSIC) curSecState.value else 0f
   val renderText: KaraokeLineRenderText = remember(
     line,
-    curSec,
+    curSecForActive,
     isCurrent,
     ls,
     partColor,
@@ -2030,6 +2204,7 @@ private fun KaraokeLyricLineItem(
     strokeEnabled,
     isDarkPalette
   ) {
+    val curSec = curSecForActive
     val fillBuilder = AnnotatedString.Builder()
     val baseStrokeBuilder = if (strokeEnabled) AnnotatedString.Builder() else null
     val highlightStrokeBuilder = if (strokeEnabled) AnnotatedString.Builder() else null
@@ -2348,7 +2523,8 @@ private fun LyricsPlaybackSourceToggle(
 
 @Composable
 private fun WaveformScrubber(
-  progress: Float,
+  progress: Float = 0f,
+  progressProvider: () -> Float = { progress },
   trackKey: String,
   accent: Color,
   teal: Color,
@@ -2358,8 +2534,8 @@ private fun WaveformScrubber(
 ) {
   val density = LocalDensity.current
   val currentOnScrub by rememberUpdatedState(onScrubFraction)
+  val currentProgressProvider by rememberUpdatedState(progressProvider)
   var dragFraction by remember { mutableStateOf<Float?>(null) }
-  val displayProgress = (dragFraction ?: progress).coerceIn(0f, 1f)
 
   val playedStartColor = if (teal == DefaultTeal) Color(0xFF343BFF) else teal
   val playedMidColor = if (teal == DefaultTeal) Color(0xFF911EFF) else lerp(teal, accent, 0.5f)
@@ -2401,6 +2577,7 @@ private fun WaveformScrubber(
     val barHeights = remember(trackKey, count) { buildWaveformProfile(trackKey, count) }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
+      val displayProgress = (dragFraction ?: currentProgressProvider()).coerceIn(0f, 1f)
       val totalW = count * barW + (count - 1) * gap
       val startX = ((size.width - totalW) / 2f).coerceAtLeast(0f)
       val midY = size.height / 2f

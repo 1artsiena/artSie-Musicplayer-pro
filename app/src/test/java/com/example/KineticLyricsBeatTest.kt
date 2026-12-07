@@ -11,8 +11,10 @@ import com.example.model.ThemeConfig
 import com.example.model.WordTiming
 import com.example.ui.screens.buildKineticBeats
 import com.example.ui.screens.buildKineticSongBeats
+import com.example.ui.screens.computeKineticBeatExpandScale
 import com.example.ui.screens.computeKineticSongSpotlightFrame
 import com.example.ui.screens.computeKineticSpotlightFrame
+import com.example.ui.screens.computeKineticSpotlightRadiusPx
 import com.example.ui.screens.selectKineticSpawnSlot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -63,7 +65,7 @@ class KineticLyricsBeatTest {
   }
 
   @Test
-  fun buildKineticBeatsAlwaysGroupsThreeWordsWhenAvailableWithOneToThreeRemainder() {
+  fun buildKineticBeatsAlwaysGroupsThreeLinesAndRestrictsLongWordsToSmall() {
     val line5 = LyricLine(
       timeSec = 10f,
       endSec = 14f,
@@ -81,14 +83,18 @@ class KineticLyricsBeatTest {
     val beats5 = buildKineticBeats(line5, lineIndex = 0)
     assertEquals(2, beats5.size)
     assertEquals(listOf("Who", "made", "incompetence"), beats5[0].words.map { it.text })
-    assertTrue(beats5[0].focalIndex in 0..2)
+    // "incompetence" has 12 letters (>= 7) so it must stay SMALL (1x), never 2x/3x
+    assertEquals(KineticWordSizeTier.SMALL, beats5[0].wordTiers[2])
+    assertTrue(beats5[0].focalIndex in 0..1)
     assertEquals(listOf("a", "prerequisite"), beats5[1].words.map { it.text })
-    assertEquals(1, beats5[1].focalIndex)
+    // "prerequisite" has 12 letters (>= 7) so it must stay SMALL (1x)
+    assertEquals(KineticWordSizeTier.SMALL, beats5[1].wordTiers[1])
+    assertEquals(0, beats5[1].focalIndex)
 
     val line6 = LyricLine(
       timeSec = 30f,
       endSec = 35f,
-      text = "One two three four five six",
+      text = "Glow into dark blue neon skies",
       part = DuetPart.CENTER
     )
     val beats6 = buildKineticBeats(line6, lineIndex = 1)
@@ -116,7 +122,7 @@ class KineticLyricsBeatTest {
     val line = LyricLine(
       timeSec = 20f,
       endSec = 24f,
-      text = "Every asinine decision",
+      text = "Every bright spark",
       part = DuetPart.CENTER,
       wordTimings = emptyList()
     )
@@ -126,7 +132,7 @@ class KineticLyricsBeatTest {
     assertEquals(20f, beats.first().startSec, 0.01f)
     assertEquals(24f, beats.last().endSec, 0.01f)
     val words = beats.flatMap { it.words }.map { it.text }
-    assertEquals(listOf("Every", "asinine", "decision"), words)
+    assertEquals(listOf("Every", "bright", "spark"), words)
   }
 
   @Test
@@ -228,11 +234,11 @@ class KineticLyricsBeatTest {
     val line1 = LyricLine(
       timeSec = 14.1f,
       endSec = 18.0f,
-      text = "Watch it shine tonight", // 4 words (total 9 -> 3, 3, 3)
+      text = "Watch love shine tonight", // 4 words (total 9 -> 3, 3, 3)
       part = DuetPart.CENTER,
       wordTimings = listOf(
         WordTiming(14.1f, 15.0f, "Watch "),
-        WordTiming(15.0f, 15.8f, "it "),
+        WordTiming(15.0f, 15.8f, "love "),
         WordTiming(15.8f, 16.8f, "shine "),
         WordTiming(16.8f, 18.0f, "tonight")
       )
@@ -240,11 +246,11 @@ class KineticLyricsBeatTest {
     val line2 = LyricLine(
       timeSec = 18.1f,
       endSec = 20.0f,
-      text = "Right now", // +2 words = 11 total -> 3, 3, 3, 2!
+      text = "Right away", // +2 words = 11 total -> 3, 3, 3, 2!
       part = DuetPart.CENTER,
       wordTimings = listOf(
         WordTiming(18.1f, 19.0f, "Right "),
-        WordTiming(19.0f, 20.0f, "now")
+        WordTiming(19.0f, 20.0f, "away")
       )
     )
 
@@ -252,11 +258,13 @@ class KineticLyricsBeatTest {
     assertEquals(4, songBeats.size)
     assertEquals(listOf("Who", "made", "incompetence"), songBeats[0].words.map { it.text })
     assertEquals(listOf("a", "prerequisite", "Watch"), songBeats[1].words.map { it.text })
-    assertEquals(listOf("it", "shine", "tonight"), songBeats[2].words.map { it.text })
-    assertEquals(listOf("Right", "now"), songBeats[3].words.map { it.text })
+    assertEquals(listOf("love", "shine", "tonight"), songBeats[2].words.map { it.text })
+    assertEquals(listOf("Right", "away"), songBeats[3].words.map { it.text })
 
-    // All beats except the very last must contain 3 words
-    assertTrue(songBeats.dropLast(1).all { it.words.size == 3 })
+    // All beats except the very last must contain 3 lines
+    assertTrue(songBeats.dropLast(1).all { it.lines.size == 3 })
+    // "tonight" has 7 letters, so it must stay SMALL (1x)
+    assertEquals(KineticWordSizeTier.SMALL, songBeats[2].wordTiers[2])
 
     val beforeStart = computeKineticSongSpotlightFrame(songBeats, curSec = 4.0f)
     assertFalse(beforeStart.showBeat)
@@ -271,5 +279,103 @@ class KineticLyricsBeatTest {
     assertTrue(finalTailBeat.showBeat)
     assertEquals(3, finalTailBeat.beatIndex)
     assertEquals(1.0f, finalTailBeat.intensity, 0.05f)
+  }
+
+  @Test
+  fun consecutiveShortWordsPairOntoOneLineAndLongWordsStaySmall() {
+    val line = LyricLine(
+      timeSec = 5f,
+      endSec = 11f,
+      text = "I am in the dark forever",
+      part = DuetPart.CENTER,
+      wordTimings = listOf(
+        WordTiming(5.0f, 5.4f, "I"),
+        WordTiming(5.4f, 5.8f, "am"),
+        WordTiming(5.8f, 6.2f, "in"),
+        WordTiming(6.2f, 6.6f, "the"),
+        WordTiming(6.6f, 7.6f, "dark"),
+        WordTiming(7.6f, 11.0f, "forever") // 7 letters -> must stay SMALL
+      )
+    )
+    val beats = buildKineticSongBeats(listOf(line))
+    // Paired rows: ["I am", "in the", "dark", "forever"] -> Beat 0 has 3 rows, Beat 1 has 1 trailing row
+    assertEquals(2, beats.size)
+    assertEquals(listOf("I am", "in the", "dark"), beats[0].lines.map { it.displayText })
+    assertEquals(listOf("forever"), beats[1].lines.map { it.displayText })
+    assertEquals(listOf(KineticWordSizeTier.SMALL), beats[1].wordTiers)
+
+    // Beat where ALL 3 words have 7+ letters -> all 3 must stay SMALL (never 2x or 3x)
+    val allLong = LyricLine(
+      timeSec = 12f,
+      endSec = 16f,
+      text = "tonight forevermore beautifully",
+      part = DuetPart.CENTER
+    )
+    val longBeats = buildKineticSongBeats(listOf(allLong))
+    assertEquals(1, longBeats.size)
+    assertEquals(
+      listOf(KineticWordSizeTier.SMALL, KineticWordSizeTier.SMALL, KineticWordSizeTier.SMALL),
+      longBeats[0].wordTiers
+    )
+
+    // Consecutive 1-3 letter words separated by a long >2s silence do NOT merge onto one line
+    val gapShort0 = LyricLine(timeSec = 1f, endSec = 2f, text = "you", part = DuetPart.CENTER)
+    val gapShort1 = LyricLine(timeSec = 6f, endSec = 7f, text = "me", part = DuetPart.CENTER)
+    val gapBeats = buildKineticSongBeats(listOf(gapShort0, gapShort1))
+    assertEquals(1, gapBeats.size)
+    assertEquals(listOf("you", "me"), gapBeats[0].lines.map { it.displayText })
+  }
+
+  @Test
+  fun spotlightExpandsClearRadiusForTwoWordsAndTwoOrThreeLines() {
+    val oneWordBeat = buildKineticBeats(
+      LyricLine(timeSec = 1f, endSec = 2f, text = "Glow", part = DuetPart.CENTER)
+    ).first()
+    val twoWordOneLineBeat = buildKineticBeats(
+      LyricLine(timeSec = 2f, endSec = 3f, text = "In the", part = DuetPart.CENTER)
+    ).first()
+    val twoLineBeat = buildKineticBeats(
+      LyricLine(timeSec = 3f, endSec = 5f, text = "Dark skies", part = DuetPart.CENTER)
+    ).first()
+    val threeLineBeat = buildKineticBeats(
+      LyricLine(timeSec = 5f, endSec = 8f, text = "Every bright spark", part = DuetPart.CENTER)
+    ).first()
+
+    val expand1W = computeKineticBeatExpandScale(oneWordBeat)
+    val expand2W = computeKineticBeatExpandScale(twoWordOneLineBeat)
+    val expand2L = computeKineticBeatExpandScale(twoLineBeat)
+    val expand3L = computeKineticBeatExpandScale(threeLineBeat)
+
+    assertTrue("2 words on 1 line should expand spotlight", expand2W > expand1W)
+    assertTrue("2 lines should expand spotlight", expand2L > expand1W)
+    assertTrue("3 lines should expand spotlight more than 2 lines", expand3L > expand2L)
+
+    val smallRadius = computeKineticSpotlightRadiusPx(
+      minDimensionPx = 1080f,
+      active = 1f,
+      clearAreaScale = 0.55f,
+      expandScale = expand1W,
+      lyricsWidthPx = 220f,
+      lyricsHeightPx = 90f
+    )
+    val pairedRadius = computeKineticSpotlightRadiusPx(
+      minDimensionPx = 1080f,
+      active = 1f,
+      clearAreaScale = 0.55f,
+      expandScale = expand2W,
+      lyricsWidthPx = 580f,
+      lyricsHeightPx = 110f
+    )
+    val threeLineRadius = computeKineticSpotlightRadiusPx(
+      minDimensionPx = 1080f,
+      active = 1f,
+      clearAreaScale = 0.55f,
+      expandScale = expand3L,
+      lyricsWidthPx = 640f,
+      lyricsHeightPx = 420f
+    )
+
+    assertTrue("Paired 2-word layout must expand spotlight radius", pairedRadius > smallRadius)
+    assertTrue("3-line layout must expand spotlight radius past 2-word layout", threeLineRadius > pairedRadius)
   }
 }

@@ -96,7 +96,6 @@ class MainActivity : ComponentActivity() {
     setContent {
       val viewModel: MusicPlayerViewModel = viewModel()
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-      val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
       val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
       val themeConfig by viewModel.themeConfig.collectAsStateWithLifecycle()
       val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
@@ -412,11 +411,11 @@ class MainActivity : ComponentActivity() {
                   true
                 }
                 Key.MediaPlay -> {
-                  if (!playbackState.isPlaying) viewModel.togglePlayPause()
+                  if (!viewModel.playbackState.value.isPlaying) viewModel.togglePlayPause()
                   true
                 }
                 Key.MediaPause, Key.MediaStop -> {
-                  if (playbackState.isPlaying) viewModel.togglePlayPause()
+                  if (viewModel.playbackState.value.isPlaying) viewModel.togglePlayPause()
                   true
                 }
                 Key.MediaNext -> {
