@@ -16,8 +16,8 @@ android {
     applicationId = "com.asrtsie.music.pro"
     minSdk = 24
     targetSdk = 36
-    versionCode = 3
-    versionName = "1.3"
+    versionCode = 4
+    versionName = "1.4.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -301,7 +301,11 @@ fun FullScreenPlayerSheet(
         val artPath = track?.artworkPath
         when {
           themeConfig.useCoverBg && !artPath.isNullOrBlank() ->
-            File(artPath).takeIf { it.exists() } ?: R.drawable.default_bg_wallpaper
+            if (artPath.startsWith("http://", ignoreCase = true) || artPath.startsWith("https://", ignoreCase = true)) {
+              artPath
+            } else {
+              File(artPath).takeIf { it.exists() } ?: R.drawable.default_bg_wallpaper
+            }
           themeConfig.customBgVideoPath.isNotBlank() && File(themeConfig.customBgVideoPath).exists() -> null
           themeConfig.customBgPath.isNotBlank() ->
             File(themeConfig.customBgPath).takeIf { it.exists() } ?: R.drawable.default_bg_wallpaper

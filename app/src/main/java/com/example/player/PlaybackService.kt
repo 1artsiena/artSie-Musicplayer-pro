@@ -9,22 +9,30 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
 import com.example.data.local.SettingsDataStore
+import com.example.data.youtube.InnerTubeClient
 import com.example.model.EqSettings
+import com.example.model.YouTubeAudioQuality
 import com.example.voice.ArtCVoiceCoordinator
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -91,15 +99,52 @@ class PlaybackService : MediaSessionService() {
       .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
       .build()
 
+    val settingsStore = SettingsDataStore(this)
+    var latestYtQuality = YouTubeAudioQuality.AUTO_BEST
+
+    val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+      .setAllowCrossProtocolRedirects(true)
+      .setConnectTimeoutMs(12_000)
+      .setReadTimeoutMs(18_000)
+
+    val upstreamFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
+    val resolvingFactory = ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
+      val uri = dataSpec.uri
+      if (uri.scheme == "yt") {
+        val videoId = uri.host?.takeIf { it.isNotBlank() }
+          ?: uri.toString().removePrefix("yt://").substringBefore("?")
+        if (videoId.isBlank()) {
+          throw IOException("Invalid YouTube track identifier")
+        }
+        val resolved = InnerTubeClient.resolveAudioStreamBlocking(videoId, latestYtQuality)
+          ?: throw IOException("Unable to load YouTube stream for $videoId")
+        dataSpec.buildUpon()
+          .setUri(Uri.parse(resolved.url))
+          .setHttpRequestHeaders(mapOf("User-Agent" to resolved.userAgent))
+          .build()
+      } else {
+        dataSpec
+      }
+    }
+
     val player = ExoPlayer.Builder(this, renderersFactory)
+      .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingFactory))
       .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ false)
       .setHandleAudioBecomingNoisy(true)
       .setWakeMode(C.WAKE_MODE_LOCAL)
       .build()
 
-    val settingsStore = SettingsDataStore(this)
     var latestEqSettings = EqSettings()
     var hasAttachedEnhancer = false
+
+    serviceScope.launch {
+      settingsStore.appSettingsFlow
+        .map { it.ytAudioQuality }
+        .distinctUntilChanged()
+        .collect { quality ->
+          latestYtQuality = quality
+        }
+    }
 
     fun attachEnhancerIfNeeded(sessionId: Int = player.audioSessionId) {
       if (sessionId == 0) return

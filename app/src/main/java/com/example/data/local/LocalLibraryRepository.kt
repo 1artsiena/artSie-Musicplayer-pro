@@ -935,7 +935,8 @@ class LocalLibraryRepository(
       if (entity.uriString.startsWith("file://")) {
         runCatching {
           val file = File(Uri.parse(entity.uriString).path ?: "")
-          if (file.exists() && file.parentFile?.name == "offline_audio") {
+          val parentName = file.parentFile?.name
+          if (file.exists() && (parentName == "offline_audio" || parentName == "YouTube")) {
             file.delete()
           }
         }
@@ -1384,6 +1385,41 @@ class LocalLibraryRepository(
 
   private fun buildSignature(title: String, artist: String, fileName: String): String =
     "${title.lowercase()}|${artist.lowercase()}|${fileName.lowercase()}"
+
+  suspend fun upsertDownloadedYouTubeTrack(
+    videoId: String,
+    title: String,
+    artist: String,
+    album: String,
+    durationMs: Long,
+    file: File,
+    artworkPath: String?
+  ): Track = withContext(Dispatchers.IO) {
+    val cleanTitle = title.ifBlank { file.nameWithoutExtension }
+    val cleanArtist = artist.ifBlank { "YouTube Music" }
+    val cleanAlbum = album.ifBlank { "YouTube Downloads" }
+    val sig = buildSignature(cleanTitle, cleanArtist, file.name)
+    val now = System.currentTimeMillis()
+    val entity = TrackEntity(
+      id = "ytdl_$videoId",
+      signature = sig,
+      uriString = Uri.fromFile(file).toString(),
+      fileName = file.name,
+      title = cleanTitle,
+      artist = cleanArtist,
+      album = cleanAlbum,
+      genre = "YouTube",
+      durationMs = durationMs.coerceAtLeast(0L),
+      artworkPath = artworkPath,
+      rawLyrics = "",
+      addedAt = now,
+      fileSize = file.length(),
+      folderId = null,
+      folderPath = "YouTube Downloads"
+    )
+    dao.upsertTracks(listOf(entity))
+    entity.toDomain()
+  }
 
   private fun TrackEntity.toDomain() = Track(
     id = id,

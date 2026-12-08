@@ -136,6 +136,7 @@ import com.example.ui.modals.SettingsDialog
 import com.example.ui.modals.SleepTimerDialog
 import com.example.ui.modals.ThemeVisualsDialog
 import com.example.ui.modals.WelcomeSyncDialog
+import com.example.ui.modals.YouTubeHubModal
 import com.example.ui.theme.LocalModalViewportBounds
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.ui.theme.ModalViewportBounds
@@ -246,7 +247,11 @@ fun MainShellScreen(
       val artPath = currentTrack?.artworkPath
       when {
         themeConfig.useCoverBg && !artPath.isNullOrBlank() ->
-          File(artPath).takeIf { it.exists() } ?: R.drawable.default_bg_wallpaper
+          if (artPath.startsWith("http://", ignoreCase = true) || artPath.startsWith("https://", ignoreCase = true)) {
+            artPath
+          } else {
+            File(artPath).takeIf { it.exists() } ?: R.drawable.default_bg_wallpaper
+          }
         themeConfig.customBgVideoPath.isNotBlank() && File(themeConfig.customBgVideoPath).exists() -> null
         themeConfig.customBgPath.isNotBlank() ->
           File(themeConfig.customBgPath).takeIf { it.exists() } ?: R.drawable.default_bg_wallpaper
@@ -383,6 +388,7 @@ fun MainShellScreen(
                 voiceState = voiceState,
                 isLandscape = isLandscape,
                 onMicTap = onMicTap,
+                onOpenYouTube = { viewModel.setShowYouTubeModal(true) },
                 onOpenDonation = { viewModel.setShowDonationModal(true) },
                 onOpenPolicy = { viewModel.setShowPolicyModal(true) },
                 onOpenSync = { viewModel.setShowSyncModal(true) },
@@ -554,6 +560,7 @@ fun MainShellScreen(
               voiceState = voiceState,
               isLandscape = isLandscape,
               onMicTap = onMicTap,
+              onOpenYouTube = { viewModel.setShowYouTubeModal(true) },
               onOpenDonation = { viewModel.setShowDonationModal(true) },
               onOpenPolicy = { viewModel.setShowPolicyModal(true) },
               onOpenSync = { viewModel.setShowSyncModal(true) },
@@ -604,7 +611,7 @@ fun MainShellScreen(
           MiniPlayerSection(
             viewModel = viewModel,
             currentTrack = currentTrack,
-            hasTracks = tracks.isNotEmpty(),
+            hasTracks = tracks.isNotEmpty() || currentTrack != null,
             onSheetDragStart = onSheetDragStart,
             onSheetDragDelta = onSheetDragDelta,
             onSheetDragEnd = onSheetDragEnd,
@@ -913,6 +920,36 @@ fun MainShellScreen(
       )
     }
 
+    if (uiState.showYouTubeModal) {
+      val ytState by viewModel.youtubeState.collectAsStateWithLifecycle()
+      val ytDownloads by viewModel.youtubeDownloads.collectAsStateWithLifecycle()
+      YouTubeHubModal(
+        state = ytState,
+        downloads = ytDownloads,
+        settings = appSettings,
+        currentTrackId = currentTrack?.id,
+        onDismiss = { viewModel.setShowYouTubeModal(false) },
+        onQueryChange = { viewModel.updateYouTubeQuery(it) },
+        onSubmitQueryOrUrl = { viewModel.submitYouTubeQueryOrUrl(it) },
+        onSelectFilter = { viewModel.setYouTubeSearchFilter(it) },
+        onSelectMood = { cat, force -> viewModel.selectYouTubeMood(cat, force) },
+        onOpenPlaylist = { viewModel.openYouTubePlaylist(it) },
+        onClosePlaylist = { viewModel.closeYouTubePlaylist() },
+        onSetDownloadsTab = { viewModel.setYouTubeDownloadsTab(it) },
+        onPlayTrack = { item, ctx -> viewModel.playYouTubeTrack(item, ctx) },
+        onPlayNext = { viewModel.playYouTubeNext(it) },
+        onAddToQueue = { viewModel.addYouTubeToQueue(it) },
+        onStartRadio = { viewModel.startYouTubeRadio(it) },
+        onPlayPlaylist = { viewModel.playYouTubePlaylist(it) },
+        onQueuePlaylist = { viewModel.queueYouTubePlaylist(it) },
+        onDownloadTrack = { viewModel.downloadYouTubeTrack(it) },
+        onDownloadPlaylist = { viewModel.downloadYouTubePlaylist(it) },
+        onClearFinishedDownloads = { viewModel.clearFinishedYouTubeDownloads() },
+        onSelectAudioQuality = { viewModel.setYouTubeAudioQuality(it) },
+        onToggleRadioAutoQueue = { viewModel.setYouTubeRadioAutoQueue(it) }
+      )
+    }
+
     // Launch Splash Overlay (1.2s animated emblem + equalizer wave)
     SplashScreenOverlay(
       visible = uiState.isSplashVisible,
@@ -934,6 +971,7 @@ private fun AppHeaderSection(
   voiceState: VoiceUiState,
   isLandscape: Boolean,
   onMicTap: () -> Unit,
+  onOpenYouTube: () -> Unit,
   onOpenDonation: () -> Unit,
   onOpenPolicy: () -> Unit,
   onOpenSync: () -> Unit,
@@ -972,7 +1010,7 @@ private fun AppHeaderSection(
           overflow = TextOverflow.Ellipsis
         )
         Text(
-          text = "•Local files •MP3-M4A •Glass UI •Voice Control",
+          text = "•Local files •YouTube Stream •Glass UI •Voice",
           fontSize = 11.5.sp,
           color = palette.muted,
           maxLines = 1,
@@ -982,8 +1020,33 @@ private fun AppHeaderSection(
 
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
       ) {
+        Surface(
+          shape = CircleShape,
+          color = palette.glassCardSurface,
+          border = BorderStroke(1.dp, palette.glassBorder),
+          shadowElevation = 0.dp,
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .tvFocusHighlight(shape = CircleShape)
+            .clickable(onClick = onOpenYouTube)
+            .testTag("header_youtube_button")
+        ) {
+          Box(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = AppIcons.Search,
+              contentDescription = "Search and stream YouTube Music",
+              tint = palette.accent,
+              modifier = Modifier.size(15.dp)
+            )
+          }
+        }
+
         Surface(
           shape = CircleShape,
           color = if (isVoiceActive) palette.accent else palette.glassCardSurface,
@@ -999,26 +1062,15 @@ private fun AppHeaderSection(
             .clickable(onClick = onMicTap)
             .testTag("header_voice_mic_button")
         ) {
-          Row(
+          Box(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            contentAlignment = Alignment.Center
           ) {
             Icon(
               imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
               contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
               tint = if (isVoiceActive) palette.onAccent else palette.text,
               modifier = Modifier.size(15.dp)
-            )
-            Text(
-              text = if (isVoiceActive) "Listening" else "Voice",
-              style = TextStyle(
-                fontSize = 11.sp,
-                lineHeight = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isVoiceActive) palette.onAccent else palette.text,
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-              )
             )
           }
         }

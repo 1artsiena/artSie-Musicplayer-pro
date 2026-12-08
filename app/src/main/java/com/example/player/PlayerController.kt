@@ -107,6 +107,7 @@ class PlayerController(private val context: Context) {
   private val bitPerfectCoordinator = BitPerfectAudioCoordinator.getInstance(context)
   @Volatile private var isBitPerfectActive: Boolean = false
   private var bitPerfectObserveJob: Job? = null
+  var onPlaybackError: ((String) -> Unit)? = null
 
   private fun isAudioBitPerfectActive(): Boolean =
     isBitPerfectActive && _playbackState.value.activeSource == PlaybackSource.AUDIO
@@ -655,6 +656,17 @@ class PlayerController(private val context: Context) {
           else -> RepeatMode.OFF
         }
         _playbackState.update { it.copy(repeatMode = mapped) }
+      }
+
+      override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+        val currentId = _playbackState.value.currentTrackId
+        val track = findTrackById(currentId)
+        val msg = if (track?.uriString?.startsWith("yt://") == true) {
+          "Unable to stream \"${track.title}\". Check connection or retry."
+        } else {
+          "Playback error for \"${track?.title ?: "track"}\""
+        }
+        onPlaybackError?.invoke(msg)
       }
     })
 
@@ -1506,7 +1518,13 @@ class PlayerController(private val context: Context) {
 
   private fun Track.toMediaItem(): MediaItem {
     val artUri = artworkPath?.takeIf { it.isNotBlank() }?.let { path ->
-      Uri.fromFile(File(path))
+      when {
+        path.startsWith("http://", true) ||
+          path.startsWith("https://", true) ||
+          path.startsWith("content://", true) ||
+          path.startsWith("file://", true) -> Uri.parse(path)
+        else -> Uri.fromFile(File(path))
+      }
     }
     val metadata = MediaMetadata.Builder()
       .setTitle(title)

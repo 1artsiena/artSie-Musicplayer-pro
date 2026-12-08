@@ -433,5 +433,7 @@ data class AppSettings(
   val customSoundFontName: String = "",
   val lastSyncAt: Long = 0L,
   val lastSyncDiff: String = "+0 / -0",
-  val excludedFolderPaths: Set<String> = emptySet()
+  val excludedFolderPaths: Set<String> = emptySet(),
+  val ytAudioQuality: YouTubeAudioQuality = YouTubeAudioQuality.AUTO_BEST,
+  val ytRadioAutoQueue: Boolean = true
 )

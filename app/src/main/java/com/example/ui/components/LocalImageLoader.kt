@@ -28,7 +28,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
 import kotlin.math.roundToInt
 
 internal fun calculatePowerOfTwoSampleSize(
@@ -184,16 +188,24 @@ private fun decodeSampledImageBitmap(
   allowRgb565: Boolean
 ): ImageBitmap? {
   return runCatching {
+    val resolvedSource: Any = when {
+      source is String && (source.startsWith("http://", true) || source.startsWith("https://", true)) ->
+        fetchOrGetCachedHttpImageFile(context, source) ?: return null
+      source is Uri && (source.scheme.equals("http", true) || source.scheme.equals("https", true)) ->
+        fetchOrGetCachedHttpImageFile(context, source.toString()) ?: return null
+      else -> source
+    }
+
     val openStream: () -> InputStream? = {
-      when (source) {
-        is Int -> context.resources.openRawResource(source)
-        is File -> if (source.exists() && source.canRead()) FileInputStream(source) else null
-        is Uri -> openUriStream(context, source)
+      when (resolvedSource) {
+        is Int -> context.resources.openRawResource(resolvedSource)
+        is File -> if (resolvedSource.exists() && resolvedSource.canRead()) FileInputStream(resolvedSource) else null
+        is Uri -> openUriStream(context, resolvedSource)
         is String -> {
-          if (source.startsWith("content://") || source.startsWith("file://") || source.startsWith("android.resource://")) {
-            openUriStream(context, Uri.parse(source))
+          if (resolvedSource.startsWith("content://") || resolvedSource.startsWith("file://") || resolvedSource.startsWith("android.resource://")) {
+            openUriStream(context, Uri.parse(resolvedSource))
           } else {
-            val f = File(source)
+            val f = File(resolvedSource)
             if (f.exists() && f.canRead()) FileInputStream(f) else null
           }
         }
@@ -206,7 +218,7 @@ private fun decodeSampledImageBitmap(
     boundsStream.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
     if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
 
-    val exifRotation = if (source !is Int) {
+    val exifRotation = if (resolvedSource !is Int && !(source is String && source.startsWith("http", true))) {
       runCatching {
         openStream()?.use { stream ->
           val exif = ExifInterface(stream)
@@ -260,4 +272,56 @@ private fun openUriStream(context: Context, uri: Uri): InputStream? {
   } else {
     context.contentResolver.openInputStream(uri)
   }
+}
+
+private fun fetchOrGetCachedHttpImageFile(context: Context, urlString: String): File? {
+  val cacheDir = File(context.cacheDir, "yt_thumbs").apply { if (!exists()) mkdirs() }
+  val hash = MessageDigest.getInstance("SHA-256")
+    .digest(urlString.toByteArray(Charsets.UTF_8))
+    .joinToString("") { "%02x".format(it) }
+    .take(32)
+  val target = File(cacheDir, "$hash.img")
+  if (target.exists() && target.length() > 0L) {
+    target.setLastModified(System.currentTimeMillis())
+    return target
+  }
+
+  val part = File(cacheDir, "$hash.part")
+  var conn: HttpURLConnection? = null
+  return try {
+    conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+      connectTimeout = 8_000
+      readTimeout = 10_000
+      instanceFollowRedirects = true
+    }
+    if (conn.responseCode !in 200..299) return null
+    conn.inputStream.use { input ->
+      FileOutputStream(part).use { output ->
+        input.copyTo(output)
+      }
+    }
+    if (!part.exists() || part.length() <= 0L) {
+      runCatching { part.delete() }
+      return null
+    }
+    if (!part.renameTo(target)) {
+      part.copyTo(target, overwrite = true)
+      runCatching { part.delete() }
+    }
+    trimHttpThumbCacheIfNeeded(cacheDir)
+    target
+  } catch (_: Throwable) {
+    runCatching { part.delete() }
+    null
+  } finally {
+    conn?.disconnect()
+  }
+}
+
+private fun trimHttpThumbCacheIfNeeded(cacheDir: File) {
+  val files = cacheDir.listFiles() ?: return
+  if (files.size <= 260) return
+  files.sortedBy { it.lastModified() }
+    .take(files.size - 200)
+    .forEach { runCatching { it.delete() } }
 }

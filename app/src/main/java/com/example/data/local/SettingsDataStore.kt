@@ -168,6 +168,8 @@ class SettingsDataStore(private val context: Context) {
     val LAST_SYNC_AT = longPreferencesKey("last_sync_at")
     val LAST_SYNC_DIFF = stringPreferencesKey("last_sync_diff")
     val EXCLUDED_FOLDER_PATHS = stringSetPreferencesKey("excluded_folder_paths")
+    val YT_AUDIO_QUALITY = stringPreferencesKey("yt_audio_quality")
+    val YT_RADIO_AUTO_QUEUE = booleanPreferencesKey("yt_radio_auto_queue")
 
     // Session & Playback State
     val SORT_ORDER = stringPreferencesKey("session_sort_order")
@@ -382,7 +384,9 @@ class SettingsDataStore(private val context: Context) {
       customSoundFontName = p[Keys.CUSTOM_SOUNDFONT_NAME] ?: d.customSoundFontName,
       lastSyncAt = p[Keys.LAST_SYNC_AT] ?: d.lastSyncAt,
       lastSyncDiff = p[Keys.LAST_SYNC_DIFF] ?: d.lastSyncDiff,
-      excludedFolderPaths = p[Keys.EXCLUDED_FOLDER_PATHS] ?: d.excludedFolderPaths
+      excludedFolderPaths = p[Keys.EXCLUDED_FOLDER_PATHS] ?: d.excludedFolderPaths,
+      ytAudioQuality = safeEnum(p[Keys.YT_AUDIO_QUALITY], d.ytAudioQuality),
+      ytRadioAutoQueue = p[Keys.YT_RADIO_AUTO_QUEUE] ?: d.ytRadioAutoQueue
     )
   }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
@@ -501,6 +505,8 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.LAST_SYNC_AT] = s.lastSyncAt
       p[Keys.LAST_SYNC_DIFF] = s.lastSyncDiff
       p[Keys.EXCLUDED_FOLDER_PATHS] = s.excludedFolderPaths
+      p[Keys.YT_AUDIO_QUALITY] = s.ytAudioQuality.name
+      p[Keys.YT_RADIO_AUTO_QUEUE] = s.ytRadioAutoQueue
     }
   }
 

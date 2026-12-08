@@ -15,6 +15,7 @@ import com.example.data.local.MusicDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.local.SyncResult
 import com.example.data.local.TrackExportDraft
+import com.example.data.youtube.YouTubeDownloadManager
 import com.example.model.AppSettings
 import com.example.model.AttachedMidi
 import com.example.model.CustomLyricsFont
@@ -35,6 +36,12 @@ import com.example.model.ThemeConfig
 import com.example.model.ThemePreset
 import com.example.model.Track
 import com.example.model.BitPerfectStatus
+import com.example.model.YouTubeAudioQuality
+import com.example.model.YouTubeDownloadTask
+import com.example.model.YouTubeMoodCategory
+import com.example.model.YouTubePlaylistDetail
+import com.example.model.YouTubeSearchFilter
+import com.example.model.YouTubeTrackItem
 import com.example.player.BitPerfectAudioCoordinator
 import com.example.player.PlaybackUiState
 import com.example.player.PlayerController
@@ -106,6 +113,7 @@ data class MusicUiState(
   val showSyncModal: Boolean = false,
   val showWelcomeSyncModal: Boolean = false,
   val showQuickTutorialModal: Boolean = false,
+  val showYouTubeModal: Boolean = false,
   val syncPermissionDenied: Boolean = false,
   val showSleepTimerModal: Boolean = false,
   val sleepTimerRemainingSec: Long? = null,
@@ -134,6 +142,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   private val talkBackSpeaker = VoiceTalkBackSpeaker(application)
   private val systemTalkBackMonitor = SystemTalkBackMonitor(application)
   private val bitPerfectCoordinator = BitPerfectAudioCoordinator.getInstance(application)
+  private val youtubeDownloadManager = YouTubeDownloadManager(application, repository) { savedTrack ->
+    showToast("Saved \"${savedTrack.title}\" to YouTube Downloads")
+  }
 
   private val _uiState = MutableStateFlow(MusicUiState(isSplashVisible = !hasShownSplashThisProcess))
   val uiState: StateFlow<MusicUiState> = _uiState.asStateFlow()
@@ -184,21 +195,41 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   val playbackState: StateFlow<PlaybackUiState> = playerController.playbackState
   val spectrumFrame: StateFlow<SpectrumFrame> = SpectrumAudioSink.spectrumFlow
 
+  private val youtubeStreamTracksFlow = MutableStateFlow<Map<String, Track>>(emptyMap())
+  private val youtubeController = YouTubeHubController(
+    scope = viewModelScope,
+    downloadManager = youtubeDownloadManager,
+    onToast = ::showToast,
+    onPlayQueue = { target, queue -> playTrack(target, queue) },
+    onPlayNext = { target, pool ->
+      playerController.playTrackNextInQueue(target.id, pool)
+    },
+    onAddTracksToQueue = { extra ->
+      playerController.addTracksToQueue(extra)
+    },
+    getCurrentQueueIds = {
+      val pb = playbackState.value
+      (pb.upNextTrackIds + listOfNotNull(pb.currentTrackId)).toSet()
+    }
+  )
+
   val currentTrack: StateFlow<Track?> = combine(
     tracks,
+    youtubeStreamTracksFlow,
     playbackState.map { it.currentTrackId }.distinctUntilChanged()
-  ) { list, trackId ->
-    if (trackId == null) null else list.find { it.id == trackId }
+  ) { list, ytMap, trackId ->
+    if (trackId == null) null else list.find { it.id == trackId } ?: ytMap[trackId]
   }.flowOn(Dispatchers.Default)
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
   val upNextTracks: StateFlow<List<Track>> = combine(
     tracks,
+    youtubeStreamTracksFlow,
     playbackState.map { it.upNextTrackIds }.distinctUntilChanged()
-  ) { list, upNextIds ->
+  ) { list, ytMap, upNextIds ->
     if (upNextIds.isEmpty()) return@combine emptyList()
     val byId = list.associateBy { it.id }
-    upNextIds.mapNotNull { byId[it] }
+    upNextIds.mapNotNull { byId[it] ?: ytMap[it] }
   }.flowOn(Dispatchers.Default)
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -539,8 +570,27 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         lastPositionMs = session.lastPositionMs
       )
 
+      playerController.onPlaybackError = { errMsg -> showToast(errMsg) }
       launch {
-        tracks.collect { list ->
+        youtubeController.streamTracks.collect { map ->
+          youtubeStreamTracksFlow.value = map
+        }
+      }
+      launch {
+        combine(
+          currentTrack,
+          playbackState.map { it.upNextTrackIds }.distinctUntilChanged(),
+          playbackState.map { it.repeatMode }.distinctUntilChanged(),
+          appSettings.map { it.ytRadioAutoQueue }.distinctUntilChanged()
+        ) { curr, upNextIds, repeat, radioOn ->
+          youtubeController.maybeAutoExtendRadio(curr, upNextIds, repeat, radioOn)
+        }.collect {}
+      }
+      launch {
+        combine(tracks, youtubeStreamTracksFlow) { localList, ytMap ->
+          val localIds = localList.mapTo(HashSet(localList.size)) { it.id }
+          localList + ytMap.values.filter { it.id !in localIds }
+        }.collect { list ->
           playerController.updateQueueMetadata(list)
         }
       }
@@ -761,6 +811,91 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   fun setShowDonationModal(show: Boolean) { _uiState.update { it.copy(showDonationModal = show) } }
   fun setShowSyncModal(show: Boolean) { _uiState.update { it.copy(showSyncModal = show) } }
   fun setShowSleepTimerModal(show: Boolean) { _uiState.update { it.copy(showSleepTimerModal = show) } }
+  fun setShowYouTubeModal(show: Boolean) {
+    _uiState.update { it.copy(showYouTubeModal = show) }
+    if (show) {
+      youtubeController.onModalOpened()
+    }
+  }
+
+  val youtubeState: StateFlow<YouTubeHubUiState>
+    get() = youtubeController.uiState
+
+  val youtubeDownloads: StateFlow<Map<String, YouTubeDownloadTask>>
+    get() = youtubeDownloadManager.tasks
+
+  fun selectYouTubeMood(category: YouTubeMoodCategory, forceRefresh: Boolean = false) {
+    youtubeController.selectMood(category, forceRefresh)
+  }
+
+  fun updateYouTubeQuery(query: String) {
+    youtubeController.updateQuery(query)
+  }
+
+  fun submitYouTubeQueryOrUrl(rawInput: String? = null) {
+    if (rawInput != null) youtubeController.submitQueryOrUrl(rawInput)
+    else youtubeController.submitQueryOrUrl()
+  }
+
+  fun setYouTubeSearchFilter(filter: YouTubeSearchFilter) {
+    youtubeController.setFilter(filter)
+  }
+
+  fun openYouTubePlaylist(playlistId: String) {
+    youtubeController.openPlaylist(playlistId)
+  }
+
+  fun closeYouTubePlaylist() {
+    youtubeController.closePlaylist()
+  }
+
+  fun setYouTubeDownloadsTab(show: Boolean) {
+    youtubeController.setShowDownloadsTab(show)
+  }
+
+  fun playYouTubeTrack(item: YouTubeTrackItem, contextItems: List<YouTubeTrackItem>) {
+    youtubeController.playTrack(item, contextItems, appSettings.value.ytRadioAutoQueue)
+  }
+
+  fun playYouTubeNext(item: YouTubeTrackItem) {
+    youtubeController.playNext(item)
+  }
+
+  fun addYouTubeToQueue(item: YouTubeTrackItem) {
+    youtubeController.addToQueue(item)
+  }
+
+  fun startYouTubeRadio(item: YouTubeTrackItem) {
+    youtubeController.startRadio(item)
+  }
+
+  fun playYouTubePlaylist(detail: YouTubePlaylistDetail) {
+    youtubeController.playPlaylist(detail)
+  }
+
+  fun queueYouTubePlaylist(detail: YouTubePlaylistDetail) {
+    youtubeController.queuePlaylist(detail)
+  }
+
+  fun downloadYouTubeTrack(item: YouTubeTrackItem) {
+    youtubeController.downloadTrack(item, appSettings.value.ytAudioQuality)
+  }
+
+  fun downloadYouTubePlaylist(detail: YouTubePlaylistDetail) {
+    youtubeController.downloadPlaylist(detail, appSettings.value.ytAudioQuality)
+  }
+
+  fun clearFinishedYouTubeDownloads() {
+    youtubeController.clearFinishedDownloads()
+  }
+
+  fun setYouTubeAudioQuality(quality: YouTubeAudioQuality) {
+    updateSettings { it.copy(ytAudioQuality = quality) }
+  }
+
+  fun setYouTubeRadioAutoQueue(enabled: Boolean) {
+    updateSettings { it.copy(ytRadioAutoQueue = enabled) }
+  }
 
   private var sleepTimerJob: Job? = null
 
@@ -1370,7 +1505,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   }
 
   fun playTrackNextInQueue(track: Track) {
-    playerController.playTrackNextInQueue(track.id, tracks.value)
+    val combined = tracks.value + youtubeStreamTracksFlow.value.values
+    playerController.playTrackNextInQueue(track.id, combined)
     viewModelScope.launch {
       settingsStore.savePlaybackMode(false, playbackState.value.repeatMode)
     }
@@ -1379,7 +1515,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
   fun reorderUpNextQueue(orderedTracks: List<Track>) {
     if (orderedTracks.isEmpty()) return
-    playerController.reorderUpNextQueue(orderedTracks.map { it.id }, tracks.value)
+    val combined = tracks.value + youtubeStreamTracksFlow.value.values
+    playerController.reorderUpNextQueue(orderedTracks.map { it.id }, combined)
     viewModelScope.launch {
       settingsStore.savePlaybackMode(false, playbackState.value.repeatMode)
     }
