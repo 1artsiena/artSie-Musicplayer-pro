@@ -40,7 +40,8 @@ data class YouTubeHubUiState(
   val isLoadingRadio: Boolean = false,
   val showDownloadsTab: Boolean = false,
   val errorMessage: String? = null,
-  val hasSubmittedSearch: Boolean = false
+  val hasSubmittedSearch: Boolean = false,
+  val botCheckRequiredForTitle: String? = null
 )
 
 class YouTubeHubController(
@@ -64,6 +65,8 @@ class YouTubeHubController(
   private var playlistJob: Job? = null
   private var radioJob: Job? = null
   private var lastAutoRadioTrackId: String? = null
+  private var pendingBotCheckTrack: Track? = null
+  private var lastRequestedPlayQueue: List<Track> = emptyList()
 
   fun onModalOpened() {
     val st = _uiState.value
@@ -289,6 +292,9 @@ class YouTubeHubController(
     registerStreamTracks(domainTracks)
     val target = domainTracks.find { it.id == "yt_${item.videoId}" } ?: item.toStreamTrack()
     lastAutoRadioTrackId = target.id
+    lastRequestedPlayQueue = domainTracks
+    pendingBotCheckTrack = null
+    _uiState.update { it.copy(botCheckRequiredForTitle = null) }
     onPlayQueue(target, domainTracks)
     onToast("Streaming \"${target.title}\"")
 
@@ -315,6 +321,9 @@ class YouTubeHubController(
     val seedTrack = item.toStreamTrack()
     registerStreamTracks(listOf(seedTrack))
     lastAutoRadioTrackId = seedTrack.id
+    lastRequestedPlayQueue = listOf(seedTrack)
+    pendingBotCheckTrack = null
+    _uiState.update { it.copy(botCheckRequiredForTitle = null) }
     onPlayQueue(seedTrack, listOf(seedTrack))
     appendRadioTracksAsync(item.videoId, item.watchPlaylistId, showNotice = true)
   }
@@ -323,8 +332,33 @@ class YouTubeHubController(
     if (detail.tracks.isEmpty()) return
     val domainTracks = detail.tracks.map { it.toStreamTrack() }
     registerStreamTracks(domainTracks)
+    lastRequestedPlayQueue = domainTracks
+    pendingBotCheckTrack = null
+    _uiState.update { it.copy(botCheckRequiredForTitle = null) }
     onPlayQueue(domainTracks.first(), domainTracks)
     onToast("Playing \"${detail.title}\" (${domainTracks.size} tracks)")
+  }
+
+  fun onBotCheckRequired(failedTrack: Track?) {
+    pendingBotCheckTrack = failedTrack
+    val title = failedTrack?.title?.takeIf { it.isNotBlank() } ?: "YouTube stream"
+    _uiState.update { it.copy(botCheckRequiredForTitle = title) }
+  }
+
+  fun dismissBotCheckPrompt() {
+    pendingBotCheckTrack = null
+    _uiState.update { it.copy(botCheckRequiredForTitle = null) }
+  }
+
+  fun onSignInCompleted() {
+    val retryTrack = pendingBotCheckTrack
+    pendingBotCheckTrack = null
+    _uiState.update { it.copy(botCheckRequiredForTitle = null) }
+    if (retryTrack != null) {
+      val queue = lastRequestedPlayQueue.takeIf { list -> list.any { it.id == retryTrack.id } }
+        ?: listOf(retryTrack)
+      onPlayQueue(retryTrack, queue)
+    }
   }
 
   fun queuePlaylist(detail: YouTubePlaylistDetail) {

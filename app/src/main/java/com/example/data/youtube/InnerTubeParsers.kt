@@ -87,9 +87,26 @@ internal object InnerTubeParsers {
     videoId: String,
     userAgent: String,
     quality: YouTubeAudioQuality,
-    approxDurationMs: Long = 0L
-  ): YouTubeResolvedAudioStream? {
-    if (formatsArray == null || formatsArray.length() == 0) return null
+    approxDurationMs: Long = 0L,
+    allowMuxedFallback: Boolean = false
+  ): YouTubeResolvedAudioStream? = selectAudioCandidates(
+    formatsArray = formatsArray,
+    videoId = videoId,
+    userAgent = userAgent,
+    quality = quality,
+    approxDurationMs = approxDurationMs,
+    allowMuxedFallback = allowMuxedFallback
+  ).firstOrNull()
+
+  fun selectAudioCandidates(
+    formatsArray: JSONArray?,
+    videoId: String,
+    userAgent: String,
+    quality: YouTubeAudioQuality,
+    approxDurationMs: Long = 0L,
+    allowMuxedFallback: Boolean = false
+  ): List<YouTubeResolvedAudioStream> {
+    if (formatsArray == null || formatsArray.length() == 0) return emptyList()
 
     data class Candidate(
       val url: String,
@@ -97,6 +114,7 @@ internal object InnerTubeParsers {
       val bitrateBps: Int,
       val isMp4: Boolean,
       val isOpus: Boolean,
+      val isMuxedVideo: Boolean,
       val contentLength: Long,
       val durationMs: Long
     )
@@ -106,7 +124,12 @@ internal object InnerTubeParsers {
       val obj = formatsArray.optJSONObject(i) ?: continue
       val url = obj.optString("url").takeIf { it.startsWith("http") } ?: continue
       val mime = obj.optString("mimeType").lowercase()
-      if (!mime.startsWith("audio/")) continue
+      val isPureAudio = mime.startsWith("audio/")
+      val isMuxedMp4 = allowMuxedFallback &&
+        mime.startsWith("video/mp4") &&
+        (mime.contains("mp4a") || obj.has("audioQuality") || obj.has("audioSampleRate") || obj.optInt("itag", 0) in setOf(18, 22))
+      if (!isPureAudio && !isMuxedMp4) continue
+
       val bitrate = obj.optInt("bitrate", obj.optInt("averageBitrate", 0))
       val contentLen = obj.optString("contentLength").toLongOrNull() ?: obj.optLong("contentLength", -1L)
       val approxDur = obj.optString("approxDurationMs").toLongOrNull() ?: approxDurationMs
@@ -117,31 +140,37 @@ internal object InnerTubeParsers {
           bitrateBps = bitrate,
           isMp4 = mime.contains("mp4") || mime.contains("mp4a"),
           isOpus = mime.contains("opus") || mime.contains("webm"),
+          isMuxedVideo = !isPureAudio,
           contentLength = contentLen,
           durationMs = approxDur
         )
       )
     }
 
-    if (candidates.isEmpty()) return null
+    if (candidates.isEmpty()) return emptyList()
 
-    val chosen = when (quality) {
+    val preferredFirst = when (quality) {
       YouTubeAudioQuality.DATA_SAVER -> {
-        val reasonable = candidates.filter { it.bitrateBps in 32_000..84_000 }
+        val reasonable = candidates.filter { !it.isMuxedVideo && it.bitrateBps in 32_000..84_000 }
         (reasonable.firstOrNull { it.isMp4 } ?: reasonable.maxByOrNull { it.bitrateBps })
+          ?: candidates.filter { !it.isMuxedVideo }
+            .minByOrNull { it.bitrateBps.takeIf { b -> b > 0 } ?: Int.MAX_VALUE }
           ?: candidates.minByOrNull { it.bitrateBps.takeIf { b -> b > 0 } ?: Int.MAX_VALUE }
       }
       YouTubeAudioQuality.M4A_HIGH -> {
-        candidates.filter { it.isMp4 }.maxByOrNull { it.bitrateBps }
+        candidates.filter { !it.isMuxedVideo && it.isMp4 }.maxByOrNull { it.bitrateBps }
+          ?: candidates.filter { !it.isMuxedVideo }.maxByOrNull { it.bitrateBps }
           ?: candidates.maxByOrNull { it.bitrateBps }
       }
       YouTubeAudioQuality.OPUS_MAX -> {
-        candidates.filter { it.isOpus }.maxByOrNull { it.bitrateBps }
+        candidates.filter { !it.isMuxedVideo && it.isOpus }.maxByOrNull { it.bitrateBps }
+          ?: candidates.filter { !it.isMuxedVideo }.maxByOrNull { it.bitrateBps }
           ?: candidates.maxByOrNull { it.bitrateBps }
       }
       YouTubeAudioQuality.AUTO_BEST -> {
-        val bestMp4 = candidates.filter { it.isMp4 }.maxByOrNull { it.bitrateBps }
-        val bestOpus = candidates.filter { it.isOpus }.maxByOrNull { it.bitrateBps }
+        val pureAudio = candidates.filter { !it.isMuxedVideo }
+        val bestMp4 = pureAudio.filter { it.isMp4 }.maxByOrNull { it.bitrateBps }
+        val bestOpus = pureAudio.filter { it.isOpus }.maxByOrNull { it.bitrateBps }
         when {
           bestMp4 != null && bestOpus != null -> {
             if (bestMp4.bitrateBps >= 110_000 || bestMp4.bitrateBps >= (bestOpus.bitrateBps * 0.78)) {
@@ -150,31 +179,47 @@ internal object InnerTubeParsers {
               bestOpus
             }
           }
-          else -> bestMp4 ?: bestOpus ?: candidates.maxByOrNull { it.bitrateBps }
+          else -> bestMp4 ?: bestOpus ?: pureAudio.maxByOrNull { it.bitrateBps } ?: candidates.maxByOrNull { it.bitrateBps }
         }
       }
-    } ?: return null
-
-    val expiresAtMs = extractExpireTimestampMs(chosen.url)
-    val ext = if (chosen.isMp4) "m4a" else "webm"
-    val codecLabel = when {
-      chosen.isMp4 -> "M4A"
-      chosen.isOpus -> "OPUS"
-      else -> "AUDIO"
     }
 
-    return YouTubeResolvedAudioStream(
-      videoId = videoId,
-      url = chosen.url,
-      userAgent = userAgent,
-      mimeType = chosen.mimeType.substringBefore(';'),
-      bitrateBps = chosen.bitrateBps,
-      codecLabel = codecLabel,
-      fileExtension = ext,
-      contentLength = chosen.contentLength,
-      approxDurationMs = chosen.durationMs,
-      expiresAtMs = expiresAtMs
-    )
+    val ordered = ArrayList<Candidate>(candidates.size)
+    if (preferredFirst != null) {
+      ordered.add(preferredFirst)
+    }
+    candidates
+      .filter { it !== preferredFirst }
+      .sortedWith(compareBy<Candidate> { it.isMuxedVideo }.thenByDescending { it.bitrateBps })
+      .forEach { ordered.add(it) }
+
+    return ordered.map { chosen ->
+      val expiresAtMs = extractExpireTimestampMs(chosen.url)
+      val ext = when {
+        chosen.isMuxedVideo -> "mp4"
+        chosen.isMp4 -> "m4a"
+        else -> "webm"
+      }
+      val codecLabel = when {
+        chosen.isMuxedVideo -> "MP4"
+        chosen.isMp4 -> "M4A"
+        chosen.isOpus -> "OPUS"
+        else -> "AUDIO"
+      }
+
+      YouTubeResolvedAudioStream(
+        videoId = videoId,
+        url = chosen.url,
+        userAgent = userAgent,
+        mimeType = chosen.mimeType.substringBefore(';'),
+        bitrateBps = chosen.bitrateBps,
+        codecLabel = codecLabel,
+        fileExtension = ext,
+        contentLength = chosen.contentLength,
+        approxDurationMs = chosen.durationMs,
+        expiresAtMs = expiresAtMs
+      )
+    }
   }
 
   private fun extractExpireTimestampMs(url: String): Long {

@@ -69,6 +69,7 @@ class PlaybackService : MediaSessionService() {
 
   override fun onCreate() {
     super.onCreate()
+    InnerTubeClient.init(this)
 
     val bitPerfectCoordinator = BitPerfectAudioCoordinator.getInstance(this).apply {
       initialize()
@@ -111,13 +112,21 @@ class PlaybackService : MediaSessionService() {
     val resolvingFactory = ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
       val uri = dataSpec.uri
       if (uri.scheme == "yt") {
-        val videoId = uri.host?.takeIf { it.isNotBlank() }
-          ?: uri.toString().removePrefix("yt://").substringBefore("?")
+        val raw = uri.toString()
+        val videoId = raw
+          .removePrefix("yt://")
+          .substringBefore("?")
+          .substringBefore("/")
+          .trim()
+          .ifBlank { uri.host.orEmpty().trim() }
         if (videoId.isBlank()) {
           throw IOException("Invalid YouTube track identifier")
         }
         val resolved = InnerTubeClient.resolveAudioStreamBlocking(videoId, latestYtQuality)
-          ?: throw IOException("Unable to load YouTube stream for $videoId")
+          ?: throw IOException(
+            InnerTubeClient.getLastFailureReason(videoId)
+              ?: "Unable to load YouTube stream for $videoId"
+          )
         dataSpec.buildUpon()
           .setUri(Uri.parse(resolved.url))
           .setHttpRequestHeaders(mapOf("User-Agent" to resolved.userAgent))

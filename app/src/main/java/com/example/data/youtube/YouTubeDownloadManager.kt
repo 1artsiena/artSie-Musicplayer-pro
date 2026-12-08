@@ -83,10 +83,13 @@ class YouTubeDownloadManager(
       it.copy(status = YouTubeDownloadStatus.DOWNLOADING, progressFraction = 0f, errorMessage = null)
     }
 
-    val resolved = InnerTubeClient.resolveAudioStreamBlocking(item.videoId, quality)
+    var resolved = InnerTubeClient.resolveAudioStreamBlocking(item.videoId, quality)
     if (resolved == null) {
       updateTask(item.videoId) {
-        it.copy(status = YouTubeDownloadStatus.FAILED, errorMessage = "Unable to resolve audio stream")
+        it.copy(
+          status = YouTubeDownloadStatus.FAILED,
+          errorMessage = InnerTubeClient.getLastFailureReason(item.videoId) ?: "Unable to resolve audio stream"
+        )
       }
       return
     }
@@ -104,7 +107,7 @@ class YouTubeDownloadManager(
 
     updateTask(item.videoId) { it.copy(formatLabel = formatLabel) }
 
-    val downloadedOk = downloadStreamWithProgress(
+    var downloadedOk = downloadStreamWithProgress(
       url = resolved.url,
       userAgent = resolved.userAgent,
       expectedBytes = resolved.contentLength,
@@ -120,6 +123,31 @@ class YouTubeDownloadManager(
         }
       }
     )
+
+    if (!downloadedOk) {
+      InnerTubeClient.invalidateStream(item.videoId)
+      val retried = InnerTubeClient.resolveAudioStreamBlocking(item.videoId, quality)
+      if (retried != null) {
+        resolved = retried
+        runCatching { partFile.delete() }
+        downloadedOk = downloadStreamWithProgress(
+          url = retried.url,
+          userAgent = retried.userAgent,
+          expectedBytes = retried.contentLength,
+          targetPartFile = partFile,
+          onProgress = { bytesDone, totalBytes ->
+            val frac = if (totalBytes > 0L) (bytesDone.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+            updateTask(item.videoId) {
+              it.copy(
+                progressFraction = frac,
+                bytesDownloaded = bytesDone,
+                totalBytes = totalBytes
+              )
+            }
+          }
+        )
+      }
+    }
 
     if (!downloadedOk || !partFile.exists() || partFile.length() <= 0L) {
       runCatching { partFile.delete() }

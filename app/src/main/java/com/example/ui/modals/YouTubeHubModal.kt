@@ -10,16 +10,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,7 +60,6 @@ import com.example.model.YouTubeSearchFilter
 import com.example.model.YouTubeTrackItem
 import com.example.ui.components.PillButton
 import com.example.ui.icons.AppIcons
-import com.example.ui.theme.LocalModalViewportBounds
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.viewmodel.YouTubeHubUiState
 
@@ -85,15 +87,18 @@ fun YouTubeHubModal(
   onDownloadPlaylist: (YouTubePlaylistDetail) -> Unit,
   onClearFinishedDownloads: () -> Unit,
   onSelectAudioQuality: (YouTubeAudioQuality) -> Unit,
-  onToggleRadioAutoQueue: (Boolean) -> Unit
+  onToggleRadioAutoQueue: (Boolean) -> Unit,
+  isSignedIn: Boolean = false,
+  onSignedInCookie: (String) -> Unit = {},
+  onSignOut: () -> Unit = {},
+  onDismissBotCheck: () -> Unit = {}
 ) {
   val palette = LocalPlayerPalette.current
-  val modalBounds = LocalModalViewportBounds.current
-  val modalRadius = settings.cornerRadiusDp.coerceAtLeast(12f).dp
   @Suppress("DEPRECATION")
   val clipboardManager = LocalClipboardManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
   var qualityMenuExpanded by remember { mutableStateOf(false) }
+  var showSignInDialog by remember { mutableStateOf(false) }
 
   val activeDownloadCount = remember(downloads) {
     downloads.values.count {
@@ -104,7 +109,10 @@ fun YouTubeHubModal(
 
   Dialog(
     onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false)
+    properties = DialogProperties(
+      usePlatformDefaultWidth = false,
+      decorFitsSystemWindows = false
+    )
   ) {
     BackHandler {
       when {
@@ -115,19 +123,17 @@ fun YouTubeHubModal(
     }
 
     Surface(
-      shape = RoundedCornerShape(modalRadius),
-      color = palette.card,
-      border = BorderStroke(1.dp, palette.border),
-      shadowElevation = 16.dp,
+      shape = RectangleShape,
+      color = palette.bg,
       modifier = Modifier
-        .width(modalBounds.modalWidth(0.95f))
-        .heightIn(min = 380.dp, max = modalBounds.modalMaxHeight(640.dp))
+        .fillMaxSize()
         .testTag("youtube_hub_modal")
     ) {
       Column(
         modifier = Modifier
-          .fillMaxWidth()
-          .padding(14.dp),
+          .fillMaxSize()
+          .windowInsetsPadding(WindowInsets.safeDrawing)
+          .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
         // Header row
@@ -238,6 +244,26 @@ fun YouTubeHubModal(
               }
             }
           }
+
+          PillButton(
+            onClick = {
+              if (isSignedIn) {
+                onSignOut()
+              } else {
+                showSignInDialog = true
+              }
+            },
+            primary = isSignedIn,
+            minHeight = 32.dp,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.testTag("youtube_signin_button")
+          ) {
+            Text(
+              text = if (isSignedIn) "YT Signed In" else "Sign In",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold
+            )
+          }
         }
 
         // Search + Paste URL row
@@ -256,6 +282,70 @@ fun YouTubeHubModal(
             onSubmitQueryOrUrl(null)
           }
         )
+
+        val botTrackTitle = state.botCheckRequiredForTitle
+        if (!botTrackTitle.isNullOrBlank()) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = palette.accent.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.45f)),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("youtube_bot_check_banner")
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = if (isSignedIn) {
+                    "YouTube session expired on this network"
+                  } else {
+                    "YouTube requires sign-in on this network"
+                  },
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = palette.text,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                  text = "Sign in to stream \"$botTrackTitle\"",
+                  fontSize = 11.sp,
+                  color = palette.muted,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+              }
+              PillButton(
+                onClick = { showSignInDialog = true },
+                primary = true,
+                minHeight = 32.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                modifier = Modifier.testTag("youtube_bot_signin_retry_button")
+              ) {
+                Text("Sign In & Retry", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+              }
+              IconButton(
+                onClick = onDismissBotCheck,
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .testTag("youtube_bot_dismiss_button")
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Close,
+                  contentDescription = "Dismiss YouTube sign-in prompt",
+                  tint = palette.muted,
+                  modifier = Modifier.size(18.dp)
+                )
+              }
+            }
+          }
+        }
 
         // Autocomplete suggestions strip
         if (state.suggestions.isNotEmpty() && !state.isSearching && state.activePlaylist == null && !state.showDownloadsTab) {
@@ -397,6 +487,16 @@ fun YouTubeHubModal(
         }
       }
     }
+  }
+
+  if (showSignInDialog) {
+    YouTubeSignInDialog(
+      onDismiss = { showSignInDialog = false },
+      onSignedIn = { cookie ->
+        showSignInDialog = false
+        onSignedInCookie(cookie)
+      }
+    )
   }
 }
 

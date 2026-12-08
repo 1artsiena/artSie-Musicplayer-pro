@@ -923,6 +923,7 @@ fun MainShellScreen(
     if (uiState.showYouTubeModal) {
       val ytState by viewModel.youtubeState.collectAsStateWithLifecycle()
       val ytDownloads by viewModel.youtubeDownloads.collectAsStateWithLifecycle()
+      val ytSignedIn by viewModel.isYouTubeSignedIn.collectAsStateWithLifecycle()
       YouTubeHubModal(
         state = ytState,
         downloads = ytDownloads,
@@ -946,7 +947,11 @@ fun MainShellScreen(
         onDownloadPlaylist = { viewModel.downloadYouTubePlaylist(it) },
         onClearFinishedDownloads = { viewModel.clearFinishedYouTubeDownloads() },
         onSelectAudioQuality = { viewModel.setYouTubeAudioQuality(it) },
-        onToggleRadioAutoQueue = { viewModel.setYouTubeRadioAutoQueue(it) }
+        onToggleRadioAutoQueue = { viewModel.setYouTubeRadioAutoQueue(it) },
+        isSignedIn = ytSignedIn,
+        onSignedInCookie = { viewModel.setYouTubeSessionCookie(it) },
+        onSignOut = { viewModel.signOutYouTube() },
+        onDismissBotCheck = { viewModel.dismissYouTubeBotCheckPrompt() }
       )
     }
 

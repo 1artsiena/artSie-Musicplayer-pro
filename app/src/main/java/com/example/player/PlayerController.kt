@@ -11,8 +11,10 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.example.data.youtube.InnerTubeClient
 import com.example.model.AttachedMidi
 import com.example.model.PlaybackSource
 import com.example.model.RepeatMode
@@ -108,6 +110,7 @@ class PlayerController(private val context: Context) {
   @Volatile private var isBitPerfectActive: Boolean = false
   private var bitPerfectObserveJob: Job? = null
   var onPlaybackError: ((String) -> Unit)? = null
+  var onYouTubeBotCheckRequired: ((Track?) -> Unit)? = null
 
   private fun isAudioBitPerfectActive(): Boolean =
     isBitPerfectActive && _playbackState.value.activeSource == PlaybackSource.AUDIO
@@ -661,12 +664,56 @@ class PlayerController(private val context: Context) {
       override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
         val currentId = _playbackState.value.currentTrackId
         val track = findTrackById(currentId)
-        val msg = if (track?.uriString?.startsWith("yt://") == true) {
-          "Unable to stream \"${track.title}\". Check connection or retry."
+        val uriString = track?.uriString.orEmpty()
+        val msg = if (uriString.startsWith("yt://")) {
+          val videoId = uriString.removePrefix("yt://").substringBefore("?").substringBefore("/").trim()
+          if (videoId.isNotBlank()) {
+            InnerTubeClient.invalidateStream(videoId)
+          }
+          val detail = extractPlaybackErrorDetail(error)
+          val isBotCheck = detail.contains("LOGIN_REQUIRED", ignoreCase = true) ||
+            detail.contains("Session expired", ignoreCase = true)
+          if (isBotCheck) {
+            onYouTubeBotCheckRequired?.invoke(track)
+          }
+          if (detail.contains("LOGIN_REQUIRED", ignoreCase = true)) {
+            "YouTube bot check on this network — sign in to stream."
+          } else if (detail.contains("Session expired", ignoreCase = true)) {
+            "YouTube session expired — please sign in again."
+          } else if (detail.isNotBlank()) {
+            "Unable to stream \"${track?.title ?: "track"}\" ($detail)."
+          } else {
+            "Unable to stream \"${track?.title ?: "track"}\". Check connection or retry."
+          }
         } else {
           "Playback error for \"${track?.title ?: "track"}\""
         }
         onPlaybackError?.invoke(msg)
+      }
+
+      private fun extractPlaybackErrorDetail(error: Throwable): String {
+        var cursor: Throwable? = error
+        var depth = 0
+        while (cursor != null && depth < 8) {
+          when (cursor) {
+            is HttpDataSource.InvalidResponseCodeException -> {
+              return "HTTP ${cursor.responseCode}"
+            }
+            is java.net.UnknownHostException,
+            is java.net.SocketTimeoutException -> {
+              return "Network offline or timed out"
+            }
+            is java.io.IOException -> {
+              val msg = cursor.message?.trim().orEmpty()
+              if (msg.isNotBlank() && !msg.startsWith("Source error", ignoreCase = true)) {
+                return msg.take(72)
+              }
+            }
+          }
+          cursor = cursor.cause
+          depth++
+        }
+        return ""
       }
     })
 

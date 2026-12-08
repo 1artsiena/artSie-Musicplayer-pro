@@ -15,6 +15,7 @@ import com.example.data.local.MusicDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.local.SyncResult
 import com.example.data.local.TrackExportDraft
+import com.example.data.youtube.InnerTubeClient
 import com.example.data.youtube.YouTubeDownloadManager
 import com.example.model.AppSettings
 import com.example.model.AttachedMidi
@@ -428,8 +429,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   private var settingsSaveJob: Job? = null
   @Volatile private var hasPendingThemeSave = false
   @Volatile private var hasPendingSettingsSave = false
+  private val _isYouTubeSignedIn = MutableStateFlow(false)
+  val isYouTubeSignedIn: StateFlow<Boolean> = _isYouTubeSignedIn.asStateFlow()
 
   init {
+    InnerTubeClient.init(application)
+    _isYouTubeSignedIn.value = InnerTubeClient.isSignedIn()
     bitPerfectCoordinator.initialize()
     playerController.connect()
     viewModelScope.launch {
@@ -571,6 +576,11 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       )
 
       playerController.onPlaybackError = { errMsg -> showToast(errMsg) }
+      playerController.onYouTubeBotCheckRequired = { failedTrack ->
+        _isYouTubeSignedIn.value = InnerTubeClient.isSignedIn()
+        youtubeController.onBotCheckRequired(failedTrack)
+        _uiState.update { it.copy(showYouTubeModal = true) }
+      }
       launch {
         youtubeController.streamTracks.collect { map ->
           youtubeStreamTracksFlow.value = map
@@ -887,6 +897,25 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
   fun clearFinishedYouTubeDownloads() {
     youtubeController.clearFinishedDownloads()
+  }
+
+  fun setYouTubeSessionCookie(cookie: String) {
+    InnerTubeClient.setSessionCookie(cookie)
+    _isYouTubeSignedIn.value = InnerTubeClient.isSignedIn()
+    if (_isYouTubeSignedIn.value) {
+      showToast("YouTube signed in • retrying stream")
+      youtubeController.onSignInCompleted()
+    }
+  }
+
+  fun dismissYouTubeBotCheckPrompt() {
+    youtubeController.dismissBotCheckPrompt()
+  }
+
+  fun signOutYouTube() {
+    InnerTubeClient.signOut(getApplication())
+    _isYouTubeSignedIn.value = false
+    showToast("Signed out of YouTube")
   }
 
   fun setYouTubeAudioQuality(quality: YouTubeAudioQuality) {
