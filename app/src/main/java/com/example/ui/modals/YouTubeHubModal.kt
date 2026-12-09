@@ -1,6 +1,11 @@
 package com.example.ui.modals
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -11,17 +16,22 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -51,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.model.AppSettings
+import com.example.model.Track
 import com.example.model.YouTubeAudioQuality
 import com.example.model.YouTubeDownloadStatus
 import com.example.model.YouTubeDownloadTask
@@ -58,8 +69,10 @@ import com.example.model.YouTubeMoodCategory
 import com.example.model.YouTubePlaylistDetail
 import com.example.model.YouTubeSearchFilter
 import com.example.model.YouTubeTrackItem
+import com.example.player.PlaybackUiState
 import com.example.ui.components.PillButton
 import com.example.ui.icons.AppIcons
+import com.example.ui.screens.MiniPlayerBar
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.viewmodel.YouTubeHubUiState
 
@@ -91,7 +104,14 @@ fun YouTubeHubModal(
   isSignedIn: Boolean = false,
   onSignedInCookie: (String) -> Unit = {},
   onSignOut: () -> Unit = {},
-  onDismissBotCheck: () -> Unit = {}
+  onDismissBotCheck: () -> Unit = {},
+  currentTrack: Track? = null,
+  playbackState: PlaybackUiState = PlaybackUiState(),
+  positionMsProvider: () -> Long = { playbackState.currentPositionMs },
+  toastMessage: String? = null,
+  onTogglePlayPause: () -> Unit = {},
+  onNextTrack: () -> Unit = {},
+  onOpenFullPlayer: () -> Unit = {}
 ) {
   val palette = LocalPlayerPalette.current
   @Suppress("DEPRECATION")
@@ -129,13 +149,16 @@ fun YouTubeHubModal(
         .fillMaxSize()
         .testTag("youtube_hub_modal")
     ) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .windowInsetsPadding(WindowInsets.safeDrawing)
-          .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-      ) {
+      Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+          Column(
+            modifier = Modifier
+              .weight(1f)
+              .fillMaxWidth()
+              .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+              .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
         // Header row
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -483,6 +506,52 @@ fun YouTubeHubModal(
                 onDownloadTrack = onDownloadTrack
               )
             }
+          }
+          }
+          }
+          if (currentTrack != null) {
+            MiniPlayerBar(
+              currentTrack = currentTrack,
+              hasTracks = true,
+              playbackState = playbackState,
+              positionMsProvider = positionMsProvider,
+              onExpandFullScreen = {
+                onDismiss()
+                onOpenFullPlayer()
+              },
+              onTogglePlayPause = onTogglePlayPause,
+              onNext = onNextTrack
+            )
+          } else {
+            Spacer(
+              modifier = Modifier.windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
+              )
+            )
+          }
+        }
+
+        AnimatedVisibility(
+          visible = !toastMessage.isNullOrBlank(),
+          enter = fadeIn() + slideInVertically(initialOffsetY = { -it }),
+          exit = fadeOut() + slideOutVertically(targetOffsetY = { -it }),
+          modifier = Modifier
+            .align(Alignment.TopCenter)
+            .statusBarsPadding()
+            .padding(top = 10.dp, start = 16.dp, end = 16.dp)
+        ) {
+          Surface(
+            shape = CircleShape,
+            color = Color(0xFF111827),
+            shadowElevation = 6.dp
+          ) {
+            Text(
+              text = toastMessage.orEmpty(),
+              color = Color.White,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+            )
           }
         }
       }

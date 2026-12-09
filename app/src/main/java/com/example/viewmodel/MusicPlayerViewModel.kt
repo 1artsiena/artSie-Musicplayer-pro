@@ -1030,11 +1030,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
   fun togglePlayPause() {
     val all = tracks.value
-    if (all.isEmpty()) {
-      showToast("Import local audio files to begin")
+    val pb = playbackState.value
+    if (all.isEmpty() && pb.currentTrackId == null && pb.queueTrackIds.isEmpty()) {
+      showToast("Import local audio files or pick a YouTube song")
       return
     }
-    if (playbackState.value.currentTrackId == null) {
+    if (pb.currentTrackId == null && all.isNotEmpty()) {
       playTrack(all.first(), all)
       return
     }
@@ -1042,8 +1043,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   }
 
   fun playNext() {
-    if (tracks.value.isEmpty()) {
-      showToast("No tracks in library")
+    val pb = playbackState.value
+    if (tracks.value.isEmpty() && pb.currentTrackId == null && pb.queueTrackIds.isEmpty()) {
+      showToast("No tracks in queue")
       return
     }
     playerController.next()
@@ -1078,8 +1080,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   }
 
   fun playPrev() {
-    if (tracks.value.isEmpty()) {
-      showToast("No tracks in library")
+    val pb = playbackState.value
+    if (tracks.value.isEmpty() && pb.currentTrackId == null && pb.queueTrackIds.isEmpty()) {
+      showToast("No tracks in queue")
       return
     }
     playerController.previous()

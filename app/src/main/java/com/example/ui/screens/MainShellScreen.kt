@@ -924,6 +924,12 @@ fun MainShellScreen(
       val ytState by viewModel.youtubeState.collectAsStateWithLifecycle()
       val ytDownloads by viewModel.youtubeDownloads.collectAsStateWithLifecycle()
       val ytSignedIn by viewModel.isYouTubeSignedIn.collectAsStateWithLifecycle()
+      val ytPlaybackMeta by remember(viewModel) {
+        viewModel.playbackState.map { it.copy(currentPositionMs = 0L) }.distinctUntilChanged()
+      }.collectAsStateWithLifecycle(initialValue = PlaybackUiState())
+      val ytPositionMsState = remember(viewModel) {
+        viewModel.playbackState.map { it.currentPositionMs }.distinctUntilChanged()
+      }.collectAsStateWithLifecycle(initialValue = 0L)
       YouTubeHubModal(
         state = ytState,
         downloads = ytDownloads,
@@ -951,7 +957,14 @@ fun MainShellScreen(
         isSignedIn = ytSignedIn,
         onSignedInCookie = { viewModel.setYouTubeSessionCookie(it) },
         onSignOut = { viewModel.signOutYouTube() },
-        onDismissBotCheck = { viewModel.dismissYouTubeBotCheckPrompt() }
+        onDismissBotCheck = { viewModel.dismissYouTubeBotCheckPrompt() },
+        currentTrack = currentTrack,
+        playbackState = ytPlaybackMeta,
+        positionMsProvider = { ytPositionMsState.value },
+        toastMessage = uiState.toastMessage,
+        onTogglePlayPause = { viewModel.togglePlayPause() },
+        onNextTrack = { viewModel.playNext() },
+        onOpenFullPlayer = { viewModel.openFullScreen() }
       )
     }
 

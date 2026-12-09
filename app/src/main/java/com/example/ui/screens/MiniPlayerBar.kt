@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import com.example.ui.icons.AppIcons
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -387,12 +388,20 @@ fun MiniPlayerBar(
             .testTag("mini_play_pause_button"),
           contentAlignment = Alignment.Center
         ) {
-          Icon(
-            imageVector = if (playbackState.isPlaying) AppIcons.Pause else Icons.Rounded.PlayArrow,
-            contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-            tint = palette.onAccent,
-            modifier = Modifier.size(23.dp)
-          )
+          if (playbackState.isBuffering && !playbackState.isPlaying) {
+            CircularProgressIndicator(
+              color = palette.onAccent,
+              strokeWidth = 2.2.dp,
+              modifier = Modifier.size(19.dp)
+            )
+          } else {
+            Icon(
+              imageVector = if (playbackState.isPlaying) AppIcons.Pause else Icons.Rounded.PlayArrow,
+              contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+              tint = palette.onAccent,
+              modifier = Modifier.size(23.dp)
+            )
+          }
         }
 
         // Skip Next icon button (48.dp touch target)

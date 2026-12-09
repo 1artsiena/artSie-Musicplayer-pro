@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal object YouTubeWebViewExtractor {
 
-  private const val EXTRACT_TIMEOUT_MS = 7_500L
+  private const val EXTRACT_TIMEOUT_MS = 9_000L
 
   @SuppressLint("SetJavaScriptEnabled")
   fun extractStreamBlocking(
@@ -34,6 +34,7 @@ internal object YouTubeWebViewExtractor {
 
     val latch = CountDownLatch(1)
     val finished = AtomicBoolean(false)
+    val triedEmbedFallback = AtomicBoolean(false)
     val resolvedStream = AtomicReference<YouTubeResolvedAudioStream?>(null)
     val botCheckDetected = AtomicBoolean(false)
     val webViewHolder = AtomicReference<WebView?>(null)
@@ -55,9 +56,13 @@ internal object YouTubeWebViewExtractor {
         settings.mediaPlaybackRequiresUserGesture = false
         settings.loadsImagesAutomatically = false
         settings.blockNetworkImage = true
-        val ua = settings.userAgentString.orEmpty().ifBlank {
-          "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.6943.137 Mobile Safari/537.36"
-        }
+        val ua = settings.userAgentString.orEmpty()
+          .replace("; wv)", ")")
+          .replace("; wv;", ";")
+          .ifBlank {
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.6943.137 Mobile Safari/537.36"
+          }
+        settings.userAgentString = ua
 
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
@@ -89,7 +94,9 @@ internal object YouTubeWebViewExtractor {
               """
               (function() {
                 try {
-                  var pr = window.ytInitialPlayerResponse || null;
+                  var pr = window.ytInitialPlayerResponse ||
+                    (window.ytplayer && window.ytplayer.config && window.ytplayer.config.args && window.ytplayer.config.args.raw_player_response) ||
+                    null;
                   var st = pr && pr.playabilityStatus ? (pr.playabilityStatus.status || '') : '';
                   var reason = pr && pr.playabilityStatus ? (pr.playabilityStatus.reason || '') : '';
                   var streams = null;
@@ -147,8 +154,12 @@ internal object YouTubeWebViewExtractor {
                   }
                 }
                 if (status == "LOGIN_REQUIRED" || reason.contains("not a bot", ignoreCase = true)) {
-                  botCheckDetected.set(true)
-                  complete()
+                  if (triedEmbedFallback.compareAndSet(false, true)) {
+                    view.loadUrl("https://www.youtube.com/embed/$videoId?autoplay=1&mute=1")
+                  } else {
+                    botCheckDetected.set(true)
+                    complete()
+                  }
                 }
               }
             }

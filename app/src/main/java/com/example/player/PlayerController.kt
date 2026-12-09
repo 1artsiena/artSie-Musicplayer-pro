@@ -59,7 +59,8 @@ data class PlaybackUiState(
   val activeSource: PlaybackSource = PlaybackSource.AUDIO,
   val hasMidiAttachment: Boolean = false,
   val attachedMidiName: String = "",
-  val isBitPerfectActive: Boolean = false
+  val isBitPerfectActive: Boolean = false,
+  val isBuffering: Boolean = false
 )
 
 class PlayerController(private val context: Context) {
@@ -642,7 +643,8 @@ class PlayerController(private val context: Context) {
         _playbackState.update {
           it.copy(
             durationMs = dur,
-            currentPositionMs = controller.currentPosition.coerceAtLeast(0L)
+            currentPositionMs = controller.currentPosition.coerceAtLeast(0L),
+            isBuffering = playbackState == Player.STATE_BUFFERING
           )
         }
       }
@@ -688,6 +690,7 @@ class PlayerController(private val context: Context) {
         } else {
           "Playback error for \"${track?.title ?: "track"}\""
         }
+        _playbackState.update { it.copy(isBuffering = false) }
         onPlaybackError?.invoke(msg)
       }
 

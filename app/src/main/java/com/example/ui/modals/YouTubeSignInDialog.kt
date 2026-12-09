@@ -1,11 +1,16 @@
 package com.example.ui.modals
 
+import android.accounts.AccountManager
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.graphics.Bitmap
+import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +67,18 @@ fun YouTubeSignInDialog(
   var isLoading by remember { mutableStateOf(true) }
   var deliveredAuth by remember { mutableStateOf(false) }
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+  val pickAccountLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult()
+  ) { result ->
+    if (result.resultCode == Activity.RESULT_OK) {
+      val email = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)?.trim().orEmpty()
+      if (email.isNotBlank()) {
+        val url = "https://accounts.google.com/ServiceLogin?service=youtube&Email=${Uri.encode(email)}&continue=https%3A%2F%2Fmusic.youtube.com%2F"
+        webViewRef?.loadUrl(url)
+      }
+    }
+  }
 
   fun readMergedYouTubeCookies(): String {
     val cm = CookieManager.getInstance()
@@ -170,6 +187,44 @@ fun YouTubeSignInDialog(
                 tint = palette.text
               )
             }
+          }
+        }
+        HorizontalDivider(color = palette.border)
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Text(
+            text = "Autofill email from this phone",
+            fontSize = 11.sp,
+            color = palette.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+          )
+          PillButton(
+            onClick = {
+              runCatching {
+                val intent = AccountManager.newChooseAccountIntent(
+                  null,
+                  null,
+                  arrayOf("com.google"),
+                  null,
+                  null,
+                  null,
+                  null
+                )
+                pickAccountLauncher.launch(intent)
+              }
+            },
+            minHeight = 30.dp,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("youtube_pick_gmail_button")
+          ) {
+            Text("Pick Gmail", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
           }
         }
         HorizontalDivider(color = palette.border)
