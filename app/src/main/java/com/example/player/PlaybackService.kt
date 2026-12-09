@@ -14,9 +14,12 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -109,30 +112,73 @@ class PlaybackService : MediaSessionService() {
       .setReadTimeoutMs(18_000)
 
     val upstreamFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
-    val resolvingFactory = ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
-      val uri = dataSpec.uri
-      if (uri.scheme == "yt") {
-        val raw = uri.toString()
-        val videoId = raw
-          .removePrefix("yt://")
-          .substringBefore("?")
-          .substringBefore("/")
-          .trim()
-          .ifBlank { uri.host.orEmpty().trim() }
-        if (videoId.isBlank()) {
-          throw IOException("Invalid YouTube track identifier")
+    val resolvingFactory = DataSource.Factory {
+      val delegate = upstreamFactory.createDataSource()
+      object : DataSource {
+        override fun addTransferListener(transferListener: TransferListener) {
+          delegate.addTransferListener(transferListener)
         }
-        val resolved = InnerTubeClient.resolveAudioStreamBlocking(videoId, latestYtQuality)
-          ?: throw IOException(
-            InnerTubeClient.getLastFailureReason(videoId)
-              ?: "Unable to load YouTube stream for $videoId"
-          )
-        dataSpec.buildUpon()
-          .setUri(Uri.parse(resolved.url))
-          .setHttpRequestHeaders(mapOf("User-Agent" to resolved.userAgent))
-          .build()
-      } else {
-        dataSpec
+
+        override fun open(dataSpec: DataSpec): Long {
+          val uri = dataSpec.uri
+          if (uri.scheme != "yt") {
+            return delegate.open(dataSpec)
+          }
+          val raw = uri.toString()
+          val videoId = raw
+            .removePrefix("yt://")
+            .substringBefore("?")
+            .substringBefore("/")
+            .trim()
+            .ifBlank { uri.host.orEmpty().trim() }
+          if (videoId.isBlank()) {
+            throw IOException("Invalid YouTube track identifier")
+          }
+
+          val failedUrls = HashSet<String>()
+          var lastError: Throwable? = null
+          for (attempt in 0 until 3) {
+            val resolved = InnerTubeClient.resolveAudioStreamBlocking(
+              videoId = videoId,
+              quality = latestYtQuality,
+              excludedUrls = failedUrls
+            ) ?: break
+
+            val headers = HashMap<String, String>(resolved.headers)
+            headers["User-Agent"] = resolved.userAgent
+            val resolvedSpec = dataSpec.buildUpon()
+              .setUri(Uri.parse(resolved.url))
+              .setHttpRequestHeaders(headers)
+              .build()
+            try {
+              return delegate.open(resolvedSpec)
+            } catch (e: HttpDataSource.InvalidResponseCodeException) {
+              runCatching { delegate.close() }
+              lastError = e
+              if (e.responseCode in setOf(403, 404, 410) && attempt < 2) {
+                failedUrls.add(resolved.url)
+                InnerTubeClient.invalidateStream(videoId)
+                continue
+              }
+              throw e
+            }
+          }
+
+          val fallbackMsg = InnerTubeClient.getLastFailureReason(videoId)
+          if (lastError != null && fallbackMsg == null) {
+            throw lastError
+          }
+          throw IOException(fallbackMsg ?: "Unable to load YouTube stream for $videoId", lastError)
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+          delegate.read(buffer, offset, length)
+
+        override fun getUri(): Uri? = delegate.uri
+
+        override fun getResponseHeaders(): Map<String, List<String>> = delegate.responseHeaders
+
+        override fun close() = delegate.close()
       }
     }
 

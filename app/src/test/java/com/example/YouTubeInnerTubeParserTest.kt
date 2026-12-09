@@ -96,4 +96,28 @@ class YouTubeInnerTubeParserTest {
     assertEquals(4, YouTubeSearchFilter.entries.size)
     assertTrue(YouTubeMoodCategory.entries.all { it.fallbackQuery.isNotBlank() && it.label.isNotBlank() })
   }
+
+  @Test
+  fun resolvedStreamHeadersArePreservedAndDefaultEmpty() {
+    val defaultStream = com.example.model.YouTubeResolvedAudioStream(
+      videoId = "abc123XYZ90",
+      url = "https://rr1---sn.googlevideo.com/videoplayback?itag=140",
+      userAgent = "com.google.android.apps.youtube.vr.oculus/1.71.26",
+      mimeType = "audio/mp4",
+      bitrateBps = 128_000,
+      codecLabel = "M4A",
+      fileExtension = "m4a",
+      contentLength = 4_000_000L,
+      approxDurationMs = 200_000L,
+      expiresAtMs = 2_000_000_000_000L
+    )
+    assertTrue(defaultStream.headers.isEmpty())
+
+    val webStream = defaultStream.copy(
+      userAgent = "Mozilla/5.0",
+      headers = mapOf("Origin" to "https://www.youtube.com", "Referer" to "https://www.youtube.com/")
+    )
+    assertEquals("https://www.youtube.com", webStream.headers["Origin"])
+    assertEquals("https://www.youtube.com/", webStream.headers["Referer"])
+  }
 }

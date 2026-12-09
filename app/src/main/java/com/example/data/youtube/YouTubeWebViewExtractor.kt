@@ -2,6 +2,7 @@ package com.example.data.youtube
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -20,13 +21,16 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal object YouTubeWebViewExtractor {
 
-  private const val EXTRACT_TIMEOUT_MS = 9_000L
+  private const val EXTRACT_TIMEOUT_MS = 10_000L
+  private const val YT_ORIGIN = "https://www.youtube.com"
+  private const val MWEB_ORIGIN = "https://m.youtube.com"
 
   @SuppressLint("SetJavaScriptEnabled")
   fun extractStreamBlocking(
     context: Context,
     videoId: String,
-    quality: YouTubeAudioQuality
+    quality: YouTubeAudioQuality,
+    excludedUrls: Set<String> = emptySet()
   ): Pair<YouTubeResolvedAudioStream?, Boolean> {
     if (Looper.myLooper() == Looper.getMainLooper()) {
       return null to false
@@ -34,8 +38,10 @@ internal object YouTubeWebViewExtractor {
 
     val latch = CountDownLatch(1)
     val finished = AtomicBoolean(false)
-    val triedEmbedFallback = AtomicBoolean(false)
+    val triedMwebFallback = AtomicBoolean(false)
     val resolvedStream = AtomicReference<YouTubeResolvedAudioStream?>(null)
+    val fallbackCandidate = AtomicReference<YouTubeResolvedAudioStream?>(null)
+    val capturedPoToken = AtomicReference<String?>(null)
     val botCheckDetected = AtomicBoolean(false)
     val webViewHolder = AtomicReference<WebView?>(null)
     val mainHandler = Handler(Looper.getMainLooper())
@@ -67,21 +73,34 @@ internal object YouTubeWebViewExtractor {
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(wv, true)
-        val existingCookies = cm.getCookie("https://m.youtube.com").orEmpty()
+        val existingCookies = cm.getCookie(MWEB_ORIGIN).orEmpty()
         if (!existingCookies.contains("SOCS=")) {
-          cm.setCookie("https://m.youtube.com", "SOCS=CAI; Domain=.youtube.com; Path=/")
-          cm.setCookie("https://www.youtube.com", "SOCS=CAI; Domain=.youtube.com; Path=/")
+          cm.setCookie(MWEB_ORIGIN, "SOCS=CAI; Domain=.youtube.com; Path=/")
+          cm.setCookie(YT_ORIGIN, "SOCS=CAI; Domain=.youtube.com; Path=/")
         }
 
         wv.webViewClient = object : WebViewClient() {
+          override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+            view?.evaluateJavascript(
+              "try{window.MediaSource=undefined;window.ManagedMediaSource=undefined;}catch(e){}",
+              null
+            )
+          }
+
           override fun shouldInterceptRequest(
             view: WebView?,
             request: WebResourceRequest?
           ): WebResourceResponse? {
             val reqUrl = request?.url?.toString().orEmpty()
             if (reqUrl.contains("googlevideo.com/videoplayback")) {
-              val parsed = parseAudioPlaybackUrl(reqUrl, videoId, ua, quality)
-              if (parsed != null && resolvedStream.compareAndSet(null, parsed)) {
+              val parsedUri = runCatching { Uri.parse(reqUrl) }.getOrNull()
+              val pot = parsedUri?.getQueryParameter("pot")?.takeIf { it.isNotBlank() }
+              if (pot != null) {
+                capturedPoToken.compareAndSet(null, pot)
+              }
+              val pageOrigin = if (triedMwebFallback.get()) MWEB_ORIGIN else YT_ORIGIN
+              val parsed = parseAudioPlaybackUrl(reqUrl, videoId, ua, pageOrigin)
+              if (parsed != null && parsed.url !in excludedUrls && resolvedStream.compareAndSet(null, parsed)) {
                 complete()
               }
             }
@@ -90,10 +109,15 @@ internal object YouTubeWebViewExtractor {
 
           override fun onPageFinished(view: WebView?, url: String?) {
             if (finished.get()) return
+            val pageOrigin = if (url?.contains("m.youtube.com") == true) MWEB_ORIGIN else YT_ORIGIN
             view?.evaluateJavascript(
               """
               (function() {
                 try {
+                  try {
+                    window.MediaSource = undefined;
+                    window.ManagedMediaSource = undefined;
+                  } catch(e) {}
                   var pr = window.ytInitialPlayerResponse ||
                     (window.ytplayer && window.ytplayer.config && window.ytplayer.config.args && window.ytplayer.config.args.raw_player_response) ||
                     null;
@@ -108,6 +132,7 @@ internal object YouTubeWebViewExtractor {
                     });
                   }
                   var v = document.querySelector('video');
+                  var vSrc = v && v.currentSrc ? v.currentSrc : (v && v.src ? v.src : '');
                   if (v) {
                     v.muted = true;
                     v.volume = 0;
@@ -116,9 +141,9 @@ internal object YouTubeWebViewExtractor {
                   }
                   var playBtn = document.querySelector('button.ytp-large-play-button, button.ytp-play-button, .player-control-play-pause-icon');
                   if (playBtn) playBtn.click();
-                  return JSON.stringify({ status: st, reason: reason, streams: streams });
+                  return JSON.stringify({ status: st, reason: reason, streams: streams, videoSrc: vSrc });
                 } catch (e) {
-                  return JSON.stringify({ status: '', reason: '', streams: null });
+                  return JSON.stringify({ status: '', reason: '', streams: null, videoSrc: '' });
                 }
               })();
               """.trimIndent()
@@ -129,18 +154,30 @@ internal object YouTubeWebViewExtractor {
                 val obj = JSONObject(decoded)
                 val status = obj.optString("status")
                 val reason = obj.optString("reason")
+                val videoSrc = obj.optString("videoSrc")
+                val headers = mapOf("Origin" to pageOrigin, "Referer" to "$pageOrigin/")
+
+                if (videoSrc.contains("googlevideo.com/videoplayback")) {
+                  val parsed = parseAudioPlaybackUrl(videoSrc, videoId, ua, pageOrigin)
+                  if (parsed != null && parsed.url !in excludedUrls && resolvedStream.compareAndSet(null, parsed)) {
+                    complete()
+                    return@evaluateJavascript
+                  }
+                }
+
                 val streamsRaw = obj.optString("streams")
                 if (streamsRaw.isNotBlank() && streamsRaw != "null") {
                   val sObj = JSONObject(streamsRaw)
                   val durMs = (sObj.optString("dur").toLongOrNull() ?: 0L) * 1000L
-                  val picked = InnerTubeParsers.selectBestAudioFormat(
+                  val adaptivePicked = InnerTubeParsers.selectBestAudioFormat(
                     formatsArray = sObj.optJSONArray("adaptiveFormats"),
                     videoId = videoId,
                     userAgent = ua,
                     quality = quality,
                     approxDurationMs = durMs,
                     allowMuxedFallback = false
-                  ) ?: InnerTubeParsers.selectBestAudioFormat(
+                  )
+                  val muxedPicked = InnerTubeParsers.selectBestAudioFormat(
                     formatsArray = sObj.optJSONArray("formats"),
                     videoId = videoId,
                     userAgent = ua,
@@ -148,16 +185,37 @@ internal object YouTubeWebViewExtractor {
                     approxDurationMs = durMs,
                     allowMuxedFallback = true
                   )
-                  if (picked != null && resolvedStream.compareAndSet(null, picked)) {
-                    complete()
-                    return@evaluateJavascript
+
+                  val picked = listOfNotNull(muxedPicked, adaptivePicked)
+                    .map { attachPoTokenAndHeaders(it, capturedPoToken.get(), headers) }
+                    .firstOrNull { it.url !in excludedUrls }
+                  if (picked != null) {
+                    fallbackCandidate.compareAndSet(null, picked)
+                    mainHandler.postDelayed({
+                      if (!finished.get() && resolvedStream.get() == null) {
+                        val base = fallbackCandidate.get()
+                        if (base != null) {
+                          val finalStream = attachPoTokenAndHeaders(base, capturedPoToken.get(), headers)
+                          if (finalStream.url !in excludedUrls && resolvedStream.compareAndSet(null, finalStream)) {
+                            complete()
+                          }
+                        }
+                      }
+                    }, 2_500L)
                   }
                 }
-                if (status == "LOGIN_REQUIRED" || reason.contains("not a bot", ignoreCase = true)) {
-                  if (triedEmbedFallback.compareAndSet(false, true)) {
-                    view.loadUrl("https://www.youtube.com/embed/$videoId?autoplay=1&mute=1")
+
+                val isBotOrEmbedBlock = status == "LOGIN_REQUIRED" ||
+                  status == "UNPLAYABLE" ||
+                  status == "ERROR" ||
+                  reason.contains("not a bot", ignoreCase = true)
+                if (isBotOrEmbedBlock) {
+                  if (triedMwebFallback.compareAndSet(false, true)) {
+                    view.loadUrl("$MWEB_ORIGIN/watch?v=$videoId")
                   } else {
-                    botCheckDetected.set(true)
+                    if (status == "LOGIN_REQUIRED" || reason.contains("not a bot", ignoreCase = true)) {
+                      botCheckDetected.set(true)
+                    }
                     complete()
                   }
                 }
@@ -166,7 +224,7 @@ internal object YouTubeWebViewExtractor {
           }
         }
 
-        wv.loadUrl("https://m.youtube.com/watch?v=$videoId")
+        wv.loadUrl("$YT_ORIGIN/embed/$videoId?autoplay=1&mute=1")
       } catch (_: Throwable) {
         complete()
       }
@@ -190,11 +248,25 @@ internal object YouTubeWebViewExtractor {
     return resolvedStream.get() to botCheckDetected.get()
   }
 
+  private fun attachPoTokenAndHeaders(
+    stream: YouTubeResolvedAudioStream,
+    pot: String?,
+    headers: Map<String, String>
+  ): YouTubeResolvedAudioStream {
+    val updatedUrl = if (!pot.isNullOrBlank() && !stream.url.contains("pot=")) {
+      val sep = if (stream.url.contains('?')) "&" else "?"
+      "${stream.url}${sep}pot=${Uri.encode(pot)}"
+    } else {
+      stream.url
+    }
+    return stream.copy(url = updatedUrl, headers = headers)
+  }
+
   private fun parseAudioPlaybackUrl(
     rawUrl: String,
     videoId: String,
     userAgent: String,
-    @Suppress("UNUSED_PARAMETER") quality: YouTubeAudioQuality
+    pageOrigin: String
   ): YouTubeResolvedAudioStream? {
     val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return null
     if (uri.getQueryParameter("ump") == "1" || uri.getQueryParameter("sabr") == "1") {
@@ -238,7 +310,8 @@ internal object YouTubeWebViewExtractor {
       fileExtension = ext,
       contentLength = uri.getQueryParameter("clen")?.toLongOrNull() ?: -1L,
       approxDurationMs = 0L,
-      expiresAtMs = expiresAtMs
+      expiresAtMs = expiresAtMs,
+      headers = mapOf("Origin" to pageOrigin, "Referer" to "$pageOrigin/")
     )
   }
 }

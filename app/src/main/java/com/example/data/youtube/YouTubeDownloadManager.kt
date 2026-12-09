@@ -110,6 +110,7 @@ class YouTubeDownloadManager(
     var downloadedOk = downloadStreamWithProgress(
       url = resolved.url,
       userAgent = resolved.userAgent,
+      headers = resolved.headers,
       expectedBytes = resolved.contentLength,
       targetPartFile = partFile,
       onProgress = { bytesDone, totalBytes ->
@@ -125,14 +126,20 @@ class YouTubeDownloadManager(
     )
 
     if (!downloadedOk) {
+      val failedUrl = resolved.url
       InnerTubeClient.invalidateStream(item.videoId)
-      val retried = InnerTubeClient.resolveAudioStreamBlocking(item.videoId, quality)
+      val retried = InnerTubeClient.resolveAudioStreamBlocking(
+        videoId = item.videoId,
+        quality = quality,
+        excludedUrls = setOf(failedUrl)
+      )
       if (retried != null) {
         resolved = retried
         runCatching { partFile.delete() }
         downloadedOk = downloadStreamWithProgress(
           url = retried.url,
           userAgent = retried.userAgent,
+          headers = retried.headers,
           expectedBytes = retried.contentLength,
           targetPartFile = partFile,
           onProgress = { bytesDone, totalBytes ->
@@ -196,6 +203,7 @@ class YouTubeDownloadManager(
   private fun downloadStreamWithProgress(
     url: String,
     userAgent: String,
+    headers: Map<String, String>,
     expectedBytes: Long,
     targetPartFile: File,
     onProgress: (Long, Long) -> Unit
@@ -208,6 +216,9 @@ class YouTubeDownloadManager(
         readTimeout = 20_000
         instanceFollowRedirects = true
         setRequestProperty("User-Agent", userAgent)
+        for ((k, v) in headers) {
+          setRequestProperty(k, v)
+        }
       }
       val code = conn.responseCode
       if (code !in 200..299) return false

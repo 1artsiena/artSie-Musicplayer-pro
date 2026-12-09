@@ -45,12 +45,15 @@ object InnerTubeClient {
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.6943.137 Mobile Safari/537.36"
   private const val DEFAULT_STS = 20200
 
+  private const val MWEB_ORIGIN = "https://m.youtube.com"
+
   private data class PlayerClientProfile(
     val clientName: String,
     val clientHeaderId: String,
     val clientVersion: String,
     val userAgent: String,
     val sendOriginReferer: Boolean = false,
+    val requestOrigin: String = YT_ORIGIN,
     val supportsCookieAuth: Boolean = false,
     val needsSignatureTimestamp: Boolean = false,
     val androidSdkVersion: Int? = null,
@@ -144,6 +147,7 @@ object InnerTubeClient {
       clientVersion = "2.20250421.01.00",
       userAgent = MWEB_UA,
       sendOriginReferer = true,
+      requestOrigin = MWEB_ORIGIN,
       supportsCookieAuth = true,
       needsSignatureTimestamp = true
     ),
@@ -421,10 +425,10 @@ object InnerTubeClient {
           put("contentCheckOk", true)
         }
         val json = postJson(
-          url = buildPlayerUrl(),
+          url = buildPlayerUrl(profile.supportsCookieAuth),
           body = body,
           userAgent = profile.userAgent,
-          origin = if (profile.sendOriginReferer) YT_ORIGIN else null,
+          origin = if (profile.sendOriginReferer) profile.requestOrigin else null,
           clientHeaderId = profile.clientHeaderId,
           clientVersion = profile.clientVersion,
           useCookieAuth = profile.supportsCookieAuth
@@ -482,12 +486,13 @@ object InnerTubeClient {
 
   fun resolveAudioStreamBlocking(
     videoId: String,
-    quality: YouTubeAudioQuality = YouTubeAudioQuality.AUTO_BEST
+    quality: YouTubeAudioQuality = YouTubeAudioQuality.AUTO_BEST,
+    excludedUrls: Set<String> = emptySet()
   ): YouTubeResolvedAudioStream? {
     val cacheKey = "${videoId}_${quality.name}"
     val now = System.currentTimeMillis()
     streamCache[cacheKey]?.let { cached ->
-      if (cached.expiresAtMs > now + 180_000L) {
+      if (cached.url !in excludedUrls && cached.expiresAtMs > now + 180_000L) {
         lastFailureByVideoId.remove(videoId)
         return cached
       }
@@ -508,7 +513,7 @@ object InnerTubeClient {
         url = buildPlayerUrl(profile.supportsCookieAuth),
         body = body,
         userAgent = profile.userAgent,
-        origin = if (profile.sendOriginReferer) YT_ORIGIN else null,
+        origin = if (profile.sendOriginReferer) profile.requestOrigin else null,
         clientHeaderId = profile.clientHeaderId,
         clientVersion = profile.clientVersion,
         useCookieAuth = profile.supportsCookieAuth
@@ -539,6 +544,11 @@ object InnerTubeClient {
       val fallbackFormats = streamingData.optJSONArray("formats")
       val lenSec = response.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toLongOrNull() ?: 0L
       val approxDurationMs = lenSec * 1000L
+      val streamHeaders = if (profile.sendOriginReferer) {
+        mapOf("Origin" to profile.requestOrigin, "Referer" to "${profile.requestOrigin}/")
+      } else {
+        emptyMap()
+      }
 
       val candidates = ArrayList<YouTubeResolvedAudioStream>()
       candidates.addAll(
@@ -549,7 +559,7 @@ object InnerTubeClient {
           quality = quality,
           approxDurationMs = approxDurationMs,
           allowMuxedFallback = false
-        )
+        ).map { it.copy(headers = streamHeaders) }
       )
       candidates.addAll(
         InnerTubeParsers.selectAudioCandidates(
@@ -559,7 +569,7 @@ object InnerTubeClient {
           quality = quality,
           approxDurationMs = approxDurationMs,
           allowMuxedFallback = true
-        )
+        ).map { it.copy(headers = streamHeaders) }
       )
 
       if (candidates.isEmpty()) {
@@ -569,7 +579,10 @@ object InnerTubeClient {
         continue
       }
 
-      val distinctCandidates = candidates.distinctBy { it.url }.take(4)
+      val distinctCandidates = candidates
+        .distinctBy { it.url }
+        .filter { it.url !in excludedUrls }
+        .take(5)
       for (candidate in distinctCandidates) {
         val (reachable, probeCode) = probeStreamUrl(candidate)
         if (reachable) {
@@ -586,8 +599,13 @@ object InnerTubeClient {
     }
 
     appContext?.let { ctx ->
-      val (wvStream, wvBotCheck) = YouTubeWebViewExtractor.extractStreamBlocking(ctx, videoId, quality)
-      if (wvStream != null && probeStreamUrl(wvStream).first) {
+      val (wvStream, wvBotCheck) = YouTubeWebViewExtractor.extractStreamBlocking(
+        context = ctx,
+        videoId = videoId,
+        quality = quality,
+        excludedUrls = excludedUrls
+      )
+      if (wvStream != null && wvStream.url !in excludedUrls && probeStreamUrl(wvStream).first) {
         streamCache[cacheKey] = wvStream
         lastFailureByVideoId.remove(videoId)
         return wvStream
@@ -597,7 +615,7 @@ object InnerTubeClient {
       }
     }
 
-    val mirrorStream = resolveViaPublicMirrors(videoId, quality)
+    val mirrorStream = resolveViaPublicMirrors(videoId, quality, excludedUrls)
     if (mirrorStream != null) {
       streamCache[cacheKey] = mirrorStream
       lastFailureByVideoId.remove(videoId)
@@ -682,18 +700,32 @@ object InnerTubeClient {
   }
 
   private fun probeStreamUrl(stream: YouTubeResolvedAudioStream): Pair<Boolean, Int> {
-    val first = probeSingleAttempt(stream.url, stream.userAgent, sendRange = true)
-    if (first.first) return first
-    if (first.second == 416 || first.second == 400) {
-      return probeSingleAttempt(stream.url, stream.userAgent, sendRange = false)
+    val openGet = probeSingleAttempt(
+      url = stream.url,
+      userAgent = stream.userAgent,
+      headers = stream.headers,
+      rangeHeader = null
+    )
+    if (!openGet.first) return openGet
+    if (stream.url.contains("googlevideo.com") && (stream.contentLength < 0L || stream.contentLength > 262_144L)) {
+      val midProbe = probeSingleAttempt(
+        url = stream.url,
+        userAgent = stream.userAgent,
+        headers = stream.headers,
+        rangeHeader = "bytes=131072-135167"
+      )
+      if (!midProbe.first && midProbe.second != 416) {
+        return midProbe
+      }
     }
-    return first
+    return openGet
   }
 
   private fun probeSingleAttempt(
     url: String,
     userAgent: String,
-    sendRange: Boolean
+    headers: Map<String, String>,
+    rangeHeader: String?
   ): Pair<Boolean, Int> {
     var conn: HttpURLConnection? = null
     return try {
@@ -703,8 +735,11 @@ object InnerTubeClient {
         readTimeout = 5_500
         instanceFollowRedirects = true
         setRequestProperty("User-Agent", userAgent)
-        if (sendRange) {
-          setRequestProperty("Range", "bytes=0-1023")
+        for ((k, v) in headers) {
+          setRequestProperty(k, v)
+        }
+        if (!rangeHeader.isNullOrBlank()) {
+          setRequestProperty("Range", rangeHeader)
         }
       }
       val code = conn.responseCode
@@ -712,11 +747,10 @@ object InnerTubeClient {
       if (code !in 200..299 || contentType.startsWith("text/html")) {
         return false to code
       }
-      if (!sendRange) {
-        conn.inputStream.use { input ->
-          val buf = ByteArray(1)
-          input.read(buf)
-        }
+      val buf = ByteArray(4096)
+      val read = conn.inputStream.use { input -> input.read(buf) }
+      if (read <= 0) {
+        return false to code
       }
       true to code
     } catch (_: Throwable) {
@@ -728,17 +762,18 @@ object InnerTubeClient {
 
   private fun resolveViaPublicMirrors(
     videoId: String,
-    quality: YouTubeAudioQuality
+    quality: YouTubeAudioQuality,
+    excludedUrls: Set<String> = emptySet()
   ): YouTubeResolvedAudioStream? {
     val invidiousHosts = getHealthyInvidiousHosts().take(3)
     val pipedHosts = pipedMirrorBases.take(3)
     val tasks = ArrayList<() -> YouTubeResolvedAudioStream?>(invidiousHosts.size + pipedHosts.size)
 
     for (base in invidiousHosts) {
-      tasks.add { resolveFromInvidiousHost(base, videoId, quality) }
+      tasks.add { resolveFromInvidiousHost(base, videoId, quality, excludedUrls) }
     }
     for (base in pipedHosts) {
-      tasks.add { resolveFromPipedHost(base, videoId, quality) }
+      tasks.add { resolveFromPipedHost(base, videoId, quality, excludedUrls) }
     }
     if (tasks.isEmpty()) return null
 
@@ -773,7 +808,8 @@ object InnerTubeClient {
   private fun resolveFromInvidiousHost(
     base: String,
     videoId: String,
-    quality: YouTubeAudioQuality
+    quality: YouTubeAudioQuality,
+    excludedUrls: Set<String> = emptySet()
   ): YouTubeResolvedAudioStream? {
     val json = getJson("$base/api/v1/videos/$videoId?local=true", timeoutMs = 3_000)
     val approxDurMs = json?.optLong("lengthSeconds", 0L)?.coerceAtLeast(0L)?.times(1000L) ?: 0L
@@ -841,7 +877,7 @@ object InnerTubeClient {
       )
     }
 
-    for (candidate in candidates.distinctBy { it.url }.take(3)) {
+    for (candidate in candidates.distinctBy { it.url }.filter { it.url !in excludedUrls }.take(3)) {
       if (probeStreamUrl(candidate).first) {
         return candidate
       }
@@ -852,7 +888,8 @@ object InnerTubeClient {
   private fun resolveFromPipedHost(
     base: String,
     videoId: String,
-    quality: YouTubeAudioQuality
+    quality: YouTubeAudioQuality,
+    excludedUrls: Set<String> = emptySet()
   ): YouTubeResolvedAudioStream? {
     val json = getJson("$base/streams/$videoId", timeoutMs = 3_000) ?: return null
     val approxDurMs = json.optLong("duration", 0L).coerceAtLeast(0L) * 1000L
@@ -881,7 +918,7 @@ object InnerTubeClient {
       quality = quality,
       approxDurationMs = approxDurMs
     )
-    for (candidate in candidates.take(2)) {
+    for (candidate in candidates.filter { it.url !in excludedUrls }.take(2)) {
       if (probeStreamUrl(candidate).first) {
         return candidate
       }
@@ -1000,7 +1037,7 @@ object InnerTubeClient {
               put("userAgent", profile.userAgent)
               put("hl", hl)
               put("gl", gl)
-              if (vd.isNotBlank()) put("visitorData", vd)
+              if (profile.supportsCookieAuth && vd.isNotBlank()) put("visitorData", vd)
               profile.androidSdkVersion?.let { put("androidSdkVersion", it) }
               profile.osName?.let { put("osName", it) }
               profile.osVersion?.let { put("osVersion", it) }
@@ -1078,7 +1115,7 @@ object InnerTubeClient {
         setRequestProperty("X-YouTube-Client-Name", clientHeaderId)
         setRequestProperty("X-YouTube-Client-Version", clientVersion)
         val vd = cachedVisitorData
-        if (vd.isNotBlank()) {
+        if (useCookieAuth && vd.isNotBlank()) {
           setRequestProperty("X-Goog-Visitor-Id", vd)
         }
         val apiKey = cachedApiKey
