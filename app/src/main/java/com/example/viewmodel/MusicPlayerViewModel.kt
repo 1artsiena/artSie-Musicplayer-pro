@@ -15,8 +15,12 @@ import com.example.data.local.MusicDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.local.SyncResult
 import com.example.data.local.TrackExportDraft
+import com.example.data.lyrics.LyricsProvider
+import com.example.data.lyrics.OnlineLyricsRepository
+import com.example.data.lyrics.TrackOnlineLyricsState
 import com.example.data.youtube.InnerTubeClient
 import com.example.data.youtube.YouTubeDownloadManager
+import com.example.data.youtube.YouTubeStreamPrewarmer
 import com.example.model.AppSettings
 import com.example.model.AttachedMidi
 import com.example.model.CustomLyricsFont
@@ -115,6 +119,7 @@ data class MusicUiState(
   val showWelcomeSyncModal: Boolean = false,
   val showQuickTutorialModal: Boolean = false,
   val showYouTubeModal: Boolean = false,
+  val showLyricsProviderModal: Boolean = false,
   val syncPermissionDenied: Boolean = false,
   val showSleepTimerModal: Boolean = false,
   val sleepTimerRemainingSec: Long? = null,
@@ -133,6 +138,17 @@ data class MusicUiState(
   val isInitialDataReady: Boolean = false
 )
 
+@Immutable
+data class ActiveLyricsSourceMeta(
+  val sourceLabel: String = "",
+  val activeProvider: LyricsProvider? = null,
+  val isSynced: Boolean = false,
+  val isWordSynced: Boolean = false,
+  val isAutoSearching: Boolean = false,
+  val isFallbackHint: Boolean = false,
+  val trackOnlineState: TrackOnlineLyricsState? = null
+)
+
 class MusicPlayerViewModel(application: Application) : AndroidViewModel(application) {
 
   private val db = MusicDatabase.getInstance(application)
@@ -143,8 +159,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   private val talkBackSpeaker = VoiceTalkBackSpeaker(application)
   private val systemTalkBackMonitor = SystemTalkBackMonitor(application)
   private val bitPerfectCoordinator = BitPerfectAudioCoordinator.getInstance(application)
+  private val onlineLyricsRepository = OnlineLyricsRepository.getInstance(application)
   private val youtubeDownloadManager = YouTubeDownloadManager(application, repository) { savedTrack ->
-    showToast("Saved \"${savedTrack.title}\" to YouTube Downloads")
+    showToast("Saved \"${savedTrack.title}\" to artSie/music")
   }
 
   private val _uiState = MutableStateFlow(MusicUiState(isSplashVisible = !hasShownSplashThisProcess))
@@ -160,6 +177,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   private var lastAutoSyncCheckAtMs: Long = 0L
   private var lastLockedVolumeNoticeAtMs: Long = 0L
   @Volatile private var openedExternalUriThisLaunch: Boolean = false
+  private var backgroundEnrichmentJob: Job? = null
+  private val pendingEnrichmentLock = Any()
+  private val pendingEnrichmentQueue = LinkedHashSet<String>()
 
   private companion object {
     const val AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000L
@@ -380,14 +400,19 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     currentTrack,
     customLyrics,
     cachedLrc,
-    midiSyncedLyrics
-  ) { track, customMap, lrcMap, midiLrcMap ->
+    midiSyncedLyrics,
+    onlineLyricsRepository.states
+  ) { track, customMap, lrcMap, midiLrcMap, onlineMap ->
     if (track == null) return@combine emptyList()
     val baseKey = track.fileName.substringBeforeLast('.').lowercase()
-    val src = customMap[track.signature]
+    val onlineResult = onlineMap[track.signature]
+    val manualSrc = customMap[track.signature]
       ?: lrcMap[baseKey]
       ?: track.rawLyrics.takeIf { it.isNotBlank() }
-      ?: midiLrcMap[track.signature].orEmpty()
+      ?: midiLrcMap[track.signature]
+    val src = manualSrc
+      ?: onlineResult?.activeLyrics?.rawLrc
+      ?: ""
     val durSec = if (track.durationMs > 5000L) track.durationMs / 1000f else 180f
     if (src.isNotBlank()) {
       MetadataExtractor.parseLyricsLines(
@@ -396,13 +421,15 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         trackTitle = track.title,
         trackArtist = track.artist
       )
+    } else if (onlineResult?.isAutoSearching == true) {
+      emptyList()
     } else {
       MetadataExtractor.parseLyricsLines(
         listOf(
           "both: ♪ ${track.title} — ${track.artist}",
-          "v1: No embedded or .LRC lyrics found yet",
-          "v2: Tap ••• at top right to edit or paste lyrics",
-          "both: Supports Duet tags (v1:, v2:, both:) & Karaoke wipe",
+          "v1: No embedded or online lyrics found yet",
+          "v2: Tap Choose lyrics provider below or ••• to edit",
+          "both: Supports word-by-word Enhanced LRC & Duet karaoke wipe",
           "v1: Tap any lyric line to jump straight to that moment"
         ).joinToString("\n"),
         durSec
@@ -410,6 +437,57 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
   }.flowOn(Dispatchers.Default)
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val activeTrackLyricsMeta: StateFlow<ActiveLyricsSourceMeta> = combine(
+    currentTrack,
+    customLyrics,
+    cachedLrc,
+    midiSyncedLyrics,
+    onlineLyricsRepository.states
+  ) { track, customMap, lrcMap, midiLrcMap, onlineMap ->
+    if (track == null) return@combine ActiveLyricsSourceMeta()
+    val baseKey = track.fileName.substringBeforeLast('.').lowercase()
+    val onlineState = onlineMap[track.signature]
+    when {
+      !customMap[track.signature].isNullOrBlank() -> ActiveLyricsSourceMeta(
+        sourceLabel = "Custom Lyrics",
+        isSynced = true,
+        trackOnlineState = onlineState
+      )
+      !lrcMap[baseKey].isNullOrBlank() -> ActiveLyricsSourceMeta(
+        sourceLabel = "Local .LRC",
+        isSynced = true,
+        trackOnlineState = onlineState
+      )
+      track.rawLyrics.isNotBlank() -> ActiveLyricsSourceMeta(
+        sourceLabel = "Embedded Lyrics",
+        isSynced = true,
+        trackOnlineState = onlineState
+      )
+      !midiLrcMap[track.signature].isNullOrBlank() -> ActiveLyricsSourceMeta(
+        sourceLabel = "MIDI Karaoke",
+        isSynced = true,
+        trackOnlineState = onlineState
+      )
+      onlineState?.activeLyrics != null -> {
+        val activeLrc = onlineState.activeLyrics!!
+        ActiveLyricsSourceMeta(
+          sourceLabel = onlineState.activeProvider?.displayName ?: "Online Sync",
+          activeProvider = onlineState.activeProvider,
+          isSynced = activeLrc.isSynced,
+          isWordSynced = activeLrc.isWordSynced,
+          isAutoSearching = onlineState.isAutoSearching,
+          trackOnlineState = onlineState
+        )
+      }
+      else -> ActiveLyricsSourceMeta(
+        sourceLabel = if (onlineState?.isAutoSearching == true) "Syncing lyrics..." else "Choose lyrics provider",
+        isAutoSearching = onlineState?.isAutoSearching == true,
+        isFallbackHint = onlineState?.isAutoSearching != true,
+        trackOnlineState = onlineState
+      )
+    }
+  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ActiveLyricsSourceMeta())
 
   private var isAppInForeground = false
   private var latestAutoScanEnabled = AppSettings().mediaStoreAutoScanEnabled
@@ -434,6 +512,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
   init {
     InnerTubeClient.init(application)
+    YouTubeStreamPrewarmer.init(application)
     _isYouTubeSignedIn.value = InnerTubeClient.isSignedIn()
     bitPerfectCoordinator.initialize()
     playerController.connect()
@@ -449,6 +528,11 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         if (!hasPendingSettingsSave) {
           _appSettings.value = stored
         }
+      }
+    }
+    viewModelScope.launch {
+      appSettings.map { it.ytAudioQuality }.distinctUntilChanged().collect { quality ->
+        YouTubeStreamPrewarmer.setQuality(quality)
       }
     }
     viewModelScope.launch {
@@ -481,6 +565,17 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         midiMap to trackList
       }.collect { (midiMap, trackList) ->
         playerController.updateMidiAttachments(midiMap, trackList)
+      }
+    }
+    viewModelScope.launch {
+      combine(currentTrack, upNextTracks) { cur, upNext ->
+        cur to upNext
+      }.distinctUntilChanged().collect { (cur, upNext) ->
+        onlineLyricsRepository.prefetchForQueue(
+          currentTrack = cur,
+          upNextTracks = upNext,
+          hasLocalLyricsFor = ::hasBuiltInOrCustomLyrics
+        )
       }
     }
     viewModelScope.launch {
@@ -641,7 +736,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             _uiState.update { it.copy(showQuickTutorialModal = true) }
           }
           if (updated.autoSyncOnStart && needsAutoSync) {
-            delay(2800L)
+            delay(600L)
             syncLibrary(silentIfEmpty = true, force = false)
           }
         } else {
@@ -649,12 +744,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             _uiState.update { it.copy(showWelcomeSyncModal = true) }
           }
           if (s.autoSyncOnStart && needsAutoSync && repository.hasLinkedFolders()) {
-            delay(2800L)
+            delay(600L)
             syncLibrary(silentIfEmpty = true, force = false)
           }
         }
       } else if (s.autoSyncOnStart && needsAutoSync) {
-        delay(2800L)
+        delay(600L)
         syncLibrary(silentIfEmpty = true, force = false)
       }
     }
@@ -1014,6 +1109,25 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   fun openEditTrackModal(track: Track?) { _uiState.update { it.copy(editingTrack = track) } }
   fun openLyricsEditor(track: Track?) { _uiState.update { it.copy(lyricsEditorTrack = track) } }
   fun openPlaylistPicker(track: Track?) { _uiState.update { it.copy(playlistPickerTrack = track) } }
+  fun setShowLyricsProviderModal(show: Boolean) { _uiState.update { it.copy(showLyricsProviderModal = show) } }
+
+  fun selectOrFetchLyricsProvider(provider: LyricsProvider) {
+    val track = currentTrack.value ?: return
+    onlineLyricsRepository.selectOrFetchProvider(track, provider)
+  }
+
+  fun refreshOnlineLyricsForCurrentTrack() {
+    val track = currentTrack.value ?: return
+    onlineLyricsRepository.ensureAutoLyrics(track, forceRefresh = true)
+  }
+
+  private fun hasBuiltInOrCustomLyrics(track: Track): Boolean {
+    val baseKey = track.fileName.substringBeforeLast('.').lowercase()
+    return !customLyrics.value[track.signature].isNullOrBlank() ||
+      !cachedLrc.value[baseKey].isNullOrBlank() ||
+      track.rawLyrics.isNotBlank() ||
+      !midiSyncedLyrics.value[track.signature].isNullOrBlank()
+  }
 
   fun showToast(msg: String) {
     _uiState.update { it.copy(toastMessage = msg) }
@@ -1749,12 +1863,18 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
           importLabel = "Scanning linked folder…"
         )
       }
+      var lastProgressUiAt = 0L
       val res = repository.linkFolderAndSync(treeUri, current.pruneDeletedOnSync) { done, total ->
-        _uiState.update { it.copy(importDone = done, importTotal = total.coerceAtLeast(1), importLabel = "Syncing $done / $total") }
+        val nowMs = System.currentTimeMillis()
+        if (done == total || nowMs - lastProgressUiAt >= 100L) {
+          lastProgressUiAt = nowMs
+          _uiState.update { it.copy(importDone = done, importTotal = total.coerceAtLeast(1), importLabel = "Syncing $done / $total") }
+        }
       }
       _uiState.update { it.copy(isRefreshing = false, isImporting = false) }
       updateSyncStats(res.added, res.removed)
       showToast("Synced: +${res.added} added, ${res.updated} updated, -${res.removed} removed")
+      scheduleBackgroundEnrichment(res.pendingEnrichmentIds, current.skipShortClipsUnder15s)
     }
   }
 
@@ -1836,19 +1956,24 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
         var mediaRes = SyncResult(0, 0, 0)
         if (canScanMediaStore) {
+          var lastProgressUiAt = 0L
           mediaRes = repository.syncMediaStoreAudio(
             skipShortClipsUnder15s = s.skipShortClipsUnder15s,
             pruneMissing = s.pruneDeletedOnSync,
             excludedFolderPaths = s.excludedFolderPaths
           ) { done, total ->
             if (!silentIfEmpty) {
-              _uiState.update {
-                it.copy(
-                  isImporting = true,
-                  importDone = done,
-                  importTotal = total.coerceAtLeast(1),
-                  importLabel = "Scanning device audio $done / $total"
-                )
+              val nowMs = System.currentTimeMillis()
+              if (done == total || nowMs - lastProgressUiAt >= 100L) {
+                lastProgressUiAt = nowMs
+                _uiState.update {
+                  it.copy(
+                    isImporting = true,
+                    importDone = done,
+                    importTotal = total.coerceAtLeast(1),
+                    importLabel = "Scanning device audio $done / $total"
+                  )
+                }
               }
             }
           }
@@ -1856,15 +1981,20 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
         var folderRes = SyncResult(0, 0, 0)
         if (hasFolders) {
+          var lastFolderProgressUiAt = 0L
           folderRes = repository.syncAllLinkedFolders(s.pruneDeletedOnSync) { done, total ->
             if (!silentIfEmpty) {
-              _uiState.update {
-                it.copy(
-                  isImporting = true,
-                  importDone = done,
-                  importTotal = total.coerceAtLeast(1),
-                  importLabel = "Syncing folders $done / $total"
-                )
+              val nowMs = System.currentTimeMillis()
+              if (done == total || nowMs - lastFolderProgressUiAt >= 100L) {
+                lastFolderProgressUiAt = nowMs
+                _uiState.update {
+                  it.copy(
+                    isImporting = true,
+                    importDone = done,
+                    importTotal = total.coerceAtLeast(1),
+                    importLabel = "Syncing folders $done / $total"
+                  )
+                }
               }
             }
           }
@@ -1896,6 +2026,32 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             }
           )
         }
+
+        val pendingIds = mediaRes.pendingEnrichmentIds + folderRes.pendingEnrichmentIds
+        scheduleBackgroundEnrichment(pendingIds, s.skipShortClipsUnder15s)
+      }
+    }
+  }
+
+  private fun scheduleBackgroundEnrichment(
+    trackIds: List<String>,
+    skipShortClipsUnder15s: Boolean
+  ) {
+    if (trackIds.isEmpty()) return
+    val snapshot = synchronized(pendingEnrichmentLock) {
+      pendingEnrichmentQueue.addAll(trackIds)
+      pendingEnrichmentQueue.toList()
+    }
+    backgroundEnrichmentJob?.cancel()
+    backgroundEnrichmentJob = viewModelScope.launch(Dispatchers.IO) {
+      runCatching {
+        repository.enrichTracksInBackground(
+          trackIds = snapshot,
+          skipShortClipsUnder15s = skipShortClipsUnder15s
+        )
+      }
+      synchronized(pendingEnrichmentLock) {
+        pendingEnrichmentQueue.removeAll(snapshot.toSet())
       }
     }
   }
@@ -2289,10 +2445,13 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     return customLyrics.value[track.signature]
       ?: cachedLrc.value[baseKey]
       ?: track.rawLyrics.takeIf { it.isNotBlank() }
-      ?: midiSyncedLyrics.value[track.signature].orEmpty()
+      ?: midiSyncedLyrics.value[track.signature]
+      ?: onlineLyricsRepository.getStateSnapshot(track.signature)?.activeLyrics?.rawLrc
+      ?: ""
   }
 
   override fun onCleared() {
+    backgroundEnrichmentJob?.cancel()
     flushPendingSettingsSaves()
     voiceCoordinator.release()
     mediaObserverMonitor.stop()

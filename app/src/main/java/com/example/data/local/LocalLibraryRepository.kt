@@ -21,11 +21,14 @@ import com.example.model.Playlist
 import com.example.model.Track
 import com.example.player.midi.MidiParser
 import com.example.player.midi.SoundFontBank
+import com.example.ui.components.MEDIASTORE_THUMB_PREFIX
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -33,7 +36,8 @@ import java.util.UUID
 data class SyncResult(
   val added: Int,
   val updated: Int,
-  val removed: Int
+  val removed: Int,
+  val pendingEnrichmentIds: List<String> = emptyList()
 )
 
 data class FolderRemovalResult(
@@ -124,7 +128,17 @@ class LocalLibraryRepository(
       val parent = normalized.substringBeforeLast('/', "").trim('/')
       return parent
     }
+
+    fun buildMediaStoreThumbToken(mediaId: Long, albumId: Long): String? =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || albumId > 0L) {
+        "$MEDIASTORE_THUMB_PREFIX$mediaId/$albumId"
+      } else {
+        null
+      }
   }
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  private val enrichmentDispatcher = Dispatchers.IO.limitedParallelism(2)
 
   val tracksFlow: Flow<List<Track>> = dao.observeTracks().map { list ->
     list.map { it.toDomain() }
@@ -398,9 +412,11 @@ class LocalLibraryRepository(
 
       val seenFileNames = mutableSetOf<String>()
       val toUpsert = mutableListOf<TrackEntity>()
+      val pendingEnrichmentIds = mutableListOf<String>()
       var addedCount = 0
       var updatedCount = 0
       val baseTs = System.currentTimeMillis()
+      val totalDiscovered = discoveredAudio.size.coerceAtLeast(1)
 
       discoveredAudio.forEachIndexed { idx, item ->
         val doc = item.doc
@@ -414,23 +430,15 @@ class LocalLibraryRepository(
 
         if (existing != null) {
           if (existing.fileSize > 0L && size > 0L && existing.fileSize != size) {
-            val meta = MetadataExtractor.extractAudioMetadata(context, doc.uri, fileName, existing.artworkPath)
             toUpsert.add(
               existing.copy(
                 uriString = doc.uri.toString(),
-                title = meta.title,
-                artist = meta.artist,
-                album = meta.album,
-                genre = meta.genre,
-                durationMs = if (meta.durationMs > 0) meta.durationMs else existing.durationMs,
-                artworkPath = meta.artworkPath ?: existing.artworkPath,
-                rawLyrics = meta.rawLyrics.ifBlank { existing.rawLyrics },
                 fileSize = size,
                 folderId = folderId,
                 folderPath = folderPath
               )
             )
-            persistEmbeddedMidiIfMissing(existing.signature, meta)
+            pendingEnrichmentIds.add(existing.id)
             updatedCount++
           } else if (existing.uriString != doc.uri.toString() || existing.folderPath != folderPath) {
             toUpsert.add(
@@ -442,37 +450,38 @@ class LocalLibraryRepository(
             )
           }
         } else {
-          val meta = MetadataExtractor.extractAudioMetadata(context, doc.uri, fileName)
-          val sig = buildSignature(meta.title, meta.artist, fileName)
+          val (fallbackTitle, fallbackArtist) = MetadataExtractor.parseFilenameMetadata(fileName)
+          val sig = buildSignature(fallbackTitle, fallbackArtist, fileName)
           if (!existingSignatures.contains(sig)) {
             existingSignatures.add(sig)
+            val newId = "trk_${baseTs + idx}_${UUID.randomUUID().toString().take(5)}"
             toUpsert.add(
               TrackEntity(
-                id = "trk_${baseTs + idx}_${UUID.randomUUID().toString().take(5)}",
+                id = newId,
                 signature = sig,
                 uriString = doc.uri.toString(),
                 fileName = fileName,
-                title = meta.title,
-                artist = meta.artist,
-                album = meta.album,
-                genre = meta.genre,
-                durationMs = meta.durationMs,
-                artworkPath = meta.artworkPath,
-                rawLyrics = meta.rawLyrics,
+                title = fallbackTitle,
+                artist = fallbackArtist,
+                album = folderPath.substringAfterLast('/').ifBlank { "Single / Unknown Album" },
+                genre = "Unclassified",
+                durationMs = 0L,
+                artworkPath = null,
+                rawLyrics = "",
                 addedAt = baseTs + idx,
                 fileSize = size,
                 folderId = folderId,
                 folderPath = folderPath
               )
             )
-            persistEmbeddedMidiIfMissing(sig, meta)
+            pendingEnrichmentIds.add(newId)
             addedCount++
           }
         }
-        onProgress(idx + 1, discoveredAudio.size)
       }
 
-      if (toUpsert.isNotEmpty()) dao.upsertTracks(toUpsert)
+      upsertTracksChunked(toUpsert)
+      onProgress(totalDiscovered, totalDiscovered)
 
       var removedCount = 0
       if (pruneMissing && discoveredAudio.isNotEmpty()) {
@@ -489,7 +498,12 @@ class LocalLibraryRepository(
         }
       }
 
-      SyncResult(added = addedCount, updated = updatedCount, removed = removedCount)
+      SyncResult(
+        added = addedCount,
+        updated = updatedCount,
+        removed = removedCount,
+        pendingEnrichmentIds = pendingEnrichmentIds
+      )
     }
 
   suspend fun hasLinkedFolders(): Boolean = withContext(Dispatchers.IO) {
@@ -615,14 +629,17 @@ class LocalLibraryRepository(
 
     val seenMediaStoreFileNames = mutableSetOf<String>()
     val toUpsert = mutableListOf<TrackEntity>()
+    val pendingEnrichmentIds = mutableListOf<String>()
     var addedCount = 0
     var updatedCount = 0
     val baseTs = System.currentTimeMillis()
+    val totalCandidates = candidates.size.coerceAtLeast(1)
 
     candidates.forEachIndexed { idx, candidate ->
       val fnLower = candidate.fileName.lowercase()
       val existing = existingByFileName[fnLower]
       val uriStr = candidate.uri.toString()
+      val lazyThumb = buildMediaStoreThumbToken(candidate.id, candidate.albumId)
 
       if (existing != null) {
         if (existing.folderId == MEDIASTORE_SOURCE_ID) {
@@ -633,23 +650,14 @@ class LocalLibraryRepository(
           val changed = (existing.fileSize > 0L && candidate.size > 0L && existing.fileSize != candidate.size) ||
             existing.uriString != uriStr
           if (changed) {
-            val meta = MetadataExtractor.extractAudioMetadata(context, candidate.uri, candidate.fileName, existing.artworkPath)
-            val finalDur = if (meta.durationMs > 0L) meta.durationMs else candidate.durationMs
-            val cleanBase = candidate.fileName.substringBeforeLast('.')
-            val title = if (meta.title == cleanBase && candidate.title.isNotBlank()) candidate.title else meta.title
-            val artist = if (meta.artist == "Unknown Artist" && candidate.artist.isNotBlank() && candidate.artist != "<unknown>") {
-              candidate.artist
-            } else {
-              meta.artist
-            }
-            val album = if (meta.album == "Single / Unknown Album" && candidate.album.isNotBlank() && candidate.album != "<unknown>") {
-              candidate.album
-            } else {
-              meta.album
-            }
-            val art = meta.artworkPath
-              ?: existing.artworkPath
-              ?: MetadataExtractor.extractMediaStoreAlbumArt(context, candidate.uri, candidate.albumId)
+            val (fallbackTitle, fallbackArtist) = MetadataExtractor.parseFilenameMetadata(candidate.fileName)
+            val title = candidate.title.takeIf { it.isNotBlank() && !it.equals("<unknown>", true) }
+              ?: existing.title.ifBlank { fallbackTitle }
+            val artist = candidate.artist.takeIf { it.isNotBlank() && !it.equals("<unknown>", true) }
+              ?: existing.artist.ifBlank { fallbackArtist }
+            val album = candidate.album.takeIf { it.isNotBlank() && !it.equals("<unknown>", true) }
+              ?: existing.album.ifBlank { "Single / Unknown Album" }
+            val art = existing.artworkPath?.takeIf { it.isNotBlank() } ?: lazyThumb
 
             toUpsert.add(
               existing.copy(
@@ -657,72 +665,77 @@ class LocalLibraryRepository(
                 title = title,
                 artist = artist,
                 album = album,
-                genre = meta.genre,
-                durationMs = if (finalDur > 0L) finalDur else existing.durationMs,
+                durationMs = if (candidate.durationMs > 0L) candidate.durationMs else existing.durationMs,
                 artworkPath = art,
-                rawLyrics = meta.rawLyrics.ifBlank { existing.rawLyrics },
                 fileSize = candidate.size,
                 folderPath = candidate.folderPath.ifBlank { existing.folderPath }
               )
             )
-            persistEmbeddedMidiIfMissing(existing.signature, meta)
+            pendingEnrichmentIds.add(existing.id)
             updatedCount++
-          } else if (existing.folderPath.isBlank() && candidate.folderPath.isNotBlank()) {
-            toUpsert.add(existing.copy(folderPath = candidate.folderPath))
+          } else {
+            val needFolder = existing.folderPath.isBlank() && candidate.folderPath.isNotBlank()
+            val needThumb = existing.artworkPath.isNullOrBlank() && lazyThumb != null
+            if (needFolder || needThumb) {
+              toUpsert.add(
+                existing.copy(
+                  folderPath = if (needFolder) candidate.folderPath else existing.folderPath,
+                  artworkPath = if (needThumb) lazyThumb else existing.artworkPath
+                )
+              )
+            }
           }
         }
         // If owned by SAF linked folder or manual import, leave ownership untouched to prevent duplicates.
       } else {
-        val meta = MetadataExtractor.extractAudioMetadata(context, candidate.uri, candidate.fileName)
-        val finalDur = if (meta.durationMs > 0L) meta.durationMs else candidate.durationMs
-        if (shouldIncludeAudioDuration(finalDur, skipShortClipsUnder15s)) {
-          val cleanBase = candidate.fileName.substringBeforeLast('.')
-          val title = if (meta.title == cleanBase && candidate.title.isNotBlank()) candidate.title else meta.title
-          val artist = if (meta.artist == "Unknown Artist" && candidate.artist.isNotBlank() && candidate.artist != "<unknown>") {
-            candidate.artist
-          } else {
-            meta.artist
-          }
-          val album = if (meta.album == "Single / Unknown Album" && candidate.album.isNotBlank() && candidate.album != "<unknown>") {
-            candidate.album
-          } else {
-            meta.album
-          }
+        val isDefinitelyShort = candidate.durationMs in 1L until MIN_AUTO_SCAN_DURATION_MS
+        val isLikelyTinyClip = candidate.durationMs == 0L && skipShortClipsUnder15s && candidate.size in 1L until 96_000L
+        val includeInInstantPhase = when {
+          !skipShortClipsUnder15s -> true
+          candidate.durationMs >= MIN_AUTO_SCAN_DURATION_MS -> true
+          isDefinitelyShort || isLikelyTinyClip -> false
+          else -> true // 0ms duration >= 96KB: show instantly and verify exact duration in Phase 2
+        }
+        if (includeInInstantPhase) {
+          val (fallbackTitle, fallbackArtist) = MetadataExtractor.parseFilenameMetadata(candidate.fileName)
+          val title = candidate.title.takeIf { it.isNotBlank() && !it.equals("<unknown>", true) } ?: fallbackTitle
+          val artist = candidate.artist.takeIf { it.isNotBlank() && !it.equals("<unknown>", true) } ?: fallbackArtist
+          val album = candidate.album.takeIf { it.isNotBlank() && !it.equals("<unknown>", true) } ?: "Single / Unknown Album"
           val sig = buildSignature(title, artist, candidate.fileName)
           if (!existingSignatures.contains(sig)) {
             existingSignatures.add(sig)
             seenMediaStoreFileNames.add(fnLower)
-            val art = meta.artworkPath
-              ?: MetadataExtractor.extractMediaStoreAlbumArt(context, candidate.uri, candidate.albumId)
+            val newId = "trk_${baseTs + idx}_${UUID.randomUUID().toString().take(5)}"
 
             toUpsert.add(
               TrackEntity(
-                id = "trk_${baseTs + idx}_${UUID.randomUUID().toString().take(5)}",
+                id = newId,
                 signature = sig,
                 uriString = uriStr,
                 fileName = candidate.fileName,
                 title = title,
                 artist = artist,
                 album = album,
-                genre = meta.genre,
-                durationMs = finalDur,
-                artworkPath = art,
-                rawLyrics = meta.rawLyrics,
+                genre = "Unclassified",
+                durationMs = candidate.durationMs,
+                artworkPath = lazyThumb,
+                rawLyrics = "",
                 addedAt = baseTs + idx,
                 fileSize = candidate.size,
                 folderId = MEDIASTORE_SOURCE_ID,
                 folderPath = candidate.folderPath
               )
             )
-            persistEmbeddedMidiIfMissing(sig, meta)
+            pendingEnrichmentIds.add(newId)
             addedCount++
           }
         }
       }
-      onProgress(idx + 1, candidates.size.coerceAtLeast(1))
     }
 
-    if (toUpsert.isNotEmpty()) dao.upsertTracks(toUpsert)
+    // Single fast chunked Room commit makes the entire library immediately playable in ~100ms
+    upsertTracksChunked(toUpsert)
+    onProgress(totalCandidates, totalCandidates)
 
     var removedCount = 0
     if (!musicFolderOnly && pruneMissing && queriedTotalRows > 0) {
@@ -735,7 +748,115 @@ class LocalLibraryRepository(
       }
     }
 
-    SyncResult(added = addedCount, updated = updatedCount, removed = removedCount)
+    SyncResult(
+      added = addedCount,
+      updated = updatedCount,
+      removed = removedCount,
+      pendingEnrichmentIds = pendingEnrichmentIds
+    )
+  }
+
+  private suspend fun upsertTracksChunked(tracks: List<TrackEntity>, chunkSize: Int = 250) {
+    if (tracks.isEmpty()) return
+    if (tracks.size <= chunkSize) {
+      dao.upsertTracks(tracks)
+      return
+    }
+    tracks.chunked(chunkSize).forEach { chunk ->
+      dao.upsertTracks(chunk)
+    }
+  }
+
+  /**
+   * Silent Phase 2 background enrichment: extracts genres, embedded lyrics/MIDI, missing durations,
+   * and SAF artworks in throttled Room batches so UI scrolling remains zero-lag.
+   */
+  suspend fun enrichTracksInBackground(
+    trackIds: List<String>,
+    skipShortClipsUnder15s: Boolean
+  ) = withContext(enrichmentDispatcher) {
+    if (trackIds.isEmpty()) return@withContext
+    val targetIds = trackIds.toSet()
+    val allById = dao.getAllTracksOnce().associateBy { it.id }
+    val pendingTracks = trackIds.mapNotNull { id ->
+      val entity = allById[id] ?: return@mapNotNull null
+      val needsSafMeta = entity.folderId != MEDIASTORE_SOURCE_ID && (entity.artworkPath.isNullOrBlank() || entity.durationMs <= 0L)
+      val needsGenreOrExtras = entity.genre == "Unclassified" || entity.durationMs <= 0L
+      if (id in targetIds && (needsSafMeta || needsGenreOrExtras)) entity else null
+    }
+    if (pendingTracks.isEmpty()) return@withContext
+
+    val updatedBatch = ArrayList<TrackEntity>(32)
+    val shortClipIdsToPrune = ArrayList<String>()
+
+    for (track in pendingTracks) {
+      yield()
+      val uri = runCatching { Uri.parse(track.uriString) }.getOrNull() ?: continue
+      val needsPictureExtraction = track.artworkPath.isNullOrBlank()
+      val meta = runCatching {
+        MetadataExtractor.extractAudioMetadata(
+          context = context,
+          uri = uri,
+          fileName = track.fileName,
+          existingArtworkPath = track.artworkPath,
+          extractPicture = needsPictureExtraction
+        )
+      }.getOrNull() ?: continue
+
+      val finalDur = if (meta.durationMs > 0L) meta.durationMs else track.durationMs
+      if (skipShortClipsUnder15s &&
+        track.folderId == MEDIASTORE_SOURCE_ID &&
+        track.durationMs == 0L &&
+        finalDur in 1L until MIN_AUTO_SCAN_DURATION_MS
+      ) {
+        shortClipIdsToPrune.add(track.id)
+        continue
+      }
+
+      val cleanBase = track.fileName.substringBeforeLast('.')
+      val resolvedTitle = if (track.title == cleanBase && meta.title != cleanBase) meta.title else track.title
+      val resolvedArtist = if (track.artist == "Unknown Artist" && meta.artist != "Unknown Artist") meta.artist else track.artist
+      val resolvedAlbum = if (track.album == "Single / Unknown Album" && meta.album != "Single / Unknown Album") meta.album else track.album
+      val resolvedGenre = if (track.genre == "Unclassified" && meta.genre != "Unclassified") meta.genre else track.genre
+      val resolvedLyrics = meta.rawLyrics.ifBlank { track.rawLyrics }
+      val resolvedArt = meta.artworkPath?.takeIf { it.isNotBlank() } ?: track.artworkPath
+
+      persistEmbeddedMidiIfMissing(track.signature, meta)
+
+      val changed = resolvedTitle != track.title ||
+        resolvedArtist != track.artist ||
+        resolvedAlbum != track.album ||
+        resolvedGenre != track.genre ||
+        finalDur != track.durationMs ||
+        resolvedLyrics != track.rawLyrics ||
+        resolvedArt != track.artworkPath
+
+      if (changed) {
+        updatedBatch.add(
+          track.copy(
+            title = resolvedTitle,
+            artist = resolvedArtist,
+            album = resolvedAlbum,
+            genre = resolvedGenre,
+            durationMs = finalDur,
+            artworkPath = resolvedArt,
+            rawLyrics = resolvedLyrics
+          )
+        )
+      }
+
+      if (updatedBatch.size >= 36) {
+        dao.upsertTracks(updatedBatch.toList())
+        updatedBatch.clear()
+      }
+    }
+
+    if (updatedBatch.isNotEmpty()) {
+      dao.upsertTracks(updatedBatch.toList())
+    }
+    if (shortClipIdsToPrune.isNotEmpty()) {
+      dao.deleteTracksByIds(shortClipIdsToPrune)
+    }
   }
 
   private fun collectDocumentFilesRecursive(
@@ -1392,19 +1513,22 @@ class LocalLibraryRepository(
     artist: String,
     album: String,
     durationMs: Long,
-    file: File,
-    artworkPath: String?
+    uriString: String,
+    fileName: String,
+    fileSize: Long,
+    artworkPath: String?,
+    folderPath: String = "Music/artSie/music"
   ): Track = withContext(Dispatchers.IO) {
-    val cleanTitle = title.ifBlank { file.nameWithoutExtension }
+    val cleanTitle = title.ifBlank { fileName.substringBeforeLast('.') }
     val cleanArtist = artist.ifBlank { "YouTube Music" }
-    val cleanAlbum = album.ifBlank { "YouTube Downloads" }
-    val sig = buildSignature(cleanTitle, cleanArtist, file.name)
+    val cleanAlbum = album.ifBlank { "artSie Music" }
+    val sig = buildSignature(cleanTitle, cleanArtist, fileName)
     val now = System.currentTimeMillis()
     val entity = TrackEntity(
       id = "ytdl_$videoId",
       signature = sig,
-      uriString = Uri.fromFile(file).toString(),
-      fileName = file.name,
+      uriString = uriString,
+      fileName = fileName,
       title = cleanTitle,
       artist = cleanArtist,
       album = cleanAlbum,
@@ -1413,9 +1537,9 @@ class LocalLibraryRepository(
       artworkPath = artworkPath,
       rawLyrics = "",
       addedAt = now,
-      fileSize = file.length(),
+      fileSize = fileSize.coerceAtLeast(0L),
       folderId = null,
-      folderPath = "YouTube Downloads"
+      folderPath = folderPath
     )
     dao.upsertTracks(listOf(entity))
     entity.toDomain()

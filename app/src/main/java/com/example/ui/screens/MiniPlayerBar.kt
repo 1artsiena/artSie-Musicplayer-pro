@@ -54,6 +54,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -63,6 +64,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.Track
@@ -88,6 +90,9 @@ fun MiniPlayerBar(
   onTogglePlayPause: () -> Unit,
   onNext: () -> Unit,
   onEmptyLibraryAction: () -> Unit = {},
+  shape: Shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+  shadowElevation: Dp = 0.dp,
+  applyNavigationBarsPadding: Boolean = true,
   modifier: Modifier = Modifier
 ) {
   val palette = LocalPlayerPalette.current
@@ -131,10 +136,10 @@ fun MiniPlayerBar(
   }
 
   Surface(
-    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+    shape = shape,
     color = palette.glassCardSurface,
     border = BorderStroke(1.dp, animatedBorderColor),
-    shadowElevation = 0.dp,
+    shadowElevation = shadowElevation,
     modifier = modifier
       .fillMaxWidth()
       .pointerInput(Unit) {
@@ -194,7 +199,7 @@ fun MiniPlayerBar(
             )
           }
         }
-        .navigationBarsPadding()
+        .then(if (applyNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
     ) {
       // Hairline live progress bar along the top edge (draw-phase only, zero recomposition)
       val progressBrush = remember(palette.accent, palette.teal) {

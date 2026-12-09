@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -167,7 +168,7 @@ fun YouTubeHubModal(
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "YouTube Music",
+              text = "YT music beta",
               fontSize = 18.sp,
               fontWeight = FontWeight.ExtraBold,
               color = palette.text
@@ -510,18 +511,31 @@ fun YouTubeHubModal(
           }
           }
           if (currentTrack != null) {
-            MiniPlayerBar(
-              currentTrack = currentTrack,
-              hasTracks = true,
-              playbackState = playbackState,
-              positionMsProvider = positionMsProvider,
-              onExpandFullScreen = {
-                onDismiss()
-                onOpenFullPlayer()
-              },
-              onTogglePlayPause = onTogglePlayPause,
-              onNext = onNextTrack
-            )
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(
+                  WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                )
+                .imePadding()
+                .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 24.dp)
+            ) {
+              MiniPlayerBar(
+                currentTrack = currentTrack,
+                hasTracks = true,
+                playbackState = playbackState,
+                positionMsProvider = positionMsProvider,
+                shape = RoundedCornerShape(20.dp),
+                shadowElevation = 6.dp,
+                applyNavigationBarsPadding = false,
+                onExpandFullScreen = {
+                  onDismiss()
+                  onOpenFullPlayer()
+                },
+                onTogglePlayPause = onTogglePlayPause,
+                onNext = onNextTrack
+              )
+            }
           } else {
             Spacer(
               modifier = Modifier.windowInsetsPadding(
@@ -597,7 +611,7 @@ private fun YouTubeDownloadsPane(
             color = palette.text
           )
           Text(
-            text = "Saved songs appear in Songs & Folders → YouTube Downloads",
+            text = "Saved songs appear in Music/artSie/music & Songs & Folders",
             fontSize = 11.sp,
             color = palette.muted
           )

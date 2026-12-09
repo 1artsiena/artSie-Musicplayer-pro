@@ -1,9 +1,12 @@
 package com.example.data.youtube
 
+import android.content.ContentValues
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import com.example.data.local.LocalLibraryRepository
 import com.example.model.Track
 import com.example.model.YouTubeAudioQuality
@@ -20,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -36,10 +40,31 @@ class YouTubeDownloadManager(
   private val _tasks = MutableStateFlow<Map<String, YouTubeDownloadTask>>(emptyMap())
   val tasks: StateFlow<Map<String, YouTubeDownloadTask>> = _tasks.asStateFlow()
 
+  private data class PublishedAudioTarget(
+    val uriString: String,
+    val displayPath: String,
+    val folderPath: String,
+    val fileSize: Long
+  )
+
   fun getDownloadsDirectory(): File {
-    val base = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir
-    return File(base, "YouTube").apply { if (!exists()) mkdirs() }
+    @Suppress("DEPRECATION")
+    val publicMusic = runCatching {
+      Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+    }.getOrNull()
+    if (publicMusic != null) {
+      val artSieMusic = File(publicMusic, "artSie/music")
+      val created = artSieMusic.exists() || artSieMusic.mkdirs()
+      if (created && artSieMusic.canWrite()) {
+        return artSieMusic
+      }
+    }
+    val appMusic = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir
+    return File(appMusic, "artSie/music").apply { if (!exists()) mkdirs() }
   }
+
+  private fun getStagingDirectory(): File =
+    File(context.cacheDir, "yt_dl_staging").apply { if (!exists()) mkdirs() }
 
   fun enqueueDownload(item: YouTubeTrackItem, quality: YouTubeAudioQuality) {
     val current = _tasks.value[item.videoId]
@@ -94,11 +119,11 @@ class YouTubeDownloadManager(
       return
     }
 
-    val dir = getDownloadsDirectory()
     val safeStem = sanitizeFileStem(item.title.ifBlank { item.videoId })
     val fileName = "${safeStem}_${item.videoId}.${resolved.fileExtension}"
-    val finalFile = File(dir, fileName)
-    val partFile = File(dir, "$fileName.part")
+    val partFile = File(getStagingDirectory(), "$fileName.part")
+    runCatching { if (partFile.exists()) partFile.delete() }
+
     val formatLabel = if (resolved.bitrateBps > 0) {
       "${resolved.codecLabel} ${resolved.bitrateBps / 1000}k"
     } else {
@@ -164,40 +189,141 @@ class YouTubeDownloadManager(
       return
     }
 
-    if (finalFile.exists()) {
-      runCatching { finalFile.delete() }
-    }
-    if (!partFile.renameTo(finalFile)) {
-      partFile.copyTo(finalFile, overwrite = true)
-      runCatching { partFile.delete() }
+    val measuredDurationMs = extractDurationMs(partFile).takeIf { it > 0L }
+      ?: resolved.approxDurationMs.takeIf { it > 0L }
+      ?: item.durationMs
+
+    val published = publishToArtSieMusicFolder(
+      stagedFile = partFile,
+      fileName = fileName,
+      title = item.title,
+      artist = item.artist,
+      album = item.album.ifBlank { "artSie Music" },
+      mimeType = resolveAudioMimeType(resolved.mimeType, resolved.fileExtension),
+      durationMs = measuredDurationMs
+    )
+    runCatching { partFile.delete() }
+
+    if (published == null) {
+      updateTask(item.videoId) {
+        it.copy(status = YouTubeDownloadStatus.FAILED, errorMessage = "Could not save to artSie/music folder")
+      }
+      return
     }
 
     val localArtPath = downloadThumbnailToInternal(item.videoId, item.thumbnailUrl)
-    val measuredDurationMs = extractDurationMs(finalFile).takeIf { it > 0L }
-      ?: resolved.approxDurationMs.takeIf { it > 0L }
-      ?: item.durationMs
 
     val importedTrack = repository.upsertDownloadedYouTubeTrack(
       videoId = item.videoId,
       title = item.title,
       artist = item.artist,
-      album = item.album.ifBlank { "YouTube Downloads" },
+      album = item.album.ifBlank { "artSie Music" },
       durationMs = measuredDurationMs,
-      file = finalFile,
-      artworkPath = localArtPath
+      uriString = published.uriString,
+      fileName = fileName,
+      fileSize = published.fileSize,
+      artworkPath = localArtPath,
+      folderPath = published.folderPath
     )
 
     updateTask(item.videoId) {
       it.copy(
         status = YouTubeDownloadStatus.COMPLETED,
         progressFraction = 1f,
-        bytesDownloaded = finalFile.length(),
-        totalBytes = finalFile.length(),
-        savedFilePath = finalFile.absolutePath
+        bytesDownloaded = published.fileSize,
+        totalBytes = published.fileSize,
+        savedFilePath = published.displayPath
       )
     }
 
     onTrackImported(importedTrack)
+  }
+
+  private fun publishToArtSieMusicFolder(
+    stagedFile: File,
+    fileName: String,
+    title: String,
+    artist: String,
+    album: String,
+    mimeType: String,
+    durationMs: Long
+  ): PublishedAudioTarget? {
+    val fileSize = stagedFile.length().coerceAtLeast(0L)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val relativeFolder = "${Environment.DIRECTORY_MUSIC}/artSie/music"
+      val mimeCandidates = listOf(mimeType, "audio/mp4").distinct()
+      for (candidateMime in mimeCandidates) {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+          put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
+          put(MediaStore.Audio.Media.MIME_TYPE, candidateMime)
+          put(MediaStore.Audio.Media.TITLE, title.ifBlank { fileName.substringBeforeLast('.') })
+          put(MediaStore.Audio.Media.ARTIST, artist.ifBlank { "YouTube Music" })
+          put(MediaStore.Audio.Media.ALBUM, album)
+          if (durationMs > 0L) {
+            put(MediaStore.Audio.Media.DURATION, durationMs)
+          }
+          put(MediaStore.Audio.Media.IS_MUSIC, 1)
+          put(MediaStore.Audio.Media.RELATIVE_PATH, relativeFolder)
+          put(MediaStore.Audio.Media.IS_PENDING, 1)
+        }
+        val insertedUri = runCatching {
+          resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+        }.getOrNull() ?: continue
+
+        val copied = runCatching {
+          FileInputStream(stagedFile).use { input ->
+            resolver.openOutputStream(insertedUri)?.use { output ->
+              input.copyTo(output)
+            } ?: error("Null MediaStore output stream")
+          }
+          val publishValues = ContentValues().apply {
+            put(MediaStore.Audio.Media.IS_PENDING, 0)
+          }
+          resolver.update(insertedUri, publishValues, null, null)
+          true
+        }.getOrElse {
+          runCatching { resolver.delete(insertedUri, null, null) }
+          false
+        }
+
+        if (copied) {
+          return PublishedAudioTarget(
+            uriString = insertedUri.toString(),
+            displayPath = "$relativeFolder/$fileName",
+            folderPath = relativeFolder,
+            fileSize = fileSize
+          )
+        }
+      }
+    }
+
+    return runCatching {
+      val targetDir = getDownloadsDirectory()
+      val finalFile = File(targetDir, fileName)
+      if (finalFile.exists()) {
+        finalFile.delete()
+      }
+      stagedFile.copyTo(finalFile, overwrite = true)
+      PublishedAudioTarget(
+        uriString = Uri.fromFile(finalFile).toString(),
+        displayPath = finalFile.absolutePath,
+        folderPath = "Music/artSie/music",
+        fileSize = finalFile.length()
+      )
+    }.getOrNull()
+  }
+
+  private fun resolveAudioMimeType(rawMime: String, ext: String): String {
+    val clean = rawMime.substringBefore(';').trim().lowercase()
+    if (clean.startsWith("audio/")) return clean
+    return when (ext.lowercase()) {
+      "m4a", "mp4" -> "audio/mp4"
+      "webm" -> "audio/webm"
+      "opus", "ogg" -> "audio/ogg"
+      "mp3" -> "audio/mpeg"
+      else -> "audio/mp4"
+    }
   }
 
   private fun downloadStreamWithProgress(

@@ -191,7 +191,7 @@ fun PolicyLegalDialog(
           verticalAlignment = Alignment.CenterVertically
         ) {
           Text(
-            text = "artSie Music Player Pro",
+            text = "artSie Music pro",
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = palette.text
@@ -276,7 +276,7 @@ private fun PolicyHubList(
     }
 
     Text(
-      text = "Built-in offline disclosures • Local media & Voice Commands",
+      text = "Built-in disclosures • Local media, YT music beta, online lyrics & Voice",
       fontSize = 11.sp,
       color = palette.muted,
       modifier = Modifier.padding(horizontal = 4.dp)
@@ -301,80 +301,89 @@ private fun PolicyDocumentReader(
       PolicyDocument.PRIVACY_POLICY -> {
         PolicyBadgeBanner(
           icon = AppIcons.Shield,
-          title = "Offline-First Privacy Notice",
-          subtitle = "No cloud accounts, no analytics trackers, and no audio or mic uploads."
+          title = "Privacy-First Media & Streaming Notice",
+          subtitle = "No analytics trackers, no ad SDKs, and no background mic recording."
         )
         PolicySectionCard(
-          title = "1. Local Audio, MIDI & Visual Media",
-          body = "Music Player Pro reads audio files, embedded artwork, .lrc lyrics, .mid/.kar MIDI accompaniments, and optional .sf2 SoundFonts strictly from device folders and files you select via Android audio permissions, the Storage Access Framework (SAF), or the Android Photo Picker. Wallpapers, background videos (BGV), and custom fallback covers are stored locally in app storage."
+          title = "1. Local Audio, MIDI & artSie/music Storage",
+          body = "artSie Music pro reads audio files, embedded artwork, .lrc lyrics, .mid/.kar MIDI accompaniments, and optional .sf2 SoundFonts strictly from device audio libraries and folders you approve via Android audio permissions, the Storage Access Framework (SAF), or the Android Photo Picker. Offline audio saved from YT music beta is stored in your device's Music/artSie/music folder using Android Scoped Storage (MediaStore) without broad photo or video storage permissions. Wallpapers, background videos (BGV), and custom fallback covers are stored privately on-device."
         )
         PolicySectionCard(
-          title = "2. Voice Commands (Tap Mic & TalkBack)",
-          body = "Microphone access is activated only when you explicitly tap the mic button to speak a single command, handled by your device's Android SpeechRecognizer service. There is no always-on listening, passive wake gate, or background recording, and raw microphone audio is never saved to files or sent to remote servers by this app. Spoken Voice TalkBack confirmations and track announcements use your device's built-in Text-to-Speech (TTS) engine offline."
+          title = "2. YT music beta & Optional Sign-In",
+          body = "When you open YT music beta to browse charts, search tracks, stream audio, or download M4A/Opus files, the app sends playback and search requests directly to YouTube Music and media CDN servers. Signing in is optional: if you choose Sign In inside the in-app WebView, your session cookies are stored only in local app storage to authenticate playback/browse requests and are removed immediately if you tap Sign Out."
         )
         PolicySectionCard(
-          title = "3. Full Microphone & Voice Control",
-          body = "You can toggle Voice TalkBack replies, song announcements, music ducking, pitch, speed, and TTS voice selection anytime inside Settings -> Voice. You can also revoke microphone permission in Android system settings while continuing to use all music, MIDI, and lyrics features."
+          title = "3. Online Auto-Synced Lyrics Providers",
+          body = "When playing tracks or opening Lyrics, artSie Music pro can query supported lyrics providers (YouLyPlus / LyricsPlus, BetterLyrics, SimpMusic, LRCLIB, YouTube Music, NetEase, and YouTube Subtitles / Captions) using only song metadata—such as title, artist, album, duration, or YouTube video ID—to load synchronized lyrics. Fetched lyrics are cached locally on your device so repeated plays work offline."
         )
         PolicySectionCard(
-          title = "4. On-Device Storage & Playback Notifications",
-          body = "Playlists, favorites, custom lyrics, attached MIDI files, SoundFont selections, EQ presets, and visual themes are stored locally on your device. Notification and media playback foreground service permissions are used solely to keep playback running smoothly and display media controls."
+          title = "4. Voice Commands (Tap Mic & TalkBack)",
+          body = "Microphone access activates only when you explicitly tap the mic button to speak a command via your device's Android SpeechRecognizer service. There is no always-on listening, passive wake word monitoring, or background recording, and raw microphone audio is never saved to files by this app. Spoken Voice TalkBack confirmations use your device's Text-to-Speech (TTS) engine."
+        )
+        PolicySectionCard(
+          title = "5. Local Data Control & Notifications",
+          body = "Playlists, favorites, custom lyrics, attached MIDI tracks, SoundFont choices, EQ presets, and visual themes are stored locally on your device. Playback foreground service and notification permissions are used solely to maintain uninterrupted background audio and show media controls."
         )
       }
 
       PolicyDocument.TERMS_OF_SERVICE -> {
         PolicyBadgeBanner(
           icon = AppIcons.Description,
-          title = "Offline Usage & Responsibilities",
-          subtitle = "Applies to local playback, MIDI/SoundFont tools, tag edits, and Voice Commands."
+          title = "Usage Terms & Responsibilities",
+          subtitle = "Applies to local playback, YT music beta, online lyrics, MIDI/SoundFont tools & Voice."
         )
         PolicySectionCard(
           title = "1. Personal Media, MIDI & Asset Rights",
-          body = "Music Player Pro is an offline audio and karaoke player utility. You are responsible for ensuring you own or hold valid rights to play, organize, import, or edit any MP3, M4A, FLAC, WAV, OGG, .mid/.kar MIDI, .sf2 SoundFont, .lrc lyric, image, or video background files from your device."
+          body = "artSie Music pro is a personal audio, lyrics, and karaoke player utility. You are responsible for ensuring you own or hold valid rights to play, organize, import, or edit any MP3, M4A, FLAC, WAV, OGG, .mid/.kar MIDI, .sf2 SoundFont, .lrc lyric, image, or video background files from your device."
         )
         PolicySectionCard(
-          title = "2. Voice Commands (Tap Mic & TalkBack) Safety",
+          title = "2. YT music beta & Online Lyrics Services",
+          body = "YT music beta streaming, offline saves to Music/artSie/music, and multi-provider online lyrics lookup connect to third-party services that are independent of artSie Music pro. Service availability, regional access, and catalog accuracy depend on those providers, and you agree to use streamed or saved personal audio solely in accordance with applicable copyright laws and provider terms."
+        )
+        PolicySectionCard(
+          title = "3. Voice Commands (Tap Mic & TalkBack) Safety",
           body = "Tap-to-speak voice commands (such as Play, Pause, Next, Previous, and Volume) and Voice TalkBack audio ducking are provided for convenience. Background noise, speaker volume, or device speech services may affect recognition accuracy—never allow voice prompts or visual adjustments to distract you in safety-critical situations."
         )
         PolicySectionCard(
-          title = "3. Local Library, Exports & Metadata Edits",
-          body = "Changes to track titles, artists, albums, playlists, attached MIDI tracks, and lyrics are saved in the app's local database on your device. Safe Copy exports write a new file or bundle to the folder you choose while leaving your original source audio files untouched. Uninstalling the app removes app-stored preferences, imports, and playlists."
-        )
-        PolicySectionCard(
-          title = "4. Open-Source Components",
-          body = "This application incorporates standard Android Jetpack Compose, Material Design 3, Media3/ExoPlayer, Room, DataStore, and Coil libraries along with built-in General MIDI and SoundFont (.sf2) synthesis components provided under their respective Apache License 2.0 and open-source license terms."
+          title = "4. Local Library, Exports & Open-Source Components",
+          body = "Tag edits, playlists, attached MIDI tracks, cached online lyrics, and custom .lrc lyrics are saved in the app's local database. Safe Copy exports write a new file or bundle to the folder you choose without altering original source audio. This app incorporates Jetpack Compose, Material Design 3, Media3/ExoPlayer, Room, DataStore, and Coil along with General MIDI and SoundFont (.sf2) synthesis components under their respective open-source licenses."
         )
       }
 
       PolicyDocument.OFFICIAL_POLICY_HOME -> {
         PolicyBadgeBanner(
           icon = AppIcons.VerifiedUser,
-          title = "Music Player Pro • Policy Home",
-          subtitle = "Transparent offline architecture summary for local media and Voice Commands (Tap Mic & TalkBack)."
+          title = "artSie Music pro • Policy Home",
+          subtitle = "Transparent architecture summary for local playback, YT music beta, online lyrics & Voice."
         )
         SettingsGroupCard(title = "Privacy Posture Summary") {
           PolicyChecklistRow(
-            "Local-Only Library & Assets",
-            "Audio files, playlists, lyrics, MIDI/SoundFont banks, and BGV assets stay on your device."
+            "Local Library & artSie/music Downloads",
+            "Playlists, library tags, MIDI/SoundFonts, and BGV assets stay on-device; YT downloads save to Music/artSie/music."
+          )
+          PolicyChecklistRow(
+            "Direct Metadata-Only Online Lookups",
+            "YT music beta streams and online lyrics queries (YouLyPlus, BetterLyrics, SimpMusic, LRCLIB, YT Music, NetEase) connect directly without ad trackers."
           )
           PolicyChecklistRow(
             "On-Demand Tap Mic Only",
-            "Microphone activates only when you tap the mic button—no always-on or background listening."
+            "Microphone activates only when you tap Voice—no always-on or background listening."
           )
           PolicyChecklistRow(
-            "Explicit User Control",
-            "Configure Voice TalkBack, linked SAF folders, and permissions anytime in Settings."
-          )
-          PolicyChecklistRow(
-            "Zero Ad or Cloud SDKs",
-            "No sign-in walls, no telemetry beacons, and no remote audio or data uploads."
+            "Zero Ads & Full User Control",
+            "No advertising SDKs or telemetry beacons. Sign out of YT music beta, manage linked SAF folders, or toggle Voice TalkBack anytime."
           )
         }
         SettingsGroupCard(title = "App Permissions Transparency") {
           PolicyPermissionRow(
             icon = AppIcons.FolderOpen,
-            name = "Local Audio, SAF Folders & Pickers",
-            detail = "Reads device audio or linked SAF folders and imports user-selected MIDI, .sf2 SoundFont, .lrc, wallpaper, and BGV video files without broad image/video storage permissions."
+            name = "Local Audio, SAF Folders & MediaStore",
+            detail = "Reads device audio or linked SAF folders, saves YT downloads to Music/artSie/music, and picks images, videos, MIDI, .sf2, or .lrc via system pickers with zero broad image/video permissions."
+          )
+          PolicyPermissionRow(
+            icon = AppIcons.Podcasts,
+            name = "Internet & Network State",
+            detail = "Powers YT music beta search/streaming/downloads and automatic multi-provider synced lyrics lookup."
           )
           PolicyPermissionRow(
             icon = AppIcons.Mic,
@@ -384,7 +393,7 @@ private fun PolicyDocumentReader(
           PolicyPermissionRow(
             icon = AppIcons.NotificationsNone,
             name = "Playback Service & Notifications",
-            detail = "Keeps audio and MIDI playback running smoothly and shows active media controls in the notification shade."
+            detail = "Keeps local, YouTube, and MIDI audio running in the background and shows active media controls in notifications."
           )
         }
         Row(

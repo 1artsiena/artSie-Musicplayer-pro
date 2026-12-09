@@ -217,7 +217,7 @@ fun DonationDialog(
 
           SettingsGroupCard(title = "Thank You for Listening ☕") {
             Text(
-              text = "Music Player Pro is 100% offline, private, and ad-free. If you enjoy the app and want to buy me a coffee to support future updates, scan or save the InstaPay QR code above.",
+              text = "artSie Music pro is private, lightweight, and 100% ad-free. If you enjoy the app and want to buy me a coffee to support future updates, scan or save the InstaPay QR code above.",
               fontSize = 11.5.sp,
               lineHeight = 16.sp,
               color = palette.muted
@@ -281,7 +281,7 @@ private suspend fun saveQrToGalleryApi29Plus(context: Context): Boolean = withCo
       put(MediaStore.Images.Media.DISPLAY_NAME, "MusicPlayerPro_InstaPay_QR.jpg")
       put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Music Player Pro")
+        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/artSie Music pro")
         put(MediaStore.Images.Media.IS_PENDING, 1)
       }
     }

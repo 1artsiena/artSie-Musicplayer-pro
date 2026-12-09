@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Music Player Pro"
+rootProject.name = "artSie Music pro"
 
 include(":app")

@@ -129,6 +129,7 @@ import com.example.ui.modals.DonationDialog
 import com.example.ui.modals.EditTrackDialog
 import com.example.ui.modals.LocalSyncDialog
 import com.example.ui.modals.LyricsEditorDialog
+import com.example.ui.modals.LyricsProviderDialog
 import com.example.ui.modals.PlaylistPickerDialog
 import com.example.ui.modals.PolicyLegalDialog
 import com.example.ui.modals.QuickTutorialDialog
@@ -910,6 +911,17 @@ fun MainShellScreen(
       )
     }
 
+    if (uiState.showLyricsProviderModal) {
+      val lyricsMeta by viewModel.activeTrackLyricsMeta.collectAsStateWithLifecycle()
+      LyricsProviderDialog(
+        track = currentTrack,
+        onlineState = lyricsMeta.trackOnlineState,
+        onSelectOrFetch = { provider -> viewModel.selectOrFetchLyricsProvider(provider) },
+        onRefreshAll = { viewModel.refreshOnlineLyricsForCurrentTrack() },
+        onDismiss = { viewModel.setShowLyricsProviderModal(false) }
+      )
+    }
+
     uiState.playlistPickerTrack?.let { pickerTrack ->
       PlaylistPickerDialog(
         track = pickerTrack,
@@ -1013,9 +1025,9 @@ private fun AppHeaderSection(
       ) {
         Text(
           text = buildAnnotatedString {
-            append("Music ")
-            withStyle(SpanStyle(color = palette.accent)) { append("Player") }
-            append(" Pro")
+            append("artSie ")
+            withStyle(SpanStyle(color = palette.accent)) { append("Music") }
+            append(" pro")
           },
           style = TextStyle(
             fontSize = if (isLandscape) 22.sp else 20.5.sp,
@@ -1581,6 +1593,7 @@ private fun FullScreenPlayerSheetSection(
   }.collectAsStateWithLifecycle(initialValue = 0L)
   val spectrumState = viewModel.spectrumFrame.collectAsStateWithLifecycle()
   val bitPerfectStatus by viewModel.bitPerfectStatus.collectAsStateWithLifecycle()
+  val lyricsMeta by viewModel.activeTrackLyricsMeta.collectAsStateWithLifecycle()
 
   FullScreenPlayerSheet(
     track = track,
@@ -1633,7 +1646,9 @@ private fun FullScreenPlayerSheetSection(
     onOpenAudioSettings = { viewModel.setShowSettingsModal(true, 0) },
     onLockedVolumeAttempt = { viewModel.notifyBitPerfectVolumeLocked() },
     voiceState = voiceState,
-    onMicTap = onMicTap
+    onMicTap = onMicTap,
+    lyricsMeta = lyricsMeta,
+    onOpenLyricsProvider = { viewModel.setShowLyricsProviderModal(true) }
   )
 }
 

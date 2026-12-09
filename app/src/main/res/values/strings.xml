@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Music Player Pro</string>
+    <string name="app_name">artSie Music pro</string>
     <string name="volume_slider_label">Volume</string>
     <string name="volume_mute_toggle">Toggle mute</string>
     <string name="voice_mic_cd">Voice command artSie</string>

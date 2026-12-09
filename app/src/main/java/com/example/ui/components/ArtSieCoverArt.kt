@@ -40,6 +40,7 @@ fun CoverArtImage(
   val imageSource = remember(rawPath) {
     when {
       rawPath == null -> null
+      rawPath.startsWith(MEDIASTORE_THUMB_PREFIX) -> rawPath
       rawPath.startsWith("http://", true) || rawPath.startsWith("https://", true) -> rawPath
       rawPath.startsWith("content://") || rawPath.startsWith("file://") || rawPath.startsWith("android.resource://") ->
         android.net.Uri.parse(rawPath)

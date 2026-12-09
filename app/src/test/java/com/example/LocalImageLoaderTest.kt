@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.ui.components.calculatePowerOfTwoSampleSize
+import com.example.ui.components.fastUiImageCacheKey
 import com.example.ui.components.normalizeImageCacheKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -39,5 +40,17 @@ class LocalImageLoaderTest {
     tempFile.writeBytes(byteArrayOf(1, 2, 3, 4, 5))
     val fileKeyAfter = normalizeImageCacheKey(tempFile, targetPx = 640, allowRgb565 = true)
     assertNotEquals(fileKeyBefore, fileKeyAfter)
+  }
+
+  @Test
+  fun fastUiImageCacheKey_preservesPathAndDistinguishesThumbTokens() {
+    val nonExistentFile = File("/nonexistent/artsie/thumb.jpg")
+    val fastKey1 = fastUiImageCacheKey(nonExistentFile, targetPx = 120, allowRgb565 = true)
+    val fastKey2 = fastUiImageCacheKey(nonExistentFile, targetPx = 120, allowRgb565 = true)
+    assertEquals(fastKey1, fastKey2)
+
+    val thumbA = fastUiImageCacheKey("msthumb://101/22", targetPx = 120, allowRgb565 = true)
+    val thumbB = fastUiImageCacheKey("msthumb://102/22", targetPx = 120, allowRgb565 = true)
+    assertNotEquals(thumbA, thumbB)
   }
 }

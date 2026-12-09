@@ -120,4 +120,24 @@ class YouTubeInnerTubeParserTest {
     assertEquals("https://www.youtube.com", webStream.headers["Origin"])
     assertEquals("https://www.youtube.com/", webStream.headers["Referer"])
   }
+
+  @Test
+  fun streamCacheKeyAndUriExtractionWorkCorrectly() {
+    assertEquals(
+      "dQw4w9WgXcQ",
+      com.example.data.youtube.YouTubeStreamCache.extractVideoIdFromYtUri("yt://dQw4w9WgXcQ")
+    )
+    assertEquals(
+      "abc123XYZ90",
+      com.example.data.youtube.YouTubeStreamCache.extractVideoIdFromYtUri("yt://abc123XYZ90?foo=bar")
+    )
+    assertEquals(
+      "yt_audio_dQw4w9WgXcQ_M4A_HIGH",
+      com.example.data.youtube.YouTubeStreamCache.cacheKeyFor("dQw4w9WgXcQ", YouTubeAudioQuality.M4A_HIGH)
+    )
+    assertEquals(
+      "yt_audio_dQw4w9WgXcQ_OPUS_MAX",
+      com.example.data.youtube.YouTubeStreamCache.cacheKeyFor("dQw4w9WgXcQ", YouTubeAudioQuality.OPUS_MAX)
+    )
+  }
 }

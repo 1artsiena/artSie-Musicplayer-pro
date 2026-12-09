@@ -302,9 +302,9 @@ fun SplashScreenOverlay(
 
         Text(
           text = buildAnnotatedString {
-            append("Music ")
-            withStyle(SpanStyle(color = accent)) { append("Player") }
-            append(" Pro")
+            append("artSie ")
+            withStyle(SpanStyle(color = accent)) { append("Music") }
+            append(" pro")
           },
           fontSize = 26.sp,
           fontWeight = FontWeight.ExtraBold,

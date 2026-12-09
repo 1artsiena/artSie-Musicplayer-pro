@@ -3,6 +3,7 @@ package com.example.viewmodel
 import androidx.compose.runtime.Immutable
 import com.example.data.youtube.InnerTubeClient
 import com.example.data.youtube.YouTubeDownloadManager
+import com.example.data.youtube.YouTubeStreamPrewarmer
 import com.example.model.RepeatMode
 import com.example.model.Track
 import com.example.model.YouTubeAudioQuality
@@ -69,9 +70,12 @@ class YouTubeHubController(
   private var lastRequestedPlayQueue: List<Track> = emptyList()
 
   fun onModalOpened() {
+    InnerTubeClient.warmUpConfigAsync()
     val st = _uiState.value
     if (st.homeTracks.isEmpty() && st.homePlaylists.isEmpty() && !st.isLoadingHome) {
       selectMood(st.selectedMood, forceRefresh = false)
+    } else if (st.homeTracks.isNotEmpty()) {
+      YouTubeStreamPrewarmer.warmBrowseList(st.homeTracks.map { it.videoId })
     }
   }
 
@@ -98,6 +102,9 @@ class YouTubeHubController(
                 "No results returned for ${category.label}. Tap Retry to refresh."
               } else null
             )
+          }
+          if (feed.tracks.isNotEmpty()) {
+            YouTubeStreamPrewarmer.warmBrowseList(feed.tracks.map { it.videoId })
           }
         },
         onFailure = {
@@ -190,6 +197,7 @@ class YouTubeHubController(
                   errorMessage = null
                 )
               }
+              YouTubeStreamPrewarmer.warmBrowseList(listOf(trackItem.videoId), resolveCount = 1, prebufferCount = 1)
             },
             onFailure = {
               _uiState.update {
@@ -223,6 +231,9 @@ class YouTubeHubController(
               } else null
             )
           }
+          if (res.tracks.isNotEmpty()) {
+            YouTubeStreamPrewarmer.warmBrowseList(res.tracks.map { it.videoId })
+          }
         },
         onFailure = {
           _uiState.update {
@@ -255,6 +266,9 @@ class YouTubeHubController(
               isLoadingPlaylist = false,
               errorMessage = if (detail.tracks.isEmpty()) "This playlist has no playable tracks." else null
             )
+          }
+          if (detail.tracks.isNotEmpty()) {
+            YouTubeStreamPrewarmer.warmBrowseList(detail.tracks.map { it.videoId })
           }
         },
         onFailure = {
@@ -297,6 +311,9 @@ class YouTubeHubController(
     _uiState.update { it.copy(botCheckRequiredForTitle = null) }
     onPlayQueue(target, domainTracks)
     onToast("Streaming \"${target.title}\"")
+    val tappedIdx = queueSource.indexOfFirst { it.videoId == item.videoId }.coerceAtLeast(0)
+    val upcomingIds = queueSource.drop(tappedIdx + 1).take(3).map { it.videoId }
+    YouTubeStreamPrewarmer.prioritizeForQueue(item.videoId, upcomingIds)
 
     if (radioAutoQueue && domainTracks.size <= 3) {
       appendRadioTracksAsync(item.videoId, item.watchPlaylistId, showNotice = false)

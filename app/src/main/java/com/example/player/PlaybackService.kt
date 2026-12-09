@@ -20,6 +20,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -32,6 +33,8 @@ import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
 import com.example.data.local.SettingsDataStore
 import com.example.data.youtube.InnerTubeClient
+import com.example.data.youtube.YouTubeStreamCache
+import com.example.data.youtube.YouTubeStreamPrewarmer
 import com.example.model.EqSettings
 import com.example.model.YouTubeAudioQuality
 import com.example.voice.ArtCVoiceCoordinator
@@ -73,6 +76,7 @@ class PlaybackService : MediaSessionService() {
   override fun onCreate() {
     super.onCreate()
     InnerTubeClient.init(this)
+    YouTubeStreamPrewarmer.init(this)
 
     val bitPerfectCoordinator = BitPerfectAudioCoordinator.getInstance(this).apply {
       initialize()
@@ -108,8 +112,8 @@ class PlaybackService : MediaSessionService() {
 
     val httpDataSourceFactory = DefaultHttpDataSource.Factory()
       .setAllowCrossProtocolRedirects(true)
-      .setConnectTimeoutMs(12_000)
-      .setReadTimeoutMs(18_000)
+      .setConnectTimeoutMs(10_000)
+      .setReadTimeoutMs(15_000)
 
     val upstreamFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
     val resolvingFactory = DataSource.Factory {
@@ -124,24 +128,23 @@ class PlaybackService : MediaSessionService() {
           if (uri.scheme != "yt") {
             return delegate.open(dataSpec)
           }
-          val raw = uri.toString()
-          val videoId = raw
-            .removePrefix("yt://")
-            .substringBefore("?")
-            .substringBefore("/")
-            .trim()
+          val videoId = YouTubeStreamCache.extractVideoIdFromYtUri(uri.toString())
             .ifBlank { uri.host.orEmpty().trim() }
           if (videoId.isBlank()) {
             throw IOException("Invalid YouTube track identifier")
           }
 
+          YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(videoId)
+
           val failedUrls = HashSet<String>()
           var lastError: Throwable? = null
-          for (attempt in 0 until 3) {
+          for (attempt in 0 until 4) {
+            val activeQuality = latestYtQuality
             val resolved = InnerTubeClient.resolveAudioStreamBlocking(
               videoId = videoId,
-              quality = latestYtQuality,
-              excludedUrls = failedUrls
+              quality = activeQuality,
+              excludedUrls = failedUrls,
+              verifyPlayback = attempt > 0
             ) ?: break
 
             val headers = HashMap<String, String>(resolved.headers)
@@ -151,13 +154,20 @@ class PlaybackService : MediaSessionService() {
               .setHttpRequestHeaders(headers)
               .build()
             try {
-              return delegate.open(resolvedSpec)
-            } catch (e: HttpDataSource.InvalidResponseCodeException) {
+              val len = delegate.open(resolvedSpec)
+              InnerTubeClient.confirmWorkingStream(videoId, activeQuality, resolved)
+              return len
+            } catch (e: HttpDataSource.HttpDataSourceException) {
               runCatching { delegate.close() }
               lastError = e
-              if (e.responseCode in setOf(403, 404, 410) && attempt < 2) {
+              val retryableCode = (e as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+              val shouldRetry = retryableCode == null || retryableCode in setOf(403, 404, 410, 429)
+              if (shouldRetry && attempt < 3) {
                 failedUrls.add(resolved.url)
                 InnerTubeClient.invalidateStream(videoId)
+                if (dataSpec.position > 0L) {
+                  YouTubeStreamCache.evict(this@PlaybackService, videoId)
+                }
                 continue
               }
               throw e
@@ -182,8 +192,52 @@ class PlaybackService : MediaSessionService() {
       }
     }
 
+    val ytCacheFactory = YouTubeStreamCache.buildCacheDataSourceFactory(this, resolvingFactory)
+    val routingFactory = DataSource.Factory {
+      val cachedYt = ytCacheFactory.createDataSource()
+      val directLocal = upstreamFactory.createDataSource()
+      object : DataSource {
+        private var activeSource: DataSource? = null
+
+        override fun addTransferListener(transferListener: TransferListener) {
+          cachedYt.addTransferListener(transferListener)
+          directLocal.addTransferListener(transferListener)
+        }
+
+        override fun open(dataSpec: DataSpec): Long {
+          val chosen = if (dataSpec.uri.scheme == "yt") cachedYt else directLocal
+          activeSource = chosen
+          return chosen.open(dataSpec)
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+          activeSource?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+
+        override fun getUri(): Uri? = activeSource?.uri
+
+        override fun getResponseHeaders(): Map<String, List<String>> =
+          activeSource?.responseHeaders ?: emptyMap()
+
+        override fun close() {
+          activeSource?.close()
+          activeSource = null
+        }
+      }
+    }
+
+    val fastStartLoadControl = DefaultLoadControl.Builder()
+      .setBufferDurationsMs(
+        /* minBufferMs = */ 15_000,
+        /* maxBufferMs = */ 60_000,
+        /* bufferForPlaybackMs = */ 250,
+        /* bufferForPlaybackAfterRebufferMs = */ 1_000
+      )
+      .setPrioritizeTimeOverSizeThresholds(true)
+      .build()
+
     val player = ExoPlayer.Builder(this, renderersFactory)
-      .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingFactory))
+      .setMediaSourceFactory(DefaultMediaSourceFactory(routingFactory))
+      .setLoadControl(fastStartLoadControl)
       .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ false)
       .setHandleAudioBecomingNoisy(true)
       .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -198,6 +252,7 @@ class PlaybackService : MediaSessionService() {
         .distinctUntilChanged()
         .collect { quality ->
           latestYtQuality = quality
+          YouTubeStreamPrewarmer.setQuality(quality)
         }
     }
 

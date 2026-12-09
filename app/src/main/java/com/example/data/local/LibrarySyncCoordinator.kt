@@ -36,7 +36,11 @@ object LibrarySyncCoordinator {
     emitForegroundNotice: Boolean = true
   ): SyncResult {
     val appContext = context.applicationContext
-    return syncMutex.withLock {
+    var pendingEnrichmentIds: List<String> = emptyList()
+    var skipShortClips = true
+    var repositoryRef: LocalLibraryRepository? = null
+
+    val result = syncMutex.withLock {
       val db = MusicDatabase.getInstance(appContext)
       val repository = LocalLibraryRepository(appContext, db.musicDao())
       val settingsStore = SettingsDataStore(appContext)
@@ -93,7 +97,27 @@ object LibrarySyncCoordinator {
         )
       }
 
-      SyncResult(added = totalAdded, updated = totalUpdated, removed = totalRemoved)
+      pendingEnrichmentIds = mediaRes.pendingEnrichmentIds + folderRes.pendingEnrichmentIds
+      skipShortClips = settings.skipShortClipsUnder15s
+      repositoryRef = repository
+
+      SyncResult(
+        added = totalAdded,
+        updated = totalUpdated,
+        removed = totalRemoved,
+        pendingEnrichmentIds = pendingEnrichmentIds
+      )
     }
+
+    if (pendingEnrichmentIds.isNotEmpty()) {
+      runCatching {
+        repositoryRef?.enrichTracksInBackground(
+          trackIds = pendingEnrichmentIds,
+          skipShortClipsUnder15s = skipShortClips
+        )
+      }
+    }
+
+    return result
   }
 }

@@ -33,16 +33,22 @@ data class ExtractedMetadata(
 
 object MetadataExtractor {
 
-  fun extractAudioMetadata(
-    context: Context,
-    uri: Uri,
-    fileName: String,
-    existingArtworkPath: String? = null
-  ): ExtractedMetadata {
+  fun parseFilenameMetadata(fileName: String): Pair<String, String> {
     val cleanName = fileName.substringBeforeLast('.')
     val parts = cleanName.split(" - ")
     val fallbackArtist = if (parts.size > 1) parts[0].trim().ifEmpty { "Unknown Artist" } else "Unknown Artist"
     val fallbackTitle = if (parts.size > 1) parts.drop(1).joinToString(" - ").trim().ifEmpty { cleanName } else cleanName
+    return fallbackTitle to fallbackArtist
+  }
+
+  fun extractAudioMetadata(
+    context: Context,
+    uri: Uri,
+    fileName: String,
+    existingArtworkPath: String? = null,
+    extractPicture: Boolean = true
+  ): ExtractedMetadata {
+    val (fallbackTitle, fallbackArtist) = parseFilenameMetadata(fileName)
 
     var title = fallbackTitle
     var artist = fallbackArtist
@@ -69,9 +75,11 @@ object MetadataExtractor {
       retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let {
         durationMs = max(0L, it)
       }
-      val embeddedPicture = retriever.embeddedPicture
-      if (embeddedPicture != null && embeddedPicture.isNotEmpty()) {
-        artworkPath = saveArtworkToCache(context, embeddedPicture)
+      if (extractPicture) {
+        val embeddedPicture = retriever.embeddedPicture
+        if (embeddedPicture != null && embeddedPicture.isNotEmpty()) {
+          artworkPath = saveArtworkToCache(context, embeddedPicture)
+        }
       }
     } catch (_: Exception) {
       // Fall back to filename metadata cleanly

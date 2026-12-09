@@ -68,6 +68,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
 import com.example.ui.icons.AppIcons
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -77,6 +78,7 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.viewmodel.ActiveLyricsSourceMeta
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -232,6 +234,8 @@ fun FullScreenPlayerSheet(
   onLockedVolumeAttempt: () -> Unit = {},
   voiceState: VoiceUiState = VoiceUiState(),
   onMicTap: () -> Unit = {},
+  lyricsMeta: ActiveLyricsSourceMeta = ActiveLyricsSourceMeta(),
+  onOpenLyricsProvider: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val palette = LocalPlayerPalette.current
@@ -546,6 +550,7 @@ fun FullScreenPlayerSheet(
           onOpenSleepTimer = onOpenSleepTimer,
           onEditTrack = onEditTrack,
           onEditLyrics = onEditLyrics,
+          onOpenLyricsProvider = onOpenLyricsProvider,
           onImportLrc = onImportLrc,
           onAddToPlaylist = onAddToPlaylist,
           onOpenSettings = onOpenSettings,
@@ -625,7 +630,9 @@ fun FullScreenPlayerSheet(
                       }
                     },
                     onSwitchSource = onSwitchPlaybackSource,
-                    onSeekToMs = onSeekTo
+                    onSeekToMs = onSeekTo,
+                    lyricsMeta = lyricsMeta,
+                    onOpenLyricsProvider = onOpenLyricsProvider
                   )
                 }
 
@@ -765,6 +772,7 @@ private fun FullScreenTopBar(
   onOpenSleepTimer: () -> Unit,
   onEditTrack: () -> Unit,
   onEditLyrics: () -> Unit,
+  onOpenLyricsProvider: () -> Unit,
   onImportLrc: () -> Unit,
   onAddToPlaylist: () -> Unit,
   onOpenSettings: () -> Unit,
@@ -865,6 +873,16 @@ private fun FullScreenTopBar(
             onClick = {
               onShowMoreMenuChange(false)
               onEditLyrics()
+            }
+          )
+          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+          DropdownMenuItem(
+            text = { Text("Choose Lyrics Provider") },
+            leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
+            colors = menuItemColors,
+            onClick = {
+              onShowMoreMenuChange(false)
+              onOpenLyricsProvider()
             }
           )
           HorizontalDivider(thickness = 0.5.dp, color = palette.border)
@@ -1888,7 +1906,9 @@ private fun KaraokeLyricsStage(
   precomputedKineticFrame: KineticSpotlightFrame? = null,
   onKineticBoundsPositioned: (Offset, IntSize) -> Unit = { _, _ -> },
   onSwitchSource: (PlaybackSource) -> Unit,
-  onSeekToMs: (Long) -> Unit
+  onSeekToMs: (Long) -> Unit,
+  lyricsMeta: ActiveLyricsSourceMeta = ActiveLyricsSourceMeta(),
+  onOpenLyricsProvider: () -> Unit = {}
 ) {
   val palette = LocalPlayerPalette.current
   val ls = settings.lyrics
@@ -1953,19 +1973,34 @@ private fun KaraokeLyricsStage(
           horizontalAlignment = Alignment.CenterHorizontally,
           verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-          Icon(
-            imageVector = AppIcons.Lyrics,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.55f),
-            modifier = Modifier.size(34.dp)
-          )
-          Text(
-            text = stringResource(R.string.lyrics_empty_stage_hint),
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            color = Color.White.copy(alpha = 0.68f),
-            textAlign = TextAlign.Center
-          )
+          if (lyricsMeta.isAutoSearching) {
+            CircularProgressIndicator(
+              strokeWidth = 2.6.dp,
+              color = palette.teal,
+              modifier = Modifier.size(30.dp)
+            )
+            Text(
+              text = "Syncing lyrics...",
+              fontSize = 15.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = Color.White.copy(alpha = 0.85f),
+              textAlign = TextAlign.Center
+            )
+          } else {
+            Icon(
+              imageVector = AppIcons.Lyrics,
+              contentDescription = null,
+              tint = Color.White.copy(alpha = 0.55f),
+              modifier = Modifier.size(34.dp)
+            )
+            Text(
+              text = stringResource(R.string.lyrics_empty_stage_hint),
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Medium,
+              color = Color.White.copy(alpha = 0.68f),
+              textAlign = TextAlign.Center
+            )
+          }
         }
       } else if (ls.style == LyricsAnimStyle.CLASSIC) {
         ClassicLineLyricsStage(
@@ -2047,6 +2082,71 @@ private fun KaraokeLyricsStage(
 
           if (isLandscape) {
             Spacer(Modifier.height(80.dp))
+          }
+        }
+      }
+
+      if (lyricsMeta.sourceLabel.isNotBlank() || lyricsMeta.isAutoSearching) {
+        Surface(
+          shape = CircleShape,
+          color = Color.Black.copy(alpha = 0.42f),
+          border = BorderStroke(
+            1.dp,
+            if (lyricsMeta.isWordSynced) palette.teal.copy(alpha = 0.55f)
+            else Color.White.copy(alpha = 0.18f)
+          ),
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 2.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onOpenLyricsProvider)
+            .minimumInteractiveComponentSize()
+            .testTag("lyrics_provider_pill")
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            if (lyricsMeta.isAutoSearching) {
+              CircularProgressIndicator(
+                strokeWidth = 1.6.dp,
+                color = palette.teal,
+                modifier = Modifier.size(11.dp)
+              )
+            } else {
+              Box(
+                modifier = Modifier
+                  .size(6.dp)
+                  .clip(CircleShape)
+                  .background(
+                    when {
+                      lyricsMeta.isWordSynced -> palette.teal
+                      lyricsMeta.isSynced -> palette.accent
+                      else -> Color.White.copy(alpha = 0.5f)
+                    }
+                  )
+              )
+            }
+            val labelText = when {
+              lyricsMeta.isFallbackHint -> "Choose lyrics provider"
+              lyricsMeta.sourceLabel.isNotBlank() -> "Lyrics by ${lyricsMeta.sourceLabel}"
+              else -> "Syncing lyrics..."
+            }
+            Text(
+              text = labelText,
+              fontSize = 10.5.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = Color.White.copy(alpha = 0.84f),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+            Icon(
+              imageVector = Icons.Rounded.KeyboardArrowDown,
+              contentDescription = "Choose lyrics provider",
+              tint = Color.White.copy(alpha = 0.72f),
+              modifier = Modifier.size(14.dp)
+            )
           }
         }
       }

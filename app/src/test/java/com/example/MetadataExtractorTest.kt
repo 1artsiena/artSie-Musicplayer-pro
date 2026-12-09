@@ -193,4 +193,15 @@ class MetadataExtractorTest {
     assertEquals("ikaw lang at ako", lines[1].text)
     assertEquals(DuetPart.BOTH, lines[1].part)
   }
+
+  @Test
+  fun parseFilenameMetadata_extractsArtistAndTitle() {
+    val (title1, artist1) = MetadataExtractor.parseFilenameMetadata("Ben&Ben - Kathang Isip.mp3")
+    assertEquals("Kathang Isip", title1)
+    assertEquals("Ben&Ben", artist1)
+
+    val (title2, artist2) = MetadataExtractor.parseFilenameMetadata("Solo_Track_Master.flac")
+    assertEquals("Solo_Track_Master", title2)
+    assertEquals("Unknown Artist", artist2)
+  }
 }

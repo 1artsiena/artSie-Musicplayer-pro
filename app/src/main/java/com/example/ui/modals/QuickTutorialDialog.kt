@@ -78,44 +78,55 @@ fun QuickTutorialDialog(
         icon = AppIcons.LibraryMusic,
         tint = palette.accent,
         badge = "Library & Sync",
-        title = "Browse & Sync Your Music",
-        description = "Your audio files are scanning automatically in the background so your library is ready right away.",
+        title = "Local Library & Folder Sync",
+        description = "Your device audio scans automatically so Playlists, Songs, Folders, Artists, Albums, and Genres stay organized.",
         tips = listOf(
-          "Swipe across Playlists, Songs, Artists, Albums, and Genres—or pull down to refresh.",
-          "Tap Sync in the top header anytime to link folders or import specific audio files."
+          "Swipe across library tabs or pull down to refresh—tap Sync in the header anytime to link folders or import files.",
+          "Tracks downloaded from YT music beta save into Music/artSie/music and show up in Songs & Folders."
+        )
+      ),
+      TutorialStep(
+        icon = AppIcons.Podcasts,
+        tint = Color(0xFFEC4899),
+        badge = "YT music beta",
+        title = "Stream & Save to artSie/music",
+        description = "Open YT music beta from the header to search songs, explore charts and moods, or play continuous radio.",
+        tips = listOf(
+          "Tap any result for instant background audio, or tap Download to save offline M4A/Opus files in Music/artSie/music.",
+          "Stream without signing in anytime, or use optional Sign In if YouTube asks for account verification."
         )
       ),
       TutorialStep(
         icon = AppIcons.GraphicEq,
         tint = palette.teal,
-        badge = "Player & Landscape",
+        badge = "Player & Stage",
         title = "Mini Player & Clean Stage",
-        description = "Tap or swipe up the Mini Player bar to expand the full-screen stage with live visualizers.",
+        description = "Tap or swipe up the Mini Player bar—on the main screen or inside YT music beta—to open the full-screen stage.",
         tips = listOf(
-          "In landscape mode, player controls stay hidden by default for a distraction-free view.",
-          "Tap the active bottom tab (Playing, Lyrics, or Shuffle) to show or hide controls."
+          "In landscape mode, player controls hide automatically for an unobstructed visualizer and artwork stage.",
+          "Tap the active bottom tab (Playing, Lyrics, or Shuffle) anytime to show or hide playback controls."
         )
       ),
       TutorialStep(
         icon = AppIcons.Lyrics,
         tint = Color(0xFFF59E0B),
-        badge = "Karaoke & MIDI",
-        title = "Synced Lyrics & Backing Tracks",
-        description = "Swipe to Lyrics for word-by-word karaoke wipe, duet highlights, and companion MIDI playback.",
+        badge = "Lyrics & Karaoke",
+        title = "Auto-Synced Lyrics & MIDI",
+        description = "Synced line and word-by-word lyrics load automatically from online providers alongside your local .LRC and .MID tracks.",
         tips = listOf(
-          "Tap ••• at the top right to edit lyrics, import .LRC or .MID files, or export safe copies.",
-          "Tap any lyric line to jump straight to that moment in the song."
+          "Tap the 'Lyrics by …' source pill on the Lyrics stage to switch providers like YouLyPlus, BetterLyrics, SimpMusic, LRCLIB, YT Music, or NetEase.",
+          "Tap any lyric line to seek, or open ••• to edit lyrics, attach .MID/.SF2 backing audio, and export safe copies."
         )
       ),
       TutorialStep(
         icon = AppIcons.Mic,
         tint = Color(0xFF10B981),
-        badge = "Voice & Customizing",
-        title = "Hands-Free Voice & Visuals",
-        description = "Tap Voice to play songs, shuffle favorites, skip tracks, or adjust volume by speaking.",
+        badge = "Voice & Visuals",
+        title = "Hands-Free Voice & Glass UI",
+        description = "Tap Voice in the header to play songs, shuffle favorites, skip tracks, or adjust volume using tap-to-speak commands.",
         tips = listOf(
-          "Open Theme or Settings in the header for EQ, visualizers, lyric fonts, and wallpapers.",
-          "Supports custom .SF2 SoundFonts and .TTF / .OTF lyric fonts offline."
+          "Open Theme or Settings for 5-band EQ, Bass Boost, visualizers, wallpapers, background videos, and custom fonts.",
+          "Supports offline .SF2 SoundFonts and .TTF / .OTF lyric fonts with privacy-first Scoped Storage."
         )
       )
     )

@@ -15,11 +15,14 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.youtube.InnerTubeClient
+import com.example.data.youtube.YouTubeStreamCache
+import com.example.data.youtube.YouTubeStreamPrewarmer
 import com.example.model.AttachedMidi
 import com.example.model.PlaybackSource
 import com.example.model.RepeatMode
 import com.example.model.Track
 import com.example.model.VoiceDuckingBehavior
+import com.example.model.youTubeVideoId
 import com.example.player.midi.MidiSynthEngine
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -671,6 +674,7 @@ class PlayerController(private val context: Context) {
           val videoId = uriString.removePrefix("yt://").substringBefore("?").substringBefore("/").trim()
           if (videoId.isNotBlank()) {
             InnerTubeClient.invalidateStream(videoId)
+            YouTubeStreamCache.evict(context, videoId)
           }
           val detail = extractPlaybackErrorDetail(error)
           val isBotCheck = detail.contains("LOGIN_REQUIRED", ignoreCase = true) ||
@@ -802,6 +806,15 @@ class PlayerController(private val context: Context) {
           upNextTrackIds = upNext
         )
       }
+      val activeTrackId = allIds.getOrNull(currIdx)
+      val activeVideoId = findTrackById(activeTrackId)?.youTubeVideoId
+      val nextVideoIds = upNext.asSequence()
+        .mapNotNull { id -> findTrackById(id)?.youTubeVideoId }
+        .take(3)
+        .toList()
+      if (activeVideoId != null || nextVideoIds.isNotEmpty()) {
+        YouTubeStreamPrewarmer.prioritizeForQueue(activeVideoId, nextVideoIds)
+      }
     }
   }
 
@@ -917,6 +930,9 @@ class PlayerController(private val context: Context) {
     val idx = queue.indexOfFirst { it.id == trackId }
     if (idx == -1) return
     val track = queue[idx]
+    track.youTubeVideoId?.let { vid ->
+      YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(vid)
+    }
 
     val controller = mediaController
     if (controller == null) {
@@ -1355,8 +1371,8 @@ class PlayerController(private val context: Context) {
   private fun rampPlay(controller: MediaController) {
     rampJob?.cancel()
     val target = effectiveVolume()
-    if (crossfadeEnabled && !isAudioBitPerfectActive() && target > 0.08f) {
-      val start = min(0.08f, target)
+    if (crossfadeEnabled && !isAudioBitPerfectActive() && target > 0.25f) {
+      val start = min(0.25f, target)
       controller.volume = start
       controller.play()
       rampJob = scope.launch {
@@ -1367,9 +1383,9 @@ class PlayerController(private val context: Context) {
             controller.volume = liveTarget
             break
           }
-          vol = min(liveTarget, vol + 0.12f)
+          vol = min(liveTarget, vol + 0.15f)
           controller.volume = vol
-          delay(24L)
+          delay(16L)
         }
       }
     } else {

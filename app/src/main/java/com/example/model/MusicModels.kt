@@ -137,15 +137,15 @@ enum class VoiceDuckingBehavior(val label: String) {
 enum class PolicyDocument(val title: String, val subtitle: String) {
   PRIVACY_POLICY(
     title = "Privacy Policy",
-    subtitle = "Offline local media, MIDI & Tap-to-Speak mic disclosures"
+    subtitle = "Local media, YT music beta, online lyrics & Voice mic disclosures"
   ),
   TERMS_OF_SERVICE(
     title = "Terms of Service",
-    subtitle = "Media/MIDI usage terms, Voice Commands & licenses"
+    subtitle = "Local playback, YT music beta, lyrics providers & licenses"
   ),
   OFFICIAL_POLICY_HOME(
     title = "Official Policy Home",
-    subtitle = "Offline privacy posture, permissions & Voice Commands summary"
+    subtitle = "Privacy posture, network requests & permissions summary"
   )
 }
 

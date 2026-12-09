@@ -1,13 +1,17 @@
 package com.example.ui.components
 
 import android.content.ComponentCallbacks2
+import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import android.util.LruCache
+import android.util.Size
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -34,6 +38,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import kotlin.math.roundToInt
+
+internal const val MEDIASTORE_THUMB_PREFIX = "msthumb://"
 
 internal fun calculatePowerOfTwoSampleSize(
   srcWidth: Int,
@@ -64,11 +70,29 @@ internal fun normalizeImageCacheKey(
   return "$prefix|px=$targetPx|565=$allowRgb565"
 }
 
+/**
+ * Main-thread-safe cache key that avoids synchronous File.lastModified()/length() stat() syscalls
+ * during Compose LazyColumn scrolling.
+ */
+internal fun fastUiImageCacheKey(
+  source: Any,
+  targetPx: Int,
+  allowRgb565: Boolean
+): String {
+  val prefix = when (source) {
+    is Int -> "res:$source"
+    is File -> "file:${source.absolutePath}"
+    is Uri -> "uri:$source"
+    else -> "any:$source"
+  }
+  return "$prefix|px=$targetPx|565=$allowRgb565"
+}
+
 object LocalBitmapCache {
   private val maxCacheKb: Int =
-    ((Runtime.getRuntime().maxMemory() / 1024L) / 8L)
+    ((Runtime.getRuntime().maxMemory() / 1024L) / 7L)
       .toInt()
-      .coerceIn(8 * 1024, 36 * 1024)
+      .coerceIn(12 * 1024, 48 * 1024)
 
   private val cache = object : LruCache<String, ImageBitmap>(maxCacheKb) {
     override fun sizeOf(key: String, value: ImageBitmap): Int {
@@ -77,22 +101,35 @@ object LocalBitmapCache {
     }
   }
 
+  private val missingThumbCache = LruCache<String, Boolean>(2048)
+
   fun get(key: String): ImageBitmap? = cache.get(key)
 
   fun put(key: String, bitmap: ImageBitmap) {
+    missingThumbCache.remove(key)
     cache.put(key, bitmap)
+  }
+
+  fun isKnownMissing(key: String): Boolean = missingThumbCache.get(key) == true
+
+  fun markMissing(key: String) {
+    missingThumbCache.put(key, true)
   }
 
   @Suppress("DEPRECATION")
   fun onTrimMemory(level: Int) {
     when {
-      level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE -> cache.evictAll()
+      level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE -> {
+        cache.evictAll()
+        missingThumbCache.evictAll()
+      }
       level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> cache.trimToSize(maxCacheKb / 2)
     }
   }
 
   fun clear() {
     cache.evictAll()
+    missingThumbCache.evictAll()
   }
 }
 
@@ -124,31 +161,45 @@ fun LocalAsyncImage(
     return
   }
 
-  // Fast resource-only path when target size is full-res or matches standard bundled resource decode
   val cacheKey = remember(model, targetSizePx, allowRgb565) {
-    normalizeImageCacheKey(model, targetSizePx, allowRgb565)
+    fastUiImageCacheKey(model, targetSizePx, allowRgb565)
   }
   val cachedImmediate = remember(cacheKey) { LocalBitmapCache.get(cacheKey) }
+  val knownMissing = remember(cacheKey) { LocalBitmapCache.isKnownMissing(cacheKey) }
 
   val decodedState by produceState<Pair<ImageBitmap?, Boolean>>(
-    initialValue = (cachedImmediate to false),
+    initialValue = (cachedImmediate to knownMissing),
     key1 = cacheKey
   ) {
     if (cachedImmediate != null) {
       value = cachedImmediate to false
       return@produceState
     }
+    if (LocalBitmapCache.isKnownMissing(cacheKey)) {
+      value = null to true
+      return@produceState
+    }
     val bmp = withContext(localImageDecodeDispatcher) {
-      LocalBitmapCache.get(cacheKey) ?: decodeSampledImageBitmap(
+      val exactKey = if (model is File) {
+        normalizeImageCacheKey(model, targetSizePx, allowRgb565)
+      } else {
+        cacheKey
+      }
+      val hit = LocalBitmapCache.get(cacheKey) ?: if (exactKey != cacheKey) LocalBitmapCache.get(exactKey) else null
+      hit ?: decodeSampledImageBitmap(
         context = context,
         source = model,
         targetPx = targetSizePx,
         allowRgb565 = allowRgb565
       )?.also { decoded ->
         LocalBitmapCache.put(cacheKey, decoded)
+        if (exactKey != cacheKey) LocalBitmapCache.put(exactKey, decoded)
+      } ?: run {
+        LocalBitmapCache.markMissing(cacheKey)
+        null
       }
     }
-    value = bmp to true
+    value = bmp to (bmp != null)
   }
 
   val activeBitmap = decodedState.first
@@ -171,7 +222,8 @@ fun LocalAsyncImage(
       contentScale = contentScale,
       modifier = modifier.then(alphaModifier)
     )
-  } else if (fallbackResId != null && loadedAsync) {
+  } else if (fallbackResId != null) {
+    // Render fallback immediately while async decode runs so scrolling has zero blank-frame flicker
     Image(
       painter = painterResource(id = fallbackResId),
       contentDescription = contentDescription,
@@ -187,6 +239,15 @@ private fun decodeSampledImageBitmap(
   targetPx: Int,
   allowRgb565: Boolean
 ): ImageBitmap? {
+  val rawStr = source as? String
+  if (rawStr != null && rawStr.startsWith(MEDIASTORE_THUMB_PREFIX)) {
+    return decodeMediaStoreThumbnail(context, rawStr, targetPx, allowRgb565)
+  }
+  val uriStr = (source as? Uri)?.toString()
+  if (uriStr != null && uriStr.startsWith(MEDIASTORE_THUMB_PREFIX)) {
+    return decodeMediaStoreThumbnail(context, uriStr, targetPx, allowRgb565)
+  }
+
   return runCatching {
     val resolvedSource: Any = when {
       source is String && (source.startsWith("http://", true) || source.startsWith("https://", true)) ->
@@ -261,6 +322,48 @@ private fun decodeSampledImageBitmap(
     }
 
     bitmap.asImageBitmap()
+  }.getOrNull()
+}
+
+private fun decodeMediaStoreThumbnail(
+  context: Context,
+  thumbToken: String,
+  targetPx: Int,
+  allowRgb565: Boolean
+): ImageBitmap? {
+  val payload = thumbToken.removePrefix(MEDIASTORE_THUMB_PREFIX)
+  val parts = payload.split('/')
+  val mediaId = parts.getOrNull(0)?.toLongOrNull() ?: return null
+  val albumId = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+  val clampedPx = targetPx.coerceIn(96, 512)
+
+  return runCatching {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val audioUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId)
+      var bmp = context.contentResolver.loadThumbnail(audioUri, Size(clampedPx, clampedPx), null)
+      if (allowRgb565 && bmp.config != Bitmap.Config.RGB_565) {
+        val converted = bmp.copy(Bitmap.Config.RGB_565, false)
+        if (converted != null) {
+          bmp.recycle()
+          bmp = converted
+        }
+      }
+      bmp.asImageBitmap()
+    } else if (albumId > 0L) {
+      val artUri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
+      val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      context.contentResolver.openInputStream(artUri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+      if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return@runCatching null
+      val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = calculatePowerOfTwoSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, clampedPx)
+        inPreferredConfig = if (allowRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+      }
+      context.contentResolver.openInputStream(artUri)?.use {
+        BitmapFactory.decodeStream(it, null, decodeOpts)?.asImageBitmap()
+      }
+    } else {
+      null
+    }
   }.getOrNull()
 }
 
