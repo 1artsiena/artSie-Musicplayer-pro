@@ -152,11 +152,13 @@ class YouTubeDownloadManager(
 
     if (!downloadedOk) {
       val failedUrl = resolved.url
-      InnerTubeClient.invalidateStream(item.videoId)
+      InnerTubeClient.reportStreamFailure(item.videoId, resolved)
       val retried = InnerTubeClient.resolveAudioStreamBlocking(
         videoId = item.videoId,
         quality = quality,
-        excludedUrls = setOf(failedUrl)
+        excludedUrls = setOf(failedUrl),
+        fallbackTitle = item.title,
+        fallbackArtist = item.artist
       )
       if (retried != null) {
         resolved = retried

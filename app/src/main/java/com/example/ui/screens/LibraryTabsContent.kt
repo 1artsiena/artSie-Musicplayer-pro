@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -18,11 +21,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -31,6 +34,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,15 +47,12 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import com.example.ui.icons.AppIcons
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MenuDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -66,11 +67,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -79,6 +90,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.model.DateTrackGroup
 import com.example.model.FolderGroupSummary
 import com.example.model.MainTab
@@ -91,20 +104,19 @@ import com.example.model.SubFilter
 import com.example.model.Track
 import com.example.ui.components.CompactPillTextField
 import com.example.ui.components.CoverArtImage
+import com.example.ui.components.LocalSharedArtworkTransition
 import com.example.ui.components.PillButton
 import com.example.ui.components.formatMillis
 import com.example.ui.components.interactiveTap
 import com.example.ui.components.tvFocusHighlight
+import com.example.ui.icons.AppIcons
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.FavoritePink
 import com.example.ui.theme.LocalAppSettings
-import com.example.ui.theme.LocalPlayerPalette
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.LocalModalViewportBounds
+import com.example.ui.theme.LocalPlayerPalette
+import com.example.ui.theme.PlusJakartaFontFamily
+import com.example.ui.theme.rememberArtworkAmbientColor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -172,14 +184,25 @@ fun LibraryTabHost(
 ) {
   val palette = LocalPlayerPalette.current
   val settings = LocalAppSettings.current
-  val cardRadius = settings.cornerRadiusDp.dp
+  val cardRadius = (settings.cornerRadiusDp * 1.15f).coerceAtLeast(16f).dp
+  val hostBrush = remember(palette.glassCardSurface, palette.elevatedSurfaceBottom) {
+    Brush.verticalGradient(
+      listOf(
+        palette.glassCardSurface,
+        lerp(palette.glassCardSurface, palette.elevatedSurfaceBottom, 0.35f)
+      )
+    )
+  }
 
   Surface(
     shape = RoundedCornerShape(cardRadius),
-    color = palette.glassCardSurface,
+    color = Color.Transparent,
     border = BorderStroke(1.dp, palette.glassBorder),
-    shadowElevation = 0.dp,
-    modifier = modifier.fillMaxSize()
+    shadowElevation = if (palette.isDark) 0.dp else 6.dp,
+    modifier = modifier
+      .fillMaxSize()
+      .clip(RoundedCornerShape(cardRadius))
+      .background(hostBrush)
   ) {
     PullToRefreshBox(
       isRefreshing = isRefreshing,
@@ -328,20 +351,27 @@ private fun PlaylistsTabContent(
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .padding(horizontal = 12.dp, vertical = if (isLandscape) 8.dp else 12.dp),
-    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 12.dp)
+      .padding(horizontal = 14.dp, vertical = if (isLandscape) 10.dp else 14.dp),
+    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 13.dp)
   ) {
     // Sub-Tab Pill Bar (Last added / Favorite ❤️ / Playlists)
+    val subTabBarBrush = remember(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom) {
+      Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
+    }
     Surface(
       shape = CircleShape,
-      color = palette.glassTileSurface,
+      color = Color.Transparent,
       border = BorderStroke(1.dp, palette.glassBorder),
-      modifier = Modifier.fillMaxWidth()
+      shadowElevation = if (palette.isDark) 0.dp else 2.dp,
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(CircleShape)
+        .background(subTabBarBrush)
     ) {
       BoxWithConstraints(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(if (isLandscape) 2.dp else 3.dp)
+          .padding(if (isLandscape) 3.dp else 4.dp)
       ) {
         val barWidth = maxWidth
         Row(
@@ -361,27 +391,33 @@ private fun PlaylistsTabContent(
                 PlaylistSubTab.FAVORITES -> favoriteTracks.size
                 PlaylistSubTab.CUSTOM -> playlists.size
               }
+              val tabBg by animateColorAsState(
+                targetValue = if (active) palette.accent else Color.Transparent,
+                animationSpec = tween(220),
+                label = "subTabBg"
+              )
               Box(
                 modifier = Modifier
                   .clip(CircleShape)
-                  .background(if (active) palette.accent else Color.Transparent)
+                  .background(tabBg)
                   .interactiveTap(focusShape = CircleShape) { onSelectSubTab(tabItem) }
                   .testTag("subtab_${tabItem.name.lowercase()}")
                   .padding(
-                    vertical = if (isLandscape) 3.dp else 7.dp,
-                    horizontal = if (isLandscape) 7.dp else 8.dp
+                    vertical = if (isLandscape) 4.dp else 7.dp,
+                    horizontal = if (isLandscape) 8.dp else 10.dp
                   ),
                 contentAlignment = Alignment.Center
               ) {
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 3.dp else 4.dp)
+                  horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 3.dp else 5.dp)
                 ) {
                   Text(
                     text = tabItem.title,
                     style = TextStyle(
-                      fontSize = if (isLandscape) 10.sp else 11.sp,
-                      lineHeight = if (isLandscape) 11.5.sp else 13.5.sp,
+                      fontFamily = PlusJakartaFontFamily,
+                      fontSize = if (isLandscape) 10.5.sp else 11.5.sp,
+                      lineHeight = if (isLandscape) 12.sp else 14.sp,
                       fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                       color = if (active) palette.onAccent else palette.muted,
                       platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -392,12 +428,12 @@ private fun PlaylistsTabContent(
                     modifier = Modifier
                       .clip(CircleShape)
                       .background(
-                        if (active) Color.White.copy(alpha = 0.26f)
-                        else palette.muted.copy(alpha = 0.14f)
+                        if (active) Color.White.copy(alpha = 0.28f)
+                        else palette.muted.copy(alpha = 0.13f)
                       )
                       .padding(
-                        horizontal = if (isLandscape) 4.dp else 5.dp,
-                        vertical = if (isLandscape) 0.5.dp else 1.dp
+                        horizontal = if (isLandscape) 5.dp else 6.dp,
+                        vertical = if (isLandscape) 1.dp else 1.5.dp
                       )
                   ) {
                     Text(
@@ -432,8 +468,10 @@ private fun PlaylistsTabContent(
           ) {
             Text(
               text = "Last added",
-              fontSize = 16.sp,
-              fontWeight = FontWeight.Bold,
+              fontFamily = PlusJakartaFontFamily,
+              fontSize = 17.sp,
+              fontWeight = FontWeight.ExtraBold,
+              letterSpacing = (-0.3).sp,
               color = palette.text
             )
             CountBadgePill(text = "${recentTracks.size} songs")
@@ -522,8 +560,10 @@ private fun PlaylistsTabContent(
           ) {
             Text(
               text = "Favorite ❤️",
-              fontSize = 16.sp,
-              fontWeight = FontWeight.Bold,
+              fontFamily = PlusJakartaFontFamily,
+              fontSize = 17.sp,
+              fontWeight = FontWeight.ExtraBold,
+              letterSpacing = (-0.3).sp,
               color = palette.text
             )
             CountBadgePill(text = "${favoriteTracks.size} songs")
@@ -731,8 +771,8 @@ private fun PlaylistsTabContent(
               state = scrollStates.customPlaylistsGridState,
               columns = GridCells.Adaptive(minSize = 148.dp),
               modifier = Modifier.weight(1f),
-              verticalArrangement = Arrangement.spacedBy(10.dp),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
               contentPadding = PaddingValues(bottom = 12.dp)
             ) {
               items(
@@ -741,10 +781,15 @@ private fun PlaylistsTabContent(
                 contentType = { _ -> "media_grid_card" }
               ) { card ->
                 val pl = card.playlist
+                val containsActiveTrack = currentTrackId != null &&
+                  playlists.any { p ->
+                    p.id == pl.id && p.trackSignatures.isNotEmpty()
+                  } && subFilter?.value == pl.id
                 MediaGridCard(
                   title = pl.name,
                   subtitle = "${card.songCount} song${if (card.songCount == 1) "" else "s"}",
                   artworkPath = card.artworkPath,
+                  isHighlighted = containsActiveTrack,
                   onClick = { onOpenSubFilter("playlist", pl.id) },
                   modifier = Modifier.testTag("playlist_card_${pl.id}")
                 )
@@ -896,8 +941,10 @@ private fun FoldersTabContent(
         ) {
           Text(
             text = "Folders",
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
+            fontFamily = PlusJakartaFontFamily,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.3).sp,
             color = palette.text
           )
           CountBadgePill(text = "${folderGroups.size} folder${if (folderGroups.size == 1) "" else "s"}")
@@ -1075,17 +1122,50 @@ private fun FolderRowCard(
   val palette = LocalPlayerPalette.current
   val settings = LocalAppSettings.current
   val haptic = LocalHapticFeedback.current
-  val radius = (settings.cornerRadiusDp * 0.72f).coerceAtLeast(6f).dp
+  val radius = (settings.cornerRadiusDp * 0.95f).coerceAtLeast(14f).dp
+  var isFocused by remember { mutableStateOf(false) }
+  val ambientColor = rememberArtworkAmbientColor(
+    artworkPath = group.artworkPath,
+    fallbackColor = palette.accent,
+    enabled = isFocused
+  )
+  val borderColor by animateColorAsState(
+    targetValue = if (isFocused) ambientColor.copy(alpha = 0.55f) else palette.glassBorder,
+    animationSpec = tween(220),
+    label = "folderRowBorder"
+  )
+  val shadowElev by animateDpAsState(
+    targetValue = when {
+      isFocused -> 6.dp
+      !palette.isDark -> 2.dp
+      else -> 0.dp
+    },
+    animationSpec = tween(220),
+    label = "folderRowShadow"
+  )
+  val cardBrush = remember(
+    palette.elevatedSurfaceTop,
+    palette.elevatedSurfaceBottom,
+    isFocused,
+    ambientColor
+  ) {
+    val top = if (isFocused) lerp(palette.elevatedSurfaceTop, ambientColor, 0.10f) else palette.elevatedSurfaceTop
+    val bottom = if (isFocused) lerp(palette.elevatedSurfaceBottom, ambientColor, 0.05f) else palette.elevatedSurfaceBottom
+    Brush.verticalGradient(listOf(top, bottom))
+  }
 
   Surface(
     shape = RoundedCornerShape(radius),
-    color = palette.glassTileSurface,
-    border = BorderStroke(1.dp, palette.glassBorder),
-    shadowElevation = 0.dp,
+    color = Color.Transparent,
+    border = BorderStroke(1.dp, borderColor),
+    shadowElevation = shadowElev,
     modifier = Modifier
       .fillMaxWidth()
       .clip(RoundedCornerShape(radius))
+      .background(cardBrush)
+      .onFocusChanged { isFocused = it.isFocused }
       .interactiveTap(
+        focusShape = RoundedCornerShape(radius),
         onClick = onClick,
         onLongClick = {
           haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1097,16 +1177,28 @@ private fun FolderRowCard(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 10.dp, vertical = 8.dp),
+        .padding(horizontal = 12.dp, vertical = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp)
+      horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
       Box(
         modifier = Modifier
-          .size(44.dp)
-          .clip(RoundedCornerShape((radius * 0.65f).coerceAtLeast(6.dp)))
-          .background(palette.accentSoft)
-          .border(1.dp, palette.accent.copy(alpha = 0.24f), RoundedCornerShape((radius * 0.65f).coerceAtLeast(6.dp))),
+          .size(46.dp)
+          .shadow(
+            elevation = if (palette.isDark) 0.dp else 2.dp,
+            shape = RoundedCornerShape(12.dp),
+            clip = false
+          )
+          .clip(RoundedCornerShape(12.dp))
+          .background(
+            Brush.linearGradient(
+              listOf(
+                palette.accent.copy(alpha = 0.16f),
+                palette.teal.copy(alpha = 0.12f)
+              )
+            )
+          )
+          .border(1.dp, palette.accent.copy(alpha = 0.24f), RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
       ) {
         Icon(
@@ -1123,7 +1215,8 @@ private fun FolderRowCard(
       ) {
         Text(
           text = group.displayName,
-          fontSize = 14.sp,
+          fontFamily = PlusJakartaFontFamily,
+          fontSize = 14.5.sp,
           fontWeight = FontWeight.Bold,
           color = palette.text,
           maxLines = 1,
@@ -1135,7 +1228,7 @@ private fun FolderRowCard(
           } else {
             "${group.count} song${if (group.count == 1) "" else "s"}"
           },
-          fontSize = 11.sp,
+          fontSize = 11.5.sp,
           color = palette.muted,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
@@ -1256,7 +1349,14 @@ private fun SongsTabContent(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
       ) {
-        Text("All Songs", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.text)
+        Text(
+          text = "All Songs",
+          fontFamily = PlusJakartaFontFamily,
+          fontSize = 17.sp,
+          fontWeight = FontWeight.ExtraBold,
+          letterSpacing = (-0.3).sp,
+          color = palette.text
+        )
         CountBadgePill("${filteredTracks.size} songs")
       }
       PillButton(
@@ -1445,9 +1545,9 @@ private fun GroupedMediaTabContent(
       columns = GridCells.Adaptive(minSize = 148.dp),
       modifier = Modifier
         .fillMaxSize()
-        .padding(12.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
+        .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
       contentPadding = PaddingValues(bottom = 12.dp)
     ) {
       item(span = { GridItemSpan(maxLineSpan) }, contentType = "grid_header") {
@@ -1458,8 +1558,10 @@ private fun GroupedMediaTabContent(
         ) {
           Text(
             text = groupType.replaceFirstChar { it.uppercase() } + "s",
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
+            fontFamily = PlusJakartaFontFamily,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.3).sp,
             color = palette.text
           )
           CountBadgePill("${groups.size}")
@@ -1474,6 +1576,7 @@ private fun GroupedMediaTabContent(
           title = group.name,
           subtitle = "${group.count} song${if (group.count == 1) "" else "s"}",
           artworkPath = group.artworkPath,
+          isHighlighted = subFilter?.type == groupType && subFilter.value == group.name,
           onClick = { onOpenSubFilter(groupType, group.name) },
           modifier = Modifier.testTag("${groupType}_card_${group.name.lowercase().replace(" ", "_")}")
         )
@@ -1487,40 +1590,90 @@ private fun MediaGridCard(
   title: String,
   subtitle: String,
   artworkPath: String?,
+  isHighlighted: Boolean = false,
   onClick: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val palette = LocalPlayerPalette.current
   val settings = LocalAppSettings.current
-  val radius = (settings.cornerRadiusDp * 0.78f).coerceAtLeast(6f).dp
+  val radius = (settings.cornerRadiusDp * 1.12f).coerceAtLeast(16f).dp
+  val artRadius = (radius - 4.dp).coerceAtLeast(10.dp)
+  var isFocused by remember { mutableStateOf(false) }
+  val isSelectedOrFocused = isHighlighted || isFocused
+  val ambientColor = rememberArtworkAmbientColor(
+    artworkPath = artworkPath,
+    fallbackColor = palette.accent,
+    enabled = isSelectedOrFocused
+  )
+  val borderColor by animateColorAsState(
+    targetValue = if (isSelectedOrFocused) ambientColor.copy(alpha = 0.58f) else palette.glassBorder,
+    animationSpec = tween(240),
+    label = "gridCardBorder"
+  )
+  val shadowElev by animateDpAsState(
+    targetValue = when {
+      isSelectedOrFocused -> 7.dp
+      !palette.isDark -> 3.dp
+      else -> 0.dp
+    },
+    animationSpec = tween(240),
+    label = "gridCardShadow"
+  )
+  val cardBrush = remember(
+    palette.elevatedSurfaceTop,
+    palette.elevatedSurfaceBottom,
+    isSelectedOrFocused,
+    ambientColor
+  ) {
+    val top = if (isSelectedOrFocused) lerp(palette.elevatedSurfaceTop, ambientColor, 0.14f) else palette.elevatedSurfaceTop
+    val bottom = if (isSelectedOrFocused) lerp(palette.elevatedSurfaceBottom, ambientColor, 0.06f) else palette.elevatedSurfaceBottom
+    Brush.verticalGradient(listOf(top, bottom))
+  }
 
   Surface(
     shape = RoundedCornerShape(radius),
-    color = palette.glassTileSurface,
-    border = BorderStroke(1.dp, palette.glassBorder),
-    shadowElevation = 0.dp,
+    color = Color.Transparent,
+    border = BorderStroke(if (isSelectedOrFocused) 1.3.dp else 1.dp, borderColor),
+    shadowElevation = shadowElev,
     modifier = modifier
       .fillMaxWidth()
       .clip(RoundedCornerShape(radius))
-      .interactiveTap(onClick = onClick)
+      .background(cardBrush)
+      .onFocusChanged { isFocused = it.isFocused }
+      .interactiveTap(focusShape = RoundedCornerShape(radius), onClick = onClick)
   ) {
     Column(
       modifier = Modifier.padding(10.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp)
+      verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-      CoverArtImage(
-        artworkPath = artworkPath,
-        contentDescription = title,
-        thumbnailSizeDp = 160.dp,
+      Box(
         modifier = Modifier
           .fillMaxWidth()
           .aspectRatio(1f)
-          .clip(RoundedCornerShape((radius - 4.dp).coerceAtLeast(4.dp)))
-      )
+          .shadow(
+            elevation = if (palette.isDark) 0.dp else 3.dp,
+            shape = RoundedCornerShape(artRadius),
+            clip = false
+          )
+          .clip(RoundedCornerShape(artRadius))
+          .border(
+            width = 0.75.dp,
+            color = if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f),
+            shape = RoundedCornerShape(artRadius)
+          )
+      ) {
+        CoverArtImage(
+          artworkPath = artworkPath,
+          contentDescription = title,
+          thumbnailSizeDp = 160.dp,
+          modifier = Modifier.fillMaxSize()
+        )
+      }
       Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
           text = title,
-          fontSize = 13.sp,
+          fontFamily = PlusJakartaFontFamily,
+          fontSize = 13.5.sp,
           fontWeight = FontWeight.Bold,
           color = palette.text,
           maxLines = 1,
@@ -1528,7 +1681,8 @@ private fun MediaGridCard(
         )
         Text(
           text = subtitle,
-          fontSize = 11.sp,
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.Medium,
           color = palette.muted,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
@@ -1553,52 +1707,130 @@ fun TrackRow(
 ) {
   val palette = LocalPlayerPalette.current
   val settings = LocalAppSettings.current
-  val radius = (settings.cornerRadiusDp * 0.72f).coerceAtLeast(6f).dp
+  val density = LocalDensity.current
+  val sharedTransition = LocalSharedArtworkTransition.current
+  val radius = (settings.cornerRadiusDp * 0.95f).coerceAtLeast(14f).dp
+  val artRadius = (radius * 0.68f).coerceAtLeast(10.dp)
+  val artRadiusPx = remember(artRadius, density.density) { with(density) { artRadius.toPx() } }
+  var artworkBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
   val dateStr = remember(track.addedAt) {
     trackDateFormat.get()!!.format(Date(track.addedAt))
+  }
+  var isFocused by remember { mutableStateOf(false) }
+  val isHighlighted = isActive || isFocused
+  val ambientColor = rememberArtworkAmbientColor(
+    artworkPath = track.artworkPath,
+    fallbackColor = palette.accent,
+    enabled = isHighlighted
+  )
+  val borderColor by animateColorAsState(
+    targetValue = if (isHighlighted) ambientColor.copy(alpha = 0.56f) else palette.glassBorder,
+    animationSpec = tween(220),
+    label = "trackRowBorder"
+  )
+  val shadowElev by animateDpAsState(
+    targetValue = when {
+      isHighlighted -> if (palette.isDark) 2.dp else 4.dp
+      !palette.isDark -> 1.5.dp
+      else -> 0.dp
+    },
+    animationSpec = tween(220),
+    label = "trackRowShadow"
+  )
+  val rowBrush = remember(
+    palette.elevatedSurfaceTop,
+    palette.elevatedSurfaceBottom,
+    isHighlighted,
+    ambientColor
+  ) {
+    if (isHighlighted) {
+      Brush.horizontalGradient(
+        listOf(
+          lerp(palette.elevatedSurfaceTop, ambientColor, 0.16f),
+          lerp(palette.elevatedSurfaceBottom, ambientColor, 0.06f)
+        )
+      )
+    } else {
+      Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
+    }
   }
 
   Surface(
     shape = RoundedCornerShape(radius),
-    color = if (isActive) palette.accentSoft else palette.glassTileSurface,
-    border = BorderStroke(1.dp, if (isActive) palette.accent.copy(alpha = 0.6f) else palette.glassBorder),
-    shadowElevation = 0.dp,
+    color = Color.Transparent,
+    border = BorderStroke(if (isHighlighted) 1.25.dp else 1.dp, borderColor),
+    shadowElevation = shadowElev,
     modifier = Modifier
       .fillMaxWidth()
       .clip(RoundedCornerShape(radius))
-      .interactiveTap(onClick = onClick)
+      .background(rowBrush)
+      .onFocusChanged { isFocused = it.isFocused }
+      .interactiveTap(focusShape = RoundedCornerShape(radius)) {
+        sharedTransition?.captureTrackRowTap(
+          boundsInRoot = artworkBoundsInRoot,
+          cornerRadiusPx = artRadiusPx,
+          artworkPath = track.artworkPath
+        )
+        onClick()
+      }
       .testTag("track_row_${track.id}")
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 8.dp, vertical = 6.dp),
+        .padding(horizontal = 10.dp, vertical = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp)
+      horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-      Box(contentAlignment = Alignment.Center) {
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .size(48.dp)
+          .onGloballyPositioned { coords ->
+            if (coords.isAttached) {
+              artworkBoundsInRoot = coords.boundsInRoot()
+            }
+          }
+          .shadow(
+            elevation = if (palette.isDark) 0.dp else 2.5.dp,
+            shape = RoundedCornerShape(artRadius),
+            clip = false
+          )
+          .clip(RoundedCornerShape(artRadius))
+          .border(
+            width = 0.75.dp,
+            color = if (isHighlighted) ambientColor.copy(alpha = 0.5f)
+            else if (palette.isDark) Color.White.copy(alpha = 0.12f)
+            else Color.Black.copy(alpha = 0.06f),
+            shape = RoundedCornerShape(artRadius)
+          )
+      ) {
         CoverArtImage(
           artworkPath = track.artworkPath,
           contentDescription = track.title,
           showTextInEmblem = false,
-          thumbnailSizeDp = 46.dp,
-          modifier = Modifier
-            .size(46.dp)
-            .clip(RoundedCornerShape((radius * 0.65f).coerceAtLeast(6.dp)))
+          thumbnailSizeDp = 48.dp,
+          modifier = Modifier.fillMaxSize()
         )
         if (isActive) {
           Box(
             modifier = Modifier
-              .size(46.dp)
-              .clip(RoundedCornerShape((radius * 0.65f).coerceAtLeast(6.dp)))
-              .background(Color.Black.copy(alpha = 0.35f)),
+              .fillMaxSize()
+              .background(
+                Brush.radialGradient(
+                  listOf(
+                    ambientColor.copy(alpha = 0.42f),
+                    Color.Black.copy(alpha = 0.48f)
+                  )
+                )
+              ),
             contentAlignment = Alignment.Center
           ) {
             Icon(
               imageVector = if (isPlaying) AppIcons.GraphicEq else Icons.Rounded.PlayArrow,
               contentDescription = if (isPlaying) "Playing" else "Selected",
               tint = Color.White,
-              modifier = Modifier.size(20.dp)
+              modifier = Modifier.size(21.dp)
             )
           }
         }
@@ -1606,19 +1838,20 @@ fun TrackRow(
 
       Column(
         modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
       ) {
         Text(
           text = track.title,
+          fontFamily = PlusJakartaFontFamily,
           fontSize = 14.sp,
           fontWeight = FontWeight.Bold,
-          color = if (isActive) palette.accent else palette.text,
+          color = if (isActive) ambientColor else palette.text,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
         Text(
           text = "${track.artist} • ${track.album} • $dateStr",
-          fontSize = 11.sp,
+          fontSize = 11.5.sp,
           color = palette.muted,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
@@ -1720,6 +1953,7 @@ internal fun CountBadgePill(text: String) {
     modifier = Modifier
       .clip(CircleShape)
       .background(palette.accentSoft)
+      .border(0.75.dp, palette.accent.copy(alpha = 0.22f), CircleShape)
       .padding(horizontal = 9.dp, vertical = 3.dp)
   ) {
     Text(
@@ -1742,13 +1976,15 @@ internal fun DashedEmptyState(
 ) {
   val palette = LocalPlayerPalette.current
   val settings = LocalAppSettings.current
-  val radius = (settings.cornerRadiusDp * 0.85f).coerceAtLeast(8f).dp
+  val radius = (settings.cornerRadiusDp * 0.95f).coerceAtLeast(14f).dp
 
   Box(
     modifier = modifier
       .fillMaxWidth()
       .clip(RoundedCornerShape(radius))
-      .background(palette.glassTileSurface),
+      .background(
+        Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
+      ),
     contentAlignment = Alignment.Center
   ) {
     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1768,24 +2004,25 @@ internal fun DashedEmptyState(
       verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
       Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = palette.card,
-        border = BorderStroke(1.dp, palette.border),
-        shadowElevation = 0.dp,
-        modifier = Modifier.size(48.dp)
+        shape = RoundedCornerShape(16.dp),
+        color = palette.elevatedSurfaceTop,
+        border = BorderStroke(1.dp, palette.glassBorder),
+        shadowElevation = if (palette.isDark) 0.dp else 4.dp,
+        modifier = Modifier.size(52.dp)
       ) {
         Box(contentAlignment = Alignment.Center) {
           Icon(
             imageVector = icon,
             contentDescription = null,
             tint = palette.accent,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(25.dp)
           )
         }
       }
       Text(
         text = title,
-        fontSize = 16.sp,
+        fontFamily = PlusJakartaFontFamily,
+        fontSize = 16.5.sp,
         fontWeight = FontWeight.Bold,
         color = palette.text,
         textAlign = TextAlign.Center
@@ -1795,7 +2032,7 @@ internal fun DashedEmptyState(
         fontSize = 12.sp,
         color = palette.muted,
         textAlign = TextAlign.Center,
-        lineHeight = 17.sp
+        lineHeight = 17.5.sp
       )
       if (!actionLabel.isNullOrBlank()) {
         Spacer(Modifier.height(2.dp))

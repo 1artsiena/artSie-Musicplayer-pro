@@ -1,6 +1,10 @@
 package com.example.ui.modals
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -36,6 +42,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -52,8 +61,10 @@ import com.example.model.YouTubePlaylistDetail
 import com.example.model.YouTubeSearchFilter
 import com.example.model.YouTubeTrackItem
 import com.example.ui.components.PillButton
+import com.example.ui.components.interactiveTap
 import com.example.ui.icons.AppIcons
 import com.example.ui.theme.LocalPlayerPalette
+import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.viewmodel.YouTubeHubUiState
 
 @Composable
@@ -103,25 +114,51 @@ fun YouTubeOnlineTabPane(
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .padding(horizontal = 12.dp, vertical = if (isLandscape) 8.dp else 10.dp)
+      .padding(horizontal = 14.dp, vertical = if (isLandscape) 10.dp else 13.dp)
       .testTag("online_tab_pane"),
-    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 8.dp)
+    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 7.dp else 10.dp)
   ) {
     // Compact YT music beta header
-    Column(modifier = Modifier.fillMaxWidth()) {
-      Text(
-        text = "YT music beta",
-        fontSize = 16.sp,
-        fontWeight = FontWeight.Bold,
-        color = palette.text
-      )
+    Column(
+      modifier = Modifier.fillMaxWidth(),
+      verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        Text(
+          text = "YT music beta",
+          fontFamily = PlusJakartaFontFamily,
+          fontSize = 18.sp,
+          fontWeight = FontWeight.ExtraBold,
+          letterSpacing = (-0.4).sp,
+          color = palette.text
+        )
+        Box(
+          modifier = Modifier
+            .clip(CircleShape)
+            .background(palette.accentSoft)
+            .border(0.75.dp, palette.accent.copy(alpha = 0.25f), CircleShape)
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+        ) {
+          Text(
+            text = "STREAM",
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.6.sp,
+            color = palette.accent
+          )
+        }
+      }
       Text(
         text = if (state.isLoadingRadio) {
           "Loading YouTube Radio mix…"
         } else {
-          "Background audio, charts & offline M4A/Opus"
+          "Instant audio stream, charts & offline M4A/Opus"
         },
-        fontSize = 11.sp,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.Medium,
         color = palette.muted,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis
@@ -549,23 +586,21 @@ private fun YouTubeSearchResultsPane(
       modifier = Modifier
         .fillMaxWidth()
         .horizontalScroll(rememberScrollState()),
-      horizontalArrangement = Arrangement.spacedBy(6.dp)
+      horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
       YouTubeSearchFilter.entries.forEach { filter ->
-        PillButton(
+        YouTubeCategoryPill(
+          label = filter.label,
+          selected = state.activeFilter == filter,
+          dotColor = palette.accent,
           onClick = { onSelectFilter(filter) },
-          primary = state.activeFilter == filter,
-          minHeight = 30.dp,
-          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
           modifier = Modifier.testTag("youtube_filter_${filter.name.lowercase()}")
-        ) {
-          Text(filter.label, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        }
+        )
       }
     }
 
     LazyColumn(
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(9.dp),
       contentPadding = PaddingValues(bottom = 12.dp)
     ) {
       if (state.isSearching) {
@@ -584,6 +619,7 @@ private fun YouTubeSearchResultsPane(
           item("search_playlists") {
             YouTubePlaylistShelf(
               playlists = state.searchPlaylists,
+              activePlaylistId = state.activePlaylist?.playlistId,
               onOpenPlaylist = onOpenPlaylist
             )
           }
@@ -621,7 +657,7 @@ private fun YouTubeHomeFeedPane(
   onDownloadTrack: (YouTubeTrackItem) -> Unit
 ) {
   val palette = LocalPlayerPalette.current
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
@@ -631,38 +667,43 @@ private fun YouTubeHomeFeedPane(
         modifier = Modifier
           .weight(1f)
           .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
       ) {
         YouTubeMoodCategory.entries.forEach { mood ->
-          PillButton(
+          YouTubeCategoryPill(
+            label = mood.label,
+            selected = state.selectedMood == mood,
+            dotColor = mood.accentSwatch(palette.accent),
             onClick = { onSelectMood(mood, false) },
-            primary = state.selectedMood == mood,
-            minHeight = 30.dp,
-            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp),
             modifier = Modifier.testTag("youtube_mood_${mood.name.lowercase()}")
-          ) {
-            Text(mood.label, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-          }
+          )
         }
       }
-      IconButton(
-        onClick = { onSelectMood(state.selectedMood, true) },
-        modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .size(32.dp)
-          .testTag("youtube_refresh_home_button")
+      Surface(
+        shape = CircleShape,
+        color = palette.elevatedSurfaceTop,
+        border = BorderStroke(1.dp, palette.glassBorder),
+        shadowElevation = if (palette.isDark) 0.dp else 2.dp
       ) {
-        Icon(
-          imageVector = AppIcons.Refresh,
-          contentDescription = "Refresh charts and mood feed",
-          tint = palette.muted,
-          modifier = Modifier.size(17.dp)
-        )
+        IconButton(
+          onClick = { onSelectMood(state.selectedMood, true) },
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(34.dp)
+            .testTag("youtube_refresh_home_button")
+        ) {
+          Icon(
+            imageVector = AppIcons.Refresh,
+            contentDescription = "Refresh charts and mood feed",
+            tint = palette.muted,
+            modifier = Modifier.size(17.dp)
+          )
+        }
       }
     }
 
     LazyColumn(
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(9.dp),
       contentPadding = PaddingValues(bottom = 12.dp)
     ) {
       if (state.isLoadingHome) {
@@ -684,18 +725,42 @@ private fun YouTubeHomeFeedPane(
           item("home_playlists") {
             YouTubePlaylistShelf(
               playlists = state.homePlaylists,
+              activePlaylistId = state.activePlaylist?.playlistId,
               onOpenPlaylist = onOpenPlaylist
             )
           }
         }
         if (state.homeTracks.isNotEmpty()) {
           item("home_tracks_header") {
-            Text(
-              text = "${state.selectedMood.label} Tracks",
-              fontSize = 12.5.sp,
-              fontWeight = FontWeight.Bold,
-              color = palette.muted
-            )
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, bottom = 2.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+              Text(
+                text = "${state.selectedMood.label} Tracks",
+                fontFamily = PlusJakartaFontFamily,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.25).sp,
+                color = palette.text
+              )
+              Box(
+                modifier = Modifier
+                  .clip(CircleShape)
+                  .background(palette.accentSoft)
+                  .padding(horizontal = 8.dp, vertical = 2.dp)
+              ) {
+                Text(
+                  text = "${state.homeTracks.size}",
+                  fontSize = 10.5.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = palette.accent
+                )
+              }
+            }
           }
         }
         items(state.homeTracks, key = { "home_${it.videoId}" }) { item ->
@@ -714,4 +779,87 @@ private fun YouTubeHomeFeedPane(
       }
     }
   }
+}
+
+@Composable
+private fun YouTubeCategoryPill(
+  label: String,
+  selected: Boolean,
+  dotColor: Color,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val palette = LocalPlayerPalette.current
+  val bgTop by animateColorAsState(
+    targetValue = if (selected) dotColor else palette.elevatedSurfaceTop,
+    animationSpec = tween(220),
+    label = "catPillTop"
+  )
+  val bgBottom by animateColorAsState(
+    targetValue = if (selected) {
+      Color(
+        red = (dotColor.red * 0.86f).coerceIn(0f, 1f),
+        green = (dotColor.green * 0.86f).coerceIn(0f, 1f),
+        blue = (dotColor.blue * 0.86f).coerceIn(0f, 1f),
+        alpha = 1f
+      )
+    } else {
+      palette.elevatedSurfaceBottom
+    },
+    animationSpec = tween(220),
+    label = "catPillBottom"
+  )
+  val borderColor by animateColorAsState(
+    targetValue = if (selected) dotColor else palette.glassBorder,
+    animationSpec = tween(220),
+    label = "catPillBorder"
+  )
+
+  Surface(
+    shape = CircleShape,
+    color = Color.Transparent,
+    border = BorderStroke(1.dp, borderColor),
+    shadowElevation = when {
+      selected -> 4.dp
+      !palette.isDark -> 1.5.dp
+      else -> 0.dp
+    },
+    modifier = modifier
+      .defaultMinSize(minHeight = 33.dp)
+      .clip(CircleShape)
+      .background(Brush.verticalGradient(listOf(bgTop, bgBottom)))
+      .interactiveTap(focusShape = CircleShape, onClick = onClick)
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      Box(
+        modifier = Modifier
+          .size(6.5.dp)
+          .clip(CircleShape)
+          .background(if (selected) Color.White else dotColor.copy(alpha = 0.85f))
+      )
+      Text(
+        text = label,
+        fontFamily = PlusJakartaFontFamily,
+        fontSize = 11.5.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+        color = if (selected) Color.White else palette.text,
+        maxLines = 1
+      )
+    }
+  }
+}
+
+private fun YouTubeMoodCategory.accentSwatch(defaultAccent: Color): Color = when (this) {
+  YouTubeMoodCategory.QUICK_PICKS -> defaultAccent
+  YouTubeMoodCategory.CHARTS -> Color(0xFF0284C7)
+  YouTubeMoodCategory.POP -> Color(0xFFEC4899)
+  YouTubeMoodCategory.HIP_HOP -> Color(0xFFEA580C)
+  YouTubeMoodCategory.CHILL -> Color(0xFF4F46E5)
+  YouTubeMoodCategory.WORKOUT -> Color(0xFFE11D48)
+  YouTubeMoodCategory.FOCUS -> Color(0xFF059669)
+  YouTubeMoodCategory.ROCK -> Color(0xFF7C3AED)
 }

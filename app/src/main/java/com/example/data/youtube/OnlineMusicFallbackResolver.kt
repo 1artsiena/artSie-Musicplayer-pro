@@ -170,9 +170,10 @@ internal object OnlineMusicFallbackResolver {
       )
     }
 
-    val proxyFallbackItags = when (quality) {
-      YouTubeAudioQuality.OPUS_MAX -> listOf(251, 140, 18)
-      else -> listOf(140, 251, 18)
+    val proxyFallbackItags = when {
+      json == null -> listOf(140)
+      quality == YouTubeAudioQuality.OPUS_MAX -> listOf(251, 140)
+      else -> listOf(140, 251)
     }
     for (itag in proxyFallbackItags) {
       val (mime, codec, ext) = when (itag) {
@@ -196,7 +197,8 @@ internal object OnlineMusicFallbackResolver {
       )
     }
 
-    for (candidate in candidates.distinctBy { it.url }.filter { it.url !in excludedUrls }.take(3)) {
+    val maxProbes = if (json == null) 1 else 3
+    for (candidate in candidates.distinctBy { it.url }.filter { it.url !in excludedUrls }.take(maxProbes)) {
       if (probeFn(candidate)) {
         return candidate
       }
@@ -361,7 +363,10 @@ internal object OnlineMusicFallbackResolver {
     probeFn: (YouTubeResolvedAudioStream) -> Boolean
   ): YouTubeResolvedAudioStream? {
     val encoded = URLEncoder.encode(query, "UTF-8")
-    val hosts = listOf("https://saavn.dev/api/search/songs?query=$encoded&limit=5")
+    val hosts = listOf(
+      "https://saavn.dev/api/search/songs?query=$encoded&limit=5",
+      "https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=$encoded&limit=5"
+    )
     for (url in hosts) {
       val json = getJson(url, timeoutMs = 2_400) ?: continue
       val candidate = parseJioSaavnSearchStream(json, videoId, expectedTitle, quality) ?: continue

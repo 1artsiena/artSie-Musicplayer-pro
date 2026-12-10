@@ -405,7 +405,7 @@ data class AppSettings(
   val eq: EqSettings = EqSettings(),
   val lyrics: LyricsSettings = LyricsSettings(),
   val visualizer: VisualizerSettings = VisualizerSettings(),
-  val coverAnim: CoverAnimStyle = CoverAnimStyle.NONE,
+  val coverAnim: CoverAnimStyle = CoverAnimStyle.SPIN,
   val coverAnimSpeed: Float = 1.0f,
   val coverBeatBounce: Boolean = true,
   val coverBounceIntensity: Float = 1.0f,

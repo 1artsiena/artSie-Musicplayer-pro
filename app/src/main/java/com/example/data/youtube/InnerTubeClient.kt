@@ -64,7 +64,8 @@ object InnerTubeClient {
     val deviceMake: String? = null,
     val deviceModel: String? = null,
     val clientScreen: String? = null,
-    val embedUrl: String? = null
+    val embedUrl: String? = null,
+    val requiresProbe: Boolean = false
   )
 
   private data class PostResult(
@@ -85,7 +86,22 @@ object InnerTubeClient {
       osName = "Android",
       osVersion = "12L",
       deviceMake = "Oculus",
-      deviceModel = "Quest 3"
+      deviceModel = "Quest 3",
+      requiresProbe = false
+    ),
+    PlayerClientProfile(
+      clientName = "ANDROID_VR",
+      clientHeaderId = "28",
+      clientVersion = "1.60.19",
+      userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+      sendOriginReferer = false,
+      supportsCookieAuth = false,
+      androidSdkVersion = 32,
+      osName = "Android",
+      osVersion = "12L",
+      deviceMake = "Oculus",
+      deviceModel = "Quest 3",
+      requiresProbe = false
     ),
     PlayerClientProfile(
       clientName = "TVHTML5",
@@ -94,7 +110,43 @@ object InnerTubeClient {
       userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
       sendOriginReferer = true,
       supportsCookieAuth = true,
-      needsSignatureTimestamp = true
+      needsSignatureTimestamp = true,
+      requiresProbe = false
+    ),
+    PlayerClientProfile(
+      clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+      clientHeaderId = "85",
+      clientVersion = "2.0",
+      userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+      sendOriginReferer = true,
+      supportsCookieAuth = true,
+      needsSignatureTimestamp = true,
+      clientScreen = "EMBED",
+      embedUrl = "https://www.youtube.com/",
+      requiresProbe = true
+    ),
+    PlayerClientProfile(
+      clientName = "WEB_EMBEDDED_PLAYER",
+      clientHeaderId = "56",
+      clientVersion = "1.20250421.01.00",
+      userAgent = WEB_UA,
+      sendOriginReferer = true,
+      supportsCookieAuth = true,
+      needsSignatureTimestamp = true,
+      clientScreen = "EMBED",
+      embedUrl = "https://www.youtube.com/",
+      requiresProbe = true
+    ),
+    PlayerClientProfile(
+      clientName = "MWEB",
+      clientHeaderId = "2",
+      clientVersion = "2.20250421.01.00",
+      userAgent = MWEB_UA,
+      sendOriginReferer = true,
+      requestOrigin = MWEB_ORIGIN,
+      supportsCookieAuth = true,
+      needsSignatureTimestamp = true,
+      requiresProbe = true
     ),
     PlayerClientProfile(
       clientName = "IOS",
@@ -106,52 +158,8 @@ object InnerTubeClient {
       osName = "iOS",
       osVersion = "18.3.2.22D82",
       deviceMake = "Apple",
-      deviceModel = "iPhone16,2"
-    ),
-    PlayerClientProfile(
-      clientName = "ANDROID_VR",
-      clientHeaderId = "28",
-      clientVersion = "1.65.10",
-      userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-      sendOriginReferer = false,
-      supportsCookieAuth = false,
-      androidSdkVersion = 32,
-      osName = "Android",
-      osVersion = "12L",
-      deviceMake = "Oculus",
-      deviceModel = "Quest 3"
-    ),
-    PlayerClientProfile(
-      clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-      clientHeaderId = "85",
-      clientVersion = "2.0",
-      userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
-      sendOriginReferer = true,
-      supportsCookieAuth = true,
-      needsSignatureTimestamp = true,
-      clientScreen = "EMBED",
-      embedUrl = "https://www.youtube.com/"
-    ),
-    PlayerClientProfile(
-      clientName = "WEB_EMBEDDED_PLAYER",
-      clientHeaderId = "56",
-      clientVersion = "1.20250421.01.00",
-      userAgent = WEB_UA,
-      sendOriginReferer = true,
-      supportsCookieAuth = true,
-      needsSignatureTimestamp = true,
-      clientScreen = "EMBED",
-      embedUrl = "https://www.youtube.com/"
-    ),
-    PlayerClientProfile(
-      clientName = "MWEB",
-      clientHeaderId = "2",
-      clientVersion = "2.20250421.01.00",
-      userAgent = MWEB_UA,
-      sendOriginReferer = true,
-      requestOrigin = MWEB_ORIGIN,
-      supportsCookieAuth = true,
-      needsSignatureTimestamp = true
+      deviceModel = "iPhone16,2",
+      requiresProbe = true
     ),
     PlayerClientProfile(
       clientName = "ANDROID",
@@ -164,7 +172,8 @@ object InnerTubeClient {
       osName = "Android",
       osVersion = "14",
       deviceMake = "Google",
-      deviceModel = "Pixel 8"
+      deviceModel = "Pixel 8",
+      requiresProbe = true
     )
   )
 
@@ -244,6 +253,42 @@ object InnerTubeClient {
       if (key.startsWith(prefix)) {
         streamCache.remove(key)
       }
+    }
+  }
+
+  fun reportStreamFailure(
+    videoId: String,
+    failedStream: YouTubeResolvedAudioStream?,
+    httpCode: Int? = null
+  ) {
+    invalidateStream(videoId)
+    val failedUrl = failedStream?.url
+    val failedProfile = failedStream?.sourceProfileKey?.takeIf { it.isNotBlank() }
+    if (failedProfile != null && (httpCode == null || httpCode in setOf(401, 403, 404, 410, 429))) {
+      penalizeProfile(failedProfile)
+    }
+    val prefix = "${videoId}_"
+    backupCandidatesByKey.keys.toList().forEach { key ->
+      if (key.startsWith(prefix)) {
+        val current = backupCandidatesByKey[key] ?: return@forEach
+        val filtered = filterBackupCandidatesAfterFailure(current, failedUrl, failedProfile)
+        if (filtered.isEmpty()) {
+          backupCandidatesByKey.remove(key)
+        } else {
+          backupCandidatesByKey[key] = filtered
+        }
+      }
+    }
+  }
+
+  internal fun filterBackupCandidatesAfterFailure(
+    candidates: List<YouTubeResolvedAudioStream>,
+    failedUrl: String?,
+    failedProfileKey: String?
+  ): List<YouTubeResolvedAudioStream> {
+    return candidates.filter { candidate ->
+      (failedUrl == null || candidate.url != failedUrl) &&
+        (failedProfileKey.isNullOrBlank() || candidate.sourceProfileKey != failedProfileKey)
     }
   }
 
@@ -709,16 +754,39 @@ object InnerTubeClient {
       streamCache.remove(cacheKey)
     }
 
-    // Zero-latency retry recovery: reuse alternate URLs gathered during earlier parallel resolution.
+    // Zero-latency retry recovery: reuse alternate verified URLs from other profiles/mirrors.
     if (excludedUrls.isNotEmpty()) {
-      backupCandidatesByKey[cacheKey]?.firstOrNull { candidate ->
-        candidate.url !in excludedUrls &&
-          candidate.expiresAtMs > now + 180_000L &&
-          probeStreamUrl(candidate).first
-      }?.let { backup ->
-        streamCache[cacheKey] = backup
-        lastFailureByVideoId.remove(videoId)
-        return backup
+      val backups = backupCandidatesByKey[cacheKey].orEmpty()
+      val remainingBackups = backups.toMutableList()
+      for (candidate in backups) {
+        if (candidate.url in excludedUrls || candidate.expiresAtMs <= now + 180_000L) {
+          remainingBackups.remove(candidate)
+          continue
+        }
+        val (reachable, code) = probeStreamUrl(candidate)
+        if (reachable) {
+          remainingBackups.remove(candidate)
+          if (remainingBackups.isEmpty()) {
+            backupCandidatesByKey.remove(cacheKey)
+          } else {
+            backupCandidatesByKey[cacheKey] = remainingBackups
+          }
+          streamCache[cacheKey] = candidate
+          lastFailureByVideoId.remove(videoId)
+          return candidate
+        }
+        if (candidate.sourceProfileKey.isNotBlank() && (code == 0 || code in setOf(401, 403, 404, 410, 429))) {
+          penalizeProfile(candidate.sourceProfileKey)
+        }
+        remainingBackups.removeAll {
+          it.url == candidate.url ||
+            (candidate.sourceProfileKey.isNotBlank() && it.sourceProfileKey == candidate.sourceProfileKey)
+        }
+      }
+      if (remainingBackups.isEmpty()) {
+        backupCandidatesByKey.remove(cacheKey)
+      } else {
+        backupCandidatesByKey[cacheKey] = remainingBackups
       }
     }
 
@@ -858,7 +926,7 @@ object InnerTubeClient {
         quality = quality,
         approxDurationMs = approxDurationMs,
         allowMuxedFallback = false
-      ).map { it.copy(headers = streamHeaders) }
+      ).map { it.copy(headers = streamHeaders, sourceProfileKey = pKey) }
     )
     candidates.addAll(
       InnerTubeParsers.selectAudioCandidates(
@@ -868,7 +936,7 @@ object InnerTubeClient {
         quality = quality,
         approxDurationMs = approxDurationMs,
         allowMuxedFallback = true
-      ).map { it.copy(headers = streamHeaders) }
+      ).map { it.copy(headers = streamHeaders, sourceProfileKey = pKey) }
     )
 
     val distinctCandidates = candidates
@@ -881,7 +949,7 @@ object InnerTubeClient {
       return ProfileAttemptOutcome(failureReason = failureMsg ?: "No direct audio URL returned")
     }
 
-    if (!verifyPlayback && (profileFailureCount[pKey] ?: 0) == 0 && distinctCandidates.isNotEmpty()) {
+    if (!verifyPlayback && !profile.requiresProbe && (profileFailureCount[pKey] ?: 0) == 0 && distinctCandidates.isNotEmpty()) {
       val latencyMs = (System.nanoTime() - startNs) / 1_000_000L
       recordProfileSuccess(pKey, latencyMs)
       return ProfileAttemptOutcome(
@@ -890,14 +958,25 @@ object InnerTubeClient {
       )
     }
 
-    for ((idx, candidate) in distinctCandidates.withIndex()) {
+    val probePool = buildList {
+      val firstPure = distinctCandidates.firstOrNull { it.fileExtension != "mp4" }
+      val firstMuxed = distinctCandidates.firstOrNull { it.fileExtension == "mp4" }
+      firstPure?.let { add(it) }
+      if (firstMuxed != null && firstMuxed.url != firstPure?.url) add(firstMuxed)
+      for (c in distinctCandidates) {
+        if (size >= 2) break
+        if (none { it.url == c.url }) add(c)
+      }
+    }
+
+    for (candidate in probePool) {
       val (reachable, probeCode) = probeStreamUrl(candidate)
       if (reachable) {
         val latencyMs = (System.nanoTime() - startNs) / 1_000_000L
         recordProfileSuccess(pKey, latencyMs)
         return ProfileAttemptOutcome(
           stream = candidate,
-          backups = distinctCandidates.filterIndexed { i, _ -> i > idx }
+          backups = distinctCandidates.filter { it.url != candidate.url }
         )
       }
       failureMsg = if (probeCode > 0) "Stream blocked (HTTP $probeCode)" else "Stream connection failed"
@@ -991,7 +1070,7 @@ object InnerTubeClient {
           }
         }
       }
-      val tier1Deadline = System.currentTimeMillis() + 3_200L
+      val tier1Deadline = System.currentTimeMillis() + 3_600L
       while (tier1Winner.get() == null && tier1Latch.count > 0 && System.currentTimeMillis() < tier1Deadline) {
         tier1Latch.await(80L, TimeUnit.MILLISECONDS)
       }
@@ -1024,8 +1103,8 @@ object InnerTubeClient {
         quality = quality,
         excludedUrls = excludedUrls,
         maxHostsPerType = 4,
-        timeoutMs = 3_600L
-      ) { probeStreamUrl(it).first }
+        timeoutMs = 3_800L
+      ) { probeStreamUrl(it).first }?.copy(sourceProfileKey = "MIRROR")
     }
     appContext?.let { ctx ->
       tier2Tasks.add {
@@ -1036,7 +1115,7 @@ object InnerTubeClient {
           excludedUrls = excludedUrls
         )
         if (wvStream != null && wvStream.url !in excludedUrls && probeStreamUrl(wvStream).first) {
-          wvStream
+          wvStream.copy(sourceProfileKey = "WEBVIEW")
         } else {
           if (wvBotCheck && !isSignedIn()) {
             failureRef.set("Sign-in / bot check (LOGIN_REQUIRED)")
@@ -1062,7 +1141,7 @@ object InnerTubeClient {
           artist = effectiveArtist,
           quality = quality,
           excludedUrls = excludedUrls
-        ) { probeStreamUrl(it).first }
+        ) { probeStreamUrl(it).first }?.copy(sourceProfileKey = "OPEN_FALLBACK")
       }
     }
 
@@ -1084,7 +1163,7 @@ object InnerTubeClient {
           }
         }
       }
-      val tier2Deadline = System.currentTimeMillis() + 5_500L
+      val tier2Deadline = System.currentTimeMillis() + 7_200L
       while (tier2Winner.get() == null && tier2Latch.count > 0 && System.currentTimeMillis() < tier2Deadline) {
         tier2Latch.await(100L, TimeUnit.MILLISECONDS)
       }
@@ -1123,18 +1202,19 @@ object InnerTubeClient {
       clientHeaderId = WEB_REMIX_CLIENT_ID,
       clientVersion = WEB_REMIX_VERSION,
       useCookieAuth = false,
-      connectTimeoutMs = 3_500,
-      readTimeoutMs = 4_500
+      connectTimeoutMs = 3_000,
+      readTimeoutMs = 4_000
     ).json ?: return null
     val parsed = InnerTubeParsers.parseWebRemixSearch(json)
     val alternateIds = parsed.tracks
       .asSequence()
       .map { it.videoId }
       .filter { it.isNotBlank() && it != originalVideoId }
-      .take(2)
+      .take(3)
       .toList()
+    val candidateProfiles = orderedPlayerProfiles().take(4)
     for (altId in alternateIds) {
-      for (profile in orderedPlayerProfiles().take(2)) {
+      for (profile in candidateProfiles) {
         val outcome = attemptPlayerProfile(profile, altId, quality, excludedUrls, verifyPlayback = true)
         if (outcome.stream != null) {
           return outcome.stream.copy(videoId = originalVideoId)
@@ -1203,10 +1283,27 @@ object InnerTubeClient {
             ?.let { cachedApiKey = it }
         }
         if (cachedSts <= 0) {
-          Regex("\"sts\"\\s*:\\s*(\\d+)").find(embedHtml)?.groupValues?.getOrNull(1)
+          val inlineSts = Regex("\"sts\"\\s*:\\s*(\\d+)").find(embedHtml)?.groupValues?.getOrNull(1)
             ?.toIntOrNull()
             ?.takeIf { it > 10_000 }
-            ?.let { cachedSts = it }
+          if (inlineSts != null) {
+            cachedSts = inlineSts
+          } else {
+            val jsPath = Regex("\"jsUrl\"\\s*:\\s*\"([^\"]+base\\.js)\"")
+              .find(embedHtml)?.groupValues?.getOrNull(1)
+              ?.replace("\\/", "/")
+              ?.takeIf { it.isNotBlank() }
+            if (jsPath != null) {
+              val fullJsUrl = if (jsPath.startsWith("http")) jsPath else "$YT_ORIGIN$jsPath"
+              val jsText = getText(fullJsUrl, WEB_UA, timeoutMs = 3_000)
+              val jsSts = jsText?.let {
+                Regex("signatureTimestamp\\s*[:=]\\s*(\\d{5,6})").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull()
+              }
+              if (jsSts != null && jsSts > 10_000) {
+                cachedSts = jsSts
+              }
+            }
+          }
         }
       }
     }
@@ -1224,7 +1321,7 @@ object InnerTubeClient {
       url = stream.url,
       userAgent = stream.userAgent,
       headers = stream.headers,
-      rangeHeader = "bytes=0-2047"
+      rangeHeader = "bytes=0-1023"
     )
   }
 
@@ -1238,8 +1335,8 @@ object InnerTubeClient {
     return try {
       conn = (URL(url).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
-        connectTimeout = 2_200
-        readTimeout = 2_500
+        connectTimeout = 1_800
+        readTimeout = 2_000
         instanceFollowRedirects = true
         setRequestProperty("User-Agent", userAgent)
         for ((k, v) in headers) {

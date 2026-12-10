@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal object YouTubeWebViewExtractor {
 
-  private const val EXTRACT_TIMEOUT_MS = 6_000L
+  private const val EXTRACT_TIMEOUT_MS = 6_200L
   private const val YT_ORIGIN = "https://www.youtube.com"
   private const val MWEB_ORIGIN = "https://m.youtube.com"
 
@@ -38,7 +38,7 @@ internal object YouTubeWebViewExtractor {
 
     val latch = CountDownLatch(1)
     val finished = AtomicBoolean(false)
-    val triedMwebFallback = AtomicBoolean(false)
+    val triedMwebFallback = AtomicBoolean(excludedUrls.isNotEmpty())
     val resolvedStream = AtomicReference<YouTubeResolvedAudioStream?>(null)
     val fallbackCandidate = AtomicReference<YouTubeResolvedAudioStream?>(null)
     val capturedPoToken = AtomicReference<String?>(null)
@@ -93,10 +93,9 @@ internal object YouTubeWebViewExtractor {
           ): WebResourceResponse? {
             val reqUrl = request?.url?.toString().orEmpty()
             if (reqUrl.contains("googlevideo.com/videoplayback")) {
-              val parsedUri = runCatching { Uri.parse(reqUrl) }.getOrNull()
-              val pot = parsedUri?.getQueryParameter("pot")?.takeIf { it.isNotBlank() }
-              if (pot != null) {
-                capturedPoToken.compareAndSet(null, pot)
+              val rawPot = extractRawQueryParam(reqUrl, "pot")?.takeIf { it.isNotBlank() }
+              if (rawPot != null) {
+                capturedPoToken.compareAndSet(null, rawPot)
               }
               val pageOrigin = if (triedMwebFallback.get()) MWEB_ORIGIN else YT_ORIGIN
               val parsed = parseAudioPlaybackUrl(reqUrl, videoId, ua, pageOrigin)
@@ -159,9 +158,27 @@ internal object YouTubeWebViewExtractor {
 
                 if (videoSrc.contains("googlevideo.com/videoplayback")) {
                   val parsed = parseAudioPlaybackUrl(videoSrc, videoId, ua, pageOrigin)
-                  if (parsed != null && parsed.url !in excludedUrls && resolvedStream.compareAndSet(null, parsed)) {
-                    complete()
-                    return@evaluateJavascript
+                    ?.let { attachPoTokenAndHeaders(it, capturedPoToken.get(), headers) }
+                  if (parsed != null && parsed.url !in excludedUrls) {
+                    if (extractRawQueryParam(parsed.url, "pot") != null) {
+                      if (resolvedStream.compareAndSet(null, parsed)) {
+                        complete()
+                        return@evaluateJavascript
+                      }
+                    } else {
+                      fallbackCandidate.compareAndSet(null, parsed)
+                      mainHandler.postDelayed({
+                        if (!finished.get() && resolvedStream.get() == null) {
+                          val base = fallbackCandidate.get()
+                          if (base != null) {
+                            val withPot = attachPoTokenAndHeaders(base, capturedPoToken.get(), headers)
+                            if (withPot.url !in excludedUrls && resolvedStream.compareAndSet(null, withPot)) {
+                              complete()
+                            }
+                          }
+                        }
+                      }, 750L)
+                    }
                   }
                 }
 
@@ -201,7 +218,7 @@ internal object YouTubeWebViewExtractor {
                           }
                         }
                       }
-                    }, 1_200L)
+                    }, 900L)
                   }
                 }
 
@@ -224,7 +241,12 @@ internal object YouTubeWebViewExtractor {
           }
         }
 
-        wv.loadUrl("$YT_ORIGIN/embed/$videoId?autoplay=1&mute=1")
+        val initialUrl = if (triedMwebFallback.get()) {
+          "$MWEB_ORIGIN/watch?v=$videoId"
+        } else {
+          "$YT_ORIGIN/embed/$videoId?autoplay=1&mute=1"
+        }
+        wv.loadUrl(initialUrl)
       } catch (_: Throwable) {
         complete()
       }
@@ -250,16 +272,56 @@ internal object YouTubeWebViewExtractor {
 
   private fun attachPoTokenAndHeaders(
     stream: YouTubeResolvedAudioStream,
-    pot: String?,
+    rawPot: String?,
     headers: Map<String, String>
   ): YouTubeResolvedAudioStream {
-    val updatedUrl = if (!pot.isNullOrBlank() && !stream.url.contains("pot=")) {
-      val sep = if (stream.url.contains('?')) "&" else "?"
-      "${stream.url}${sep}pot=${Uri.encode(pot)}"
-    } else {
-      stream.url
-    }
+    val updatedUrl = appendQueryParamRawIfMissing(stream.url, "pot", rawPot)
     return stream.copy(url = updatedUrl, headers = headers)
+  }
+
+  internal fun stripRangeQueryParamsPreserveEncoding(rawUrl: String): String {
+    val hashIdx = rawUrl.indexOf('#')
+    val withoutHash = if (hashIdx >= 0) rawUrl.substring(0, hashIdx) else rawUrl
+    val fragment = if (hashIdx >= 0) rawUrl.substring(hashIdx) else ""
+    val qIdx = withoutHash.indexOf('?')
+    if (qIdx < 0) return rawUrl
+    val base = withoutHash.substring(0, qIdx)
+    val rawQuery = withoutHash.substring(qIdx + 1)
+    if (rawQuery.isBlank()) return rawUrl
+    val filtered = rawQuery.split('&').filter { pair ->
+      if (pair.isEmpty()) return@filter false
+      val name = pair.substringBefore('=')
+      name != "range" && name != "rn" && name != "rbuf"
+    }
+    return if (filtered.isEmpty()) {
+      "$base$fragment"
+    } else {
+      "$base?${filtered.joinToString("&")}$fragment"
+    }
+  }
+
+  internal fun extractRawQueryParam(rawUrl: String, paramName: String): String? {
+    val withoutHash = rawUrl.substringBefore('#')
+    val qIdx = withoutHash.indexOf('?')
+    if (qIdx < 0) return null
+    val rawQuery = withoutHash.substring(qIdx + 1)
+    for (pair in rawQuery.split('&')) {
+      val eqIdx = pair.indexOf('=')
+      if (eqIdx > 0 && pair.substring(0, eqIdx) == paramName) {
+        return pair.substring(eqIdx + 1).takeIf { it.isNotBlank() }
+      }
+    }
+    return null
+  }
+
+  internal fun appendQueryParamRawIfMissing(url: String, key: String, rawValue: String?): String {
+    if (rawValue.isNullOrBlank()) return url
+    if (extractRawQueryParam(url, key) != null) return url
+    val hashIdx = url.indexOf('#')
+    val base = if (hashIdx >= 0) url.substring(0, hashIdx) else url
+    val fragment = if (hashIdx >= 0) url.substring(hashIdx) else ""
+    val sep = if (base.contains('?')) "&" else "?"
+    return "$base${sep}$key=$rawValue$fragment"
   }
 
   private fun parseAudioPlaybackUrl(
@@ -278,14 +340,7 @@ internal object YouTubeWebViewExtractor {
     val isMuxedFallback = itag in setOf(18, 22)
     if (!isPureAudio && !isMuxedFallback) return null
 
-    val builder = uri.buildUpon().clearQuery()
-    for (name in uri.queryParameterNames) {
-      if (name == "range" || name == "rn" || name == "rbuf") continue
-      for (value in uri.getQueryParameters(name)) {
-        builder.appendQueryParameter(name, value)
-      }
-    }
-    val cleanUrl = builder.build().toString()
+    val cleanUrl = stripRangeQueryParamsPreserveEncoding(rawUrl)
     val expireSec = uri.getQueryParameter("expire")?.toLongOrNull()
     val expiresAtMs = if (expireSec != null && expireSec > 1_000_000_000L) {
       expireSec * 1000L

@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -76,6 +77,9 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.lerp as lerpRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
@@ -85,8 +89,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -101,6 +107,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -119,11 +126,14 @@ import com.example.model.ThemeConfig
 import com.example.model.Track
 import com.example.player.PlaybackUiState
 import com.example.ui.components.BackgroundVideoPlayer
+import com.example.ui.components.CoverArtImage
 import com.example.ui.components.LocalAsyncImage
+import com.example.ui.components.LocalSharedArtworkTransition
 import com.example.ui.components.PillButton
 import com.example.ui.components.computePagerTabSelectionWeight
 import com.example.ui.components.drawPagerSlidingPill
 import com.example.ui.components.isTvDevice
+import com.example.ui.components.rememberSharedArtworkTransitionState
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.modals.DonationDialog
 import com.example.ui.modals.EditTrackDialog
@@ -141,6 +151,8 @@ import com.example.ui.modals.YouTubeOnlineTabPane
 import com.example.ui.theme.LocalModalViewportBounds
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.ui.theme.ModalViewportBounds
+import com.example.ui.theme.PlusJakartaFontFamily
+import com.example.ui.theme.rememberArtworkAmbientColor
 import com.example.viewmodel.MusicPlayerViewModel
 import com.example.voice.VoiceListeningMode
 import com.example.voice.VoiceUiState
@@ -153,6 +165,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun MainShellScreen(
@@ -295,14 +308,33 @@ fun MainShellScreen(
     val isLandscape = maxWidth > maxHeight || isWideTablet
     val showBackdrop = (bgImageModel != null || bgVideoFile != null) && (!isLandscape || themeConfig.showBgInLandscape)
 
+    val sharedArtworkTransition = rememberSharedArtworkTransitionState()
+    var shellContainerOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+
     val viewportBounds = remember(maxWidth, containerMaxHeight) {
       ModalViewportBounds(
         portraitBaseWidth = minOf(maxWidth, containerMaxHeight),
         availableHeight = containerMaxHeight
       )
     }
-    CompositionLocalProvider(LocalModalViewportBounds provides viewportBounds) {
-      Box(modifier = Modifier.fillMaxSize()) {
+    CompositionLocalProvider(
+      LocalModalViewportBounds provides viewportBounds,
+      LocalSharedArtworkTransition provides sharedArtworkTransition
+    ) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .onGloballyPositioned { coords ->
+            if (coords.isAttached) {
+              val origin = coords.positionInRoot()
+              if (abs(origin.x - shellContainerOriginInRoot.x) > 0.5f ||
+                abs(origin.y - shellContainerOriginInRoot.y) > 0.5f
+              ) {
+                shellContainerOriginInRoot = origin
+              }
+            }
+          }
+      ) {
     // Full-bleed Wallpaper (custom or bundled default) / Video BGV / Cover Backdrop spanning portrait & landscape
     if (showBackdrop) {
       if (bgImageModel != null) {
@@ -354,6 +386,46 @@ fun MainShellScreen(
           .then(dimOverlayModifier)
       )
     }
+
+    // Gentle atmospheric radial glow tinted by the active track artwork
+    val shellAmbientColor = rememberArtworkAmbientColor(
+      artworkPath = currentTrack?.artworkPath,
+      fallbackColor = palette.accent,
+      enabled = currentTrack != null
+    )
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .drawBehind {
+          val bloomAlpha = if (palette.isDark) 0.14f else 0.12f
+          val tealAlpha = if (palette.isDark) 0.10f else 0.08f
+          drawCircle(
+            brush = androidx.compose.ui.graphics.Brush.radialGradient(
+              colors = listOf(
+                shellAmbientColor.copy(alpha = bloomAlpha),
+                shellAmbientColor.copy(alpha = bloomAlpha * 0.35f),
+                Color.Transparent
+              ),
+              center = androidx.compose.ui.geometry.Offset(size.width * 0.16f, size.height * 0.10f),
+              radius = size.maxDimension * 0.65f
+            ),
+            radius = size.maxDimension * 0.65f,
+            center = androidx.compose.ui.geometry.Offset(size.width * 0.16f, size.height * 0.10f)
+          )
+          drawCircle(
+            brush = androidx.compose.ui.graphics.Brush.radialGradient(
+              colors = listOf(
+                palette.teal.copy(alpha = tealAlpha),
+                Color.Transparent
+              ),
+              center = androidx.compose.ui.geometry.Offset(size.width * 0.88f, size.height * 0.72f),
+              radius = size.maxDimension * 0.55f
+            ),
+            radius = size.maxDimension * 0.55f,
+            center = androidx.compose.ui.geometry.Offset(size.width * 0.88f, size.height * 0.72f)
+          )
+        }
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
       val layoutDirection = LocalLayoutDirection.current
@@ -429,6 +501,7 @@ fun MainShellScreen(
                   transitionStyle = appSettings.tabTransition,
                   cornerRadiusDp = appSettings.cornerRadiusDp,
                   isLandscape = isLandscape,
+                  isSplitPane = true,
                   viewModel = viewModel,
                   onPickAudioFiles = onPickAudioFiles,
                   onLinkFolder = onPickFolderTree,
@@ -493,11 +566,12 @@ fun MainShellScreen(
           }
         }
       } else {
-        // Mobile Portrait / Compact Layout with finger-following Now Playing sheet
+        // Mobile Portrait / Compact Layout with finger-following Now Playing vinyl morph sheet
         val density = LocalDensity.current
         val fullHeightPx = with(density) { containerMaxHeight.toPx() }.coerceAtLeast(1f)
         val sheetProgress = remember { Animatable(if (uiState.isFullScreenOpen) 1f else 0f) }
         var isDraggingSheet by remember { mutableStateOf(false) }
+        var isExpandingTransition by remember { mutableStateOf(uiState.isFullScreenOpen) }
 
         LaunchedEffect(Unit) {
           snapshotFlow { sheetProgress.value >= 0.99f }
@@ -505,13 +579,24 @@ fun MainShellScreen(
             .collect { isCompactSheetCovering = it }
         }
 
+        LaunchedEffect(Unit) {
+          snapshotFlow { sheetProgress.value <= 0.002f && !uiState.isFullScreenOpen }
+            .distinctUntilChanged()
+            .collect { fullyClosed ->
+              if (fullyClosed) {
+                sharedArtworkTransition.clearTappedOriginAfterCollapse()
+              }
+            }
+        }
+
         LaunchedEffect(uiState.isFullScreenOpen) {
+          isExpandingTransition = uiState.isFullScreenOpen
           if (!isDraggingSheet) {
             val target = if (uiState.isFullScreenOpen) 1f else 0f
             if (abs(sheetProgress.value - target) > 0.001f) {
               sheetProgress.animateTo(
                 targetValue = target,
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f)
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 310f)
               )
             }
           }
@@ -519,6 +604,10 @@ fun MainShellScreen(
 
         val onSheetDragStart: () -> Unit = {
           isDraggingSheet = true
+          isExpandingTransition = sheetProgress.value < 0.5f
+          if (sheetProgress.value < 0.5f) {
+            sharedArtworkTransition.markMiniPlayerExpand()
+          }
         }
         val onSheetDragDelta: (Float) -> Unit = { deltaYPx ->
           val next = (sheetProgress.value - deltaYPx / fullHeightPx).coerceIn(0f, 1f)
@@ -532,12 +621,13 @@ fun MainShellScreen(
             velocityYPx > 600f -> false
             else -> sheetProgress.value >= 0.25f
           }
+          isExpandingTransition = shouldOpen
           scope.launch {
             if (shouldOpen) viewModel.openFullScreen() else viewModel.closeFullScreen()
             sheetProgress.animateTo(
               targetValue = if (shouldOpen) 1f else 0f,
               initialVelocity = (-velocityYPx / fullHeightPx).coerceIn(-6f, 6f),
-              animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f)
+              animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f)
             )
             isDraggingSheet = false
           }
@@ -603,6 +693,7 @@ fun MainShellScreen(
                 transitionStyle = appSettings.tabTransition,
                 cornerRadiusDp = appSettings.cornerRadiusDp,
                 isLandscape = isLandscape,
+                isSplitPane = false,
                 viewModel = viewModel,
                 onPickAudioFiles = onPickAudioFiles,
                 onLinkFolder = onPickFolderTree,
@@ -628,13 +719,17 @@ fun MainShellScreen(
           derivedStateOf { sheetProgress.value > 0.002f || uiState.isFullScreenOpen }
         }
 
-        // Finger-following Full-Screen Now Playing & Karaoke Sheet
+        // Finger-following Full-Screen Now Playing & Karaoke Sheet with Shared-Element Artwork Morph
         if (isSheetVisible) {
+          val (startArtBounds, startArtCornerPx) = sharedArtworkTransition.resolveStartBounds(isExpanding = isExpandingTransition)
+          val targetVinylBounds = sharedArtworkTransition.vinylCenterLabelBoundsInRoot
+          val useSharedVinylMorph = uiState.activePlayerTab == PlayerSheetTab.NOW_PLAYING && startArtBounds != null
+
           Box(
             modifier = Modifier
               .fillMaxSize()
               .drawWithContent {
-                val scrimAlpha = (0.42f * sheetProgress.value).coerceIn(0f, 0.42f)
+                val scrimAlpha = (0.36f * sheetProgress.value).coerceIn(0f, 0.36f)
                 if (scrimAlpha > 0f) {
                   drawRect(Color.Black.copy(alpha = scrimAlpha))
                 }
@@ -676,23 +771,14 @@ fun MainShellScreen(
             val isBackdropVideoVisible by remember {
               derivedStateOf { sheetProgress.value > 0.005f }
             }
+            val p = sheetProgress.value.coerceIn(0f, 1f)
             Box(
               modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                  val p = sheetProgress.value
-                  translationY = (1f - p) * fullHeightPx
-                  if (p < 0.998f) {
-                    val cornerPx = ((1f - p) * 24f).coerceAtLeast(0f) * this.density
-                    clip = cornerPx > 0.5f
-                    shape = if (cornerPx > 0.5f) {
-                      RoundedCornerShape(topStart = cornerPx, topEnd = cornerPx)
-                    } else {
-                      RectangleShape
-                    }
-                  } else {
-                    clip = false
-                    shape = RectangleShape
+                  if (!useSharedVinylMorph) {
+                    translationY = (1f - p) * 56.dp.toPx()
+                    alpha = p
                   }
                 }
             ) {
@@ -716,8 +802,59 @@ fun MainShellScreen(
                 onMicTap = onMicTap,
                 onClose = { viewModel.closeFullScreen() },
                 onPickLrcFile = { onPickLrcFile(null) },
-                onPickAudioFiles = onPickAudioFiles
+                onPickAudioFiles = onPickAudioFiles,
+                sheetExpandProgress = p,
+                sharedTransitionActive = useSharedVinylMorph && targetVinylBounds != null
               )
+            }
+
+            // Floating shared-element album art morphing smoothly into the vinyl center label
+            if (useSharedVinylMorph && targetVinylBounds != null && p in 0.002f..0.992f) {
+              val morphedRect = lerpRect(startArtBounds, targetVinylBounds, p)
+              val targetCornerPx = minOf(targetVinylBounds.width, targetVinylBounds.height) / 2f
+              val morphedCornerPx = startArtCornerPx + (targetCornerPx - startArtCornerPx) * p
+              val localLeftPx = (morphedRect.left - shellContainerOriginInRoot.x).roundToInt()
+              val localTopPx = (morphedRect.top - shellContainerOriginInRoot.y).roundToInt()
+              val morphedWidthDp = with(density) { morphedRect.width.coerceAtLeast(1f).toDp() }
+              val morphedHeightDp = with(density) { morphedRect.height.coerceAtLeast(1f).toDp() }
+              val morphedCornerDp = with(density) { morphedCornerPx.coerceAtLeast(0f).toDp() }
+              val handoffFadeOut = if (p > 0.965f) {
+                (1f - ((p - 0.965f) / 0.027f)).coerceIn(0f, 1f)
+              } else {
+                1f
+              }
+              val morphArtworkPath = if (
+                isExpandingTransition &&
+                sharedArtworkTransition.preferTappedTrackOrigin &&
+                !sharedArtworkTransition.tappedTrackArtworkPath.isNullOrBlank()
+              ) {
+                sharedArtworkTransition.tappedTrackArtworkPath
+              } else {
+                currentTrack?.artworkPath
+              }
+
+              Box(
+                modifier = Modifier
+                  .offset { IntOffset(localLeftPx, localTopPx) }
+                  .size(width = morphedWidthDp, height = morphedHeightDp)
+                  .graphicsLayer {
+                    alpha = handoffFadeOut
+                  }
+                  .shadow(
+                    elevation = (10f * (1f - abs(p - 0.5f) * 1.4f)).coerceAtLeast(2f).dp,
+                    shape = RoundedCornerShape(morphedCornerDp),
+                    clip = false
+                  )
+                  .clip(RoundedCornerShape(morphedCornerDp))
+              ) {
+                CoverArtImage(
+                  artworkPath = morphArtworkPath,
+                  contentDescription = currentTrack?.title ?: "Morphing album artwork",
+                  showTextInEmblem = false,
+                  thumbnailSizeDp = maxOf(morphedWidthDp, morphedHeightDp),
+                  modifier = Modifier.fillMaxSize()
+                )
+              }
             }
           }
         }
@@ -966,7 +1103,7 @@ private fun AppHeaderSection(
   val palette = LocalPlayerPalette.current
   val isVoiceActive = voiceState.mode == VoiceListeningMode.ONE_SHOT
 
-  Column(verticalArrangement = Arrangement.spacedBy(if (isLandscape) 5.dp else 8.dp)) {
+  Column(verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 9.dp)) {
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -985,18 +1122,20 @@ private fun AppHeaderSection(
             append(" pro")
           },
           style = TextStyle(
-            fontSize = if (isLandscape) 22.sp else 20.5.sp,
+            fontFamily = PlusJakartaFontFamily,
+            fontSize = if (isLandscape) 22.sp else 21.5.sp,
             fontWeight = FontWeight.ExtraBold,
             color = palette.text,
-            letterSpacing = (-0.5).sp,
+            letterSpacing = (-0.6).sp,
             platformStyle = PlatformTextStyle(includeFontPadding = false)
           ),
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
         Text(
-          text = "•Local files •YouTube Stream •Glass UI •Voice",
+          text = "Local Library  •  Online  •  Voice",
           fontSize = 11.5.sp,
+          fontWeight = FontWeight.Medium,
           color = palette.muted,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
@@ -1005,16 +1144,16 @@ private fun AppHeaderSection(
 
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
       ) {
         Surface(
           shape = CircleShape,
-          color = if (isVoiceActive) palette.accent else palette.glassCardSurface,
+          color = if (isVoiceActive) palette.accent else palette.elevatedSurfaceTop,
           border = BorderStroke(
             width = if (isVoiceActive) 1.2.dp else 1.dp,
             color = if (isVoiceActive) palette.accent else palette.glassBorder
           ),
-          shadowElevation = 0.dp,
+          shadowElevation = if (isVoiceActive) 4.dp else if (palette.isDark) 0.dp else 2.dp,
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
@@ -1038,9 +1177,9 @@ private fun AppHeaderSection(
         val donationCd = stringResource(R.string.donation_button_cd)
         Surface(
           shape = CircleShape,
-          color = palette.glassCardSurface,
+          color = palette.elevatedSurfaceTop,
           border = BorderStroke(1.dp, palette.glassBorder),
-          shadowElevation = 0.dp,
+          shadowElevation = if (palette.isDark) 0.dp else 2.dp,
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
@@ -1066,9 +1205,9 @@ private fun AppHeaderSection(
 
         Surface(
           shape = CircleShape,
-          color = palette.glassCardSurface,
+          color = palette.elevatedSurfaceTop,
           border = BorderStroke(1.dp, palette.glassBorder),
-          shadowElevation = 0.dp,
+          shadowElevation = if (palette.isDark) 0.dp else 2.dp,
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
@@ -1099,9 +1238,9 @@ private fun AppHeaderSection(
       // Status Pill
       Surface(
         shape = CircleShape,
-        color = palette.glassCardSurface,
+        color = palette.elevatedSurfaceTop,
         border = BorderStroke(1.dp, palette.glassBorder),
-        shadowElevation = 0.dp
+        shadowElevation = if (palette.isDark) 0.dp else 1.5.dp
       ) {
         Row(
           modifier = Modifier.padding(
@@ -1122,7 +1261,7 @@ private fun AppHeaderSection(
             style = TextStyle(
               fontSize = if (isLandscape) 10.sp else 11.5.sp,
               lineHeight = if (isLandscape) 11.sp else 14.sp,
-              fontWeight = FontWeight.Medium,
+              fontWeight = FontWeight.SemiBold,
               color = palette.muted,
               platformStyle = PlatformTextStyle(includeFontPadding = false)
             )
@@ -1264,18 +1403,26 @@ private fun MainTabPillBar(
   val palette = LocalPlayerPalette.current
   val tabs = MainTab.entries
   val tabCount = tabs.size
-  val outerPad = if (isLandscape) 1.5.dp else 2.dp
+  val outerPad = if (isLandscape) 2.dp else 3.dp
   val gapDp = 2.dp
   val slotLefts = remember(tabCount) { FloatArray(tabCount) }
   val slotWidths = remember(tabCount) { FloatArray(tabCount) }
   var boundsVersion by remember(tabCount) { mutableIntStateOf(0) }
+  val barBrush = remember(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom) {
+    androidx.compose.ui.graphics.Brush.verticalGradient(
+      listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom)
+    )
+  }
 
   Surface(
     shape = CircleShape,
-    color = palette.glassCardSurface,
+    color = Color.Transparent,
     border = BorderStroke(1.dp, palette.glassBorder),
-    shadowElevation = 0.dp,
-    modifier = Modifier.fillMaxWidth()
+    shadowElevation = if (palette.isDark) 0.dp else 3.dp,
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(CircleShape)
+      .background(barBrush)
   ) {
     Box(
       modifier = Modifier
@@ -1358,14 +1505,15 @@ private fun MainTabPillItem(
       .tvFocusHighlight(shape = CircleShape)
       .clickable(onClick = onClick)
       .testTag("main_tab_${tab.name.lowercase()}")
-      .padding(vertical = if (isLandscape) 1.dp else 2.dp, horizontal = 2.dp),
+      .padding(vertical = if (isLandscape) 3.dp else 6.dp, horizontal = 3.dp),
     contentAlignment = Alignment.Center
   ) {
     Text(
       text = tab.title,
       style = TextStyle(
-        fontSize = if (isLandscape) 9.5.sp else 10.5.sp,
-        lineHeight = if (isLandscape) 11.sp else 12.sp,
+        fontFamily = PlusJakartaFontFamily,
+        fontSize = if (isLandscape) 10.sp else 11.sp,
+        lineHeight = if (isLandscape) 11.5.sp else 13.sp,
         fontWeight = if (selectionWeight >= 0.5f) FontWeight.Bold else FontWeight.SemiBold,
         color = textColor,
         platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1513,7 +1661,9 @@ private fun FullScreenPlayerSheetSection(
   onMicTap: () -> Unit,
   onClose: () -> Unit,
   onPickLrcFile: () -> Unit,
-  onPickAudioFiles: () -> Unit
+  onPickAudioFiles: () -> Unit,
+  sheetExpandProgress: Float = 1f,
+  sharedTransitionActive: Boolean = false
 ) {
   val playbackMeta by remember(viewModel) {
     viewModel.playbackState.map { it.copy(currentPositionMs = 0L) }.distinctUntilChanged()
@@ -1578,7 +1728,9 @@ private fun FullScreenPlayerSheetSection(
     voiceState = voiceState,
     onMicTap = onMicTap,
     lyricsMeta = lyricsMeta,
-    onOpenLyricsProvider = { viewModel.setShowLyricsProviderModal(true) }
+    onOpenLyricsProvider = { viewModel.setShowLyricsProviderModal(true) },
+    sheetExpandProgress = sheetExpandProgress,
+    sharedTransitionActive = sharedTransitionActive
   )
 }
 
@@ -1588,6 +1740,7 @@ private fun LibraryPagerContent(
   transitionStyle: TabTransitionStyle,
   cornerRadiusDp: Float,
   isLandscape: Boolean,
+  isSplitPane: Boolean,
   viewModel: MusicPlayerViewModel,
   onPickAudioFiles: () -> Unit,
   onLinkFolder: () -> Unit,
@@ -1683,7 +1836,10 @@ private fun LibraryPagerContent(
             onClearSubFilter = { viewModel.clearSubFilter() },
             onSearchQueryChange = { viewModel.updateSearchQuery(it) },
             onSortOrderChange = { viewModel.updateSortOrder(it) },
-            onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) },
+            onPlayTrack = { track, queue ->
+              viewModel.playTrack(track, queue)
+              if (!isSplitPane) viewModel.openFullScreen(PlayerSheetTab.NOW_PLAYING)
+            },
             onToggleFavorite = { viewModel.toggleFavorite(it) },
             onEditTrack = { viewModel.openEditTrackModal(it) },
             onPickPlaylistForTrack = { viewModel.openPlaylistPicker(it) },
@@ -1729,7 +1885,10 @@ private fun LibraryPagerContent(
             onClearSubFilter = { viewModel.clearSubFilter() },
             onSearchQueryChange = { viewModel.updateSearchQuery(it) },
             onSortOrderChange = { viewModel.updateSortOrder(it) },
-            onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) },
+            onPlayTrack = { track, queue ->
+              viewModel.playTrack(track, queue)
+              if (!isSplitPane) viewModel.openFullScreen(PlayerSheetTab.NOW_PLAYING)
+            },
             onToggleFavorite = { viewModel.toggleFavorite(it) },
             onEditTrack = { viewModel.openEditTrackModal(it) },
             onPickPlaylistForTrack = { viewModel.openPlaylistPicker(it) },
@@ -1776,7 +1935,10 @@ private fun LibraryPagerContent(
             onClearSubFilter = { viewModel.clearSubFilter() },
             onSearchQueryChange = { viewModel.updateSearchQuery(it) },
             onSortOrderChange = { viewModel.updateSortOrder(it) },
-            onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) },
+            onPlayTrack = { track, queue ->
+              viewModel.playTrack(track, queue)
+              if (!isSplitPane) viewModel.openFullScreen(PlayerSheetTab.NOW_PLAYING)
+            },
             onToggleFavorite = { viewModel.toggleFavorite(it) },
             onEditTrack = { viewModel.openEditTrackModal(it) },
             onPickPlaylistForTrack = { viewModel.openPlaylistPicker(it) },
@@ -1824,7 +1986,10 @@ private fun LibraryPagerContent(
             onClearSubFilter = { viewModel.clearSubFilter() },
             onSearchQueryChange = { viewModel.updateSearchQuery(it) },
             onSortOrderChange = { viewModel.updateSortOrder(it) },
-            onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) },
+            onPlayTrack = { track, queue ->
+              viewModel.playTrack(track, queue)
+              if (!isSplitPane) viewModel.openFullScreen(PlayerSheetTab.NOW_PLAYING)
+            },
             onToggleFavorite = { viewModel.toggleFavorite(it) },
             onEditTrack = { viewModel.openEditTrackModal(it) },
             onPickPlaylistForTrack = { viewModel.openPlaylistPicker(it) },
@@ -1872,7 +2037,10 @@ private fun LibraryPagerContent(
             onClearSubFilter = { viewModel.clearSubFilter() },
             onSearchQueryChange = { viewModel.updateSearchQuery(it) },
             onSortOrderChange = { viewModel.updateSortOrder(it) },
-            onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) },
+            onPlayTrack = { track, queue ->
+              viewModel.playTrack(track, queue)
+              if (!isSplitPane) viewModel.openFullScreen(PlayerSheetTab.NOW_PLAYING)
+            },
             onToggleFavorite = { viewModel.toggleFavorite(it) },
             onEditTrack = { viewModel.openEditTrackModal(it) },
             onPickPlaylistForTrack = { viewModel.openPlaylistPicker(it) },
@@ -1896,7 +2064,10 @@ private fun LibraryPagerContent(
                 onOpenPlaylist = { viewModel.openYouTubePlaylist(it) },
                 onClosePlaylist = { viewModel.closeYouTubePlaylist() },
                 onSetDownloadsTab = { viewModel.setYouTubeDownloadsTab(it) },
-                onPlayTrack = { item, ctx -> viewModel.playYouTubeTrack(item, ctx) },
+                onPlayTrack = { item, ctx ->
+                  viewModel.playYouTubeTrack(item, ctx)
+                  if (!isSplitPane) viewModel.openFullScreen(PlayerSheetTab.NOW_PLAYING)
+                },
                 onPlayNext = { viewModel.playYouTubeNext(it) },
                 onAddToQueue = { viewModel.addYouTubeToQueue(it) },
                 onStartRadio = { viewModel.startYouTubeRadio(it) },

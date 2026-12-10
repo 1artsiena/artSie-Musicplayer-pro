@@ -226,6 +226,7 @@ object YouTubeStreamPrewarmer {
                     YouTubeStreamCache.recordSessionHeadCodec(vid, quality, resolved)
                   } else {
                     failedPrefetchIds.add(vid)
+                    InnerTubeClient.reportStreamFailure(vid, resolved)
                     YouTubeStreamCache.evict(ctx, vid)
                   }
                 }
@@ -288,6 +289,7 @@ object YouTubeStreamPrewarmer {
             YouTubeStreamCache.recordSessionHeadCodec(vid, quality, resolved)
           } else {
             failedPrefetchIds.add(vid)
+            InnerTubeClient.reportStreamFailure(vid, resolved)
             YouTubeStreamCache.evict(ctx, vid)
           }
         }

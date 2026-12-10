@@ -159,10 +159,21 @@ fun PillButton(
 ) {
   val palette = LocalPlayerPalette.current
   val alphaFactor = if (enabled) 1f else 0.45f
-  val bg = when {
-    danger -> Color(0xFFEF4444).copy(alpha = alphaFactor)
+  val dangerColor = Color(0xFFEF4444)
+  val topColor = when {
+    danger -> dangerColor.copy(alpha = alphaFactor)
     primary -> palette.accent.copy(alpha = alphaFactor)
-    else -> palette.glassCardSurface.copy(alpha = alphaFactor)
+    else -> palette.elevatedSurfaceTop.copy(alpha = alphaFactor)
+  }
+  val bottomColor = when {
+    danger -> Color(0xFFDC2626).copy(alpha = alphaFactor)
+    primary -> Color(
+      red = (palette.accent.red * 0.88f).coerceIn(0f, 1f),
+      green = (palette.accent.green * 0.88f).coerceIn(0f, 1f),
+      blue = (palette.accent.blue * 0.88f).coerceIn(0f, 1f),
+      alpha = alphaFactor
+    )
+    else -> palette.elevatedSurfaceBottom.copy(alpha = alphaFactor)
   }
   val fg = when {
     danger -> Color.White.copy(alpha = alphaFactor)
@@ -170,20 +181,29 @@ fun PillButton(
     else -> palette.text.copy(alpha = alphaFactor)
   }
   val borderColor = when {
-    danger -> Color(0xFFEF4444).copy(alpha = alphaFactor)
+    danger -> dangerColor.copy(alpha = alphaFactor)
     primary -> palette.accent.copy(alpha = alphaFactor)
     else -> palette.glassBorder
+  }
+  val pillBrush = remember(topColor, bottomColor) {
+    androidx.compose.ui.graphics.Brush.verticalGradient(listOf(topColor, bottomColor))
   }
 
   Surface(
     shape = CircleShape,
-    color = bg,
+    color = Color.Transparent,
     contentColor = fg,
     border = BorderStroke(1.dp, borderColor),
-    shadowElevation = if (enabled && (primary || danger)) 2.dp else 0.dp,
+    shadowElevation = when {
+      !enabled -> 0.dp
+      primary || danger -> 3.dp
+      !palette.isDark -> 1.5.dp
+      else -> 0.dp
+    },
     modifier = modifier
       .defaultMinSize(minHeight = minHeight)
       .clip(CircleShape)
+      .background(pillBrush)
       .then(
         if (enabled) Modifier.interactiveTap(focusShape = CircleShape, onClick = onClick)
         else Modifier
@@ -208,18 +228,27 @@ fun CompactPillTextField(
   trailingIcon: (@Composable () -> Unit)? = null
 ) {
   val palette = LocalPlayerPalette.current
+  val fieldBrush = remember(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom) {
+    androidx.compose.ui.graphics.Brush.verticalGradient(
+      listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom)
+    )
+  }
   Surface(
     shape = CircleShape,
-    color = palette.glassTileSurface,
+    color = Color.Transparent,
     border = BorderStroke(1.dp, palette.glassBorder),
-    modifier = modifier.height(32.dp)
+    shadowElevation = if (palette.isDark) 0.dp else 2.dp,
+    modifier = modifier
+      .height(36.dp)
+      .clip(CircleShape)
+      .background(fieldBrush)
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 10.dp),
+        .padding(horizontal = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp)
+      horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
       leadingIcon?.invoke()
       Box(
@@ -229,7 +258,7 @@ fun CompactPillTextField(
         if (value.isEmpty()) {
           Text(
             text = placeholder,
-            fontSize = 12.sp,
+            fontSize = 12.5.sp,
             color = palette.muted,
             maxLines = 1
           )

@@ -1,7 +1,11 @@
 package com.example.ui.modals
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -44,7 +49,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -60,10 +74,14 @@ import com.example.model.YouTubePlaylistDetail
 import com.example.model.YouTubePlaylistItem
 import com.example.model.YouTubeTrackItem
 import com.example.ui.components.CoverArtImage
+import com.example.ui.components.LocalSharedArtworkTransition
 import com.example.ui.components.PillButton
+import com.example.ui.components.interactiveTap
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.icons.AppIcons
 import com.example.ui.theme.LocalPlayerPalette
+import com.example.ui.theme.PlusJakartaFontFamily
+import com.example.ui.theme.rememberArtworkAmbientColor
 import java.util.Locale
 
 @Composable
@@ -74,18 +92,25 @@ internal fun YouTubeSearchInputRow(
   onSubmit: () -> Unit
 ) {
   val palette = LocalPlayerPalette.current
+  val searchBrush = remember(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom) {
+    Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
+  }
   Surface(
-    shape = RoundedCornerShape(16.dp),
-    color = palette.glassTileSurface,
+    shape = CircleShape,
+    color = Color.Transparent,
     border = BorderStroke(1.dp, palette.glassBorder),
-    modifier = Modifier.fillMaxWidth()
+    shadowElevation = if (palette.isDark) 0.dp else 2.5.dp,
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(CircleShape)
+      .background(searchBrush)
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+        .padding(start = 14.dp, end = 5.dp, top = 3.dp, bottom = 3.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(4.dp)
+      horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
       Icon(
         imageVector = AppIcons.Search,
@@ -179,59 +204,156 @@ internal fun YouTubeSearchInputRow(
 @Composable
 internal fun YouTubePlaylistShelf(
   playlists: List<YouTubePlaylistItem>,
+  activePlaylistId: String? = null,
   onOpenPlaylist: (String) -> Unit
 ) {
   val palette = LocalPlayerPalette.current
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    Text(
-      text = "Charts & Playlists",
-      fontSize = 12.5.sp,
-      fontWeight = FontWeight.Bold,
-      color = palette.muted
-    )
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+      Text(
+        text = "Charts & Playlists",
+        fontFamily = PlusJakartaFontFamily,
+        fontSize = 15.sp,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacing = (-0.25).sp,
+        color = palette.text
+      )
+      Box(
+        modifier = Modifier
+          .clip(CircleShape)
+          .background(palette.accentSoft)
+          .padding(horizontal = 8.dp, vertical = 2.dp)
+      ) {
+        Text(
+          text = "${playlists.size}",
+          fontSize = 10.5.sp,
+          fontWeight = FontWeight.Bold,
+          color = palette.accent
+        )
+      }
+    }
+    LazyRow(
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      contentPadding = PaddingValues(vertical = 2.dp)
+    ) {
       items(playlists, key = { it.playlistId }) { pl ->
+        var isFocused by remember { mutableStateOf(false) }
+        val isHighlighted = isFocused || activePlaylistId == pl.playlistId
+        val ambientColor = rememberArtworkAmbientColor(
+          artworkPath = pl.thumbnailUrl,
+          fallbackColor = palette.accent,
+          enabled = isHighlighted
+        )
+        val borderColor by animateColorAsState(
+          targetValue = if (isHighlighted) ambientColor.copy(alpha = 0.6f) else palette.glassBorder,
+          animationSpec = tween(220),
+          label = "ytPlaylistBorder"
+        )
+        val shadowElev by animateDpAsState(
+          targetValue = when {
+            isHighlighted -> 7.dp
+            !palette.isDark -> 3.5.dp
+            else -> 0.dp
+          },
+          animationSpec = tween(220),
+          label = "ytPlaylistShadow"
+        )
+        val cardBrush = remember(
+          palette.elevatedSurfaceTop,
+          palette.elevatedSurfaceBottom,
+          isHighlighted,
+          ambientColor
+        ) {
+          val top = if (isHighlighted) lerp(palette.elevatedSurfaceTop, ambientColor, 0.14f) else palette.elevatedSurfaceTop
+          val bottom = if (isHighlighted) lerp(palette.elevatedSurfaceBottom, ambientColor, 0.06f) else palette.elevatedSurfaceBottom
+          Brush.verticalGradient(listOf(top, bottom))
+        }
+
         Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = palette.glassTileSurface,
-          border = BorderStroke(1.dp, palette.glassBorder),
+          shape = RoundedCornerShape(18.dp),
+          color = Color.Transparent,
+          border = BorderStroke(if (isHighlighted) 1.3.dp else 1.dp, borderColor),
+          shadowElevation = shadowElev,
           modifier = Modifier
-            .width(136.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .tvFocusHighlight(shape = RoundedCornerShape(14.dp))
-            .clickable { onOpenPlaylist(pl.playlistId) }
+            .width(152.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(cardBrush)
+            .onFocusChanged { isFocused = it.isFocused }
+            .interactiveTap(
+              focusShape = RoundedCornerShape(18.dp),
+              onClick = { onOpenPlaylist(pl.playlistId) }
+            )
             .testTag("youtube_playlist_card_${pl.playlistId}")
         ) {
           Column(
-            modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            CoverArtImage(
-              artworkPath = pl.thumbnailUrl,
-              contentDescription = pl.title,
-              thumbnailSizeDp = 120.dp,
+            Box(
               modifier = Modifier
                 .fillMaxWidth()
-                .height(84.dp)
-                .clip(RoundedCornerShape(10.dp))
-            )
-            Text(
-              text = pl.title,
-              fontSize = 12.sp,
-              fontWeight = FontWeight.Bold,
-              color = palette.text,
-              maxLines = 2,
-              overflow = TextOverflow.Ellipsis,
-              lineHeight = 15.sp
-            )
-            if (pl.subtitle.isNotBlank()) {
-              Text(
-                text = pl.subtitle,
-                fontSize = 10.5.sp,
-                color = palette.muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                .height(106.dp)
+                .shadow(
+                  elevation = if (palette.isDark) 0.dp else 3.dp,
+                  shape = RoundedCornerShape(13.dp),
+                  clip = false
+                )
+                .clip(RoundedCornerShape(13.dp))
+                .border(
+                  width = 0.75.dp,
+                  color = if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f),
+                  shape = RoundedCornerShape(13.dp)
+                )
+            ) {
+              CoverArtImage(
+                artworkPath = pl.thumbnailUrl,
+                contentDescription = pl.title,
+                thumbnailSizeDp = 152.dp,
+                modifier = Modifier.fillMaxSize()
               )
+              Box(
+                modifier = Modifier
+                  .align(Alignment.BottomEnd)
+                  .padding(6.dp)
+                  .size(26.dp)
+                  .clip(CircleShape)
+                  .background(Color.Black.copy(alpha = 0.54f))
+                  .border(0.75.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                contentAlignment = Alignment.Center
+              ) {
+                Icon(
+                  imageVector = AppIcons.QueueMusic,
+                  contentDescription = null,
+                  tint = Color.White,
+                  modifier = Modifier.size(14.dp)
+                )
+              }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = pl.title,
+                fontFamily = PlusJakartaFontFamily,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = 16.sp
+              )
+              if (pl.subtitle.isNotBlank()) {
+                Text(
+                  text = pl.subtitle,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Medium,
+                  color = palette.muted,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+              }
             }
           }
         }
@@ -253,52 +375,124 @@ internal fun YouTubeTrackRow(
   onDownload: () -> Unit
 ) {
   val palette = LocalPlayerPalette.current
+  val density = LocalDensity.current
+  val sharedTransition = LocalSharedArtworkTransition.current
+  val artRadiusPx = remember(density.density) { with(density) { 11.dp.toPx() } }
+  var artworkBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
   var menuExpanded by remember { mutableStateOf(false) }
+  var isFocused by remember { mutableStateOf(false) }
+  val isHighlighted = isCurrentPlaying || isFocused
+  val ambientColor = rememberArtworkAmbientColor(
+    artworkPath = item.thumbnailUrl,
+    fallbackColor = palette.accent,
+    enabled = isHighlighted
+  )
+  val borderColor by animateColorAsState(
+    targetValue = if (isHighlighted) ambientColor.copy(alpha = 0.56f) else palette.glassBorder,
+    animationSpec = tween(220),
+    label = "ytTrackBorder"
+  )
+  val shadowElev by animateDpAsState(
+    targetValue = when {
+      isHighlighted -> if (palette.isDark) 2.dp else 4.dp
+      !palette.isDark -> 1.5.dp
+      else -> 0.dp
+    },
+    animationSpec = tween(220),
+    label = "ytTrackShadow"
+  )
+  val rowBrush = remember(
+    palette.elevatedSurfaceTop,
+    palette.elevatedSurfaceBottom,
+    isHighlighted,
+    ambientColor
+  ) {
+    if (isHighlighted) {
+      Brush.horizontalGradient(
+        listOf(
+          lerp(palette.elevatedSurfaceTop, ambientColor, 0.16f),
+          lerp(palette.elevatedSurfaceBottom, ambientColor, 0.06f)
+        )
+      )
+    } else {
+      Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
+    }
+  }
 
   Surface(
-    shape = RoundedCornerShape(14.dp),
-    color = if (isCurrentPlaying) palette.accent.copy(alpha = 0.14f) else palette.glassTileSurface,
-    border = BorderStroke(
-      width = 1.dp,
-      color = if (isCurrentPlaying) palette.accent.copy(alpha = 0.65f) else palette.glassBorder
-    ),
+    shape = RoundedCornerShape(15.dp),
+    color = Color.Transparent,
+    border = BorderStroke(if (isHighlighted) 1.25.dp else 1.dp, borderColor),
+    shadowElevation = shadowElev,
     modifier = Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(14.dp))
-      .tvFocusHighlight(shape = RoundedCornerShape(14.dp))
-      .clickable(onClick = onPlay)
+      .clip(RoundedCornerShape(15.dp))
+      .background(rowBrush)
+      .onFocusChanged { isFocused = it.isFocused }
+      .interactiveTap(focusShape = RoundedCornerShape(15.dp)) {
+        sharedTransition?.captureTrackRowTap(
+          boundsInRoot = artworkBoundsInRoot,
+          cornerRadiusPx = artRadiusPx,
+          artworkPath = item.thumbnailUrl
+        )
+        onPlay()
+      }
       .testTag("youtube_track_row_${item.videoId}")
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 9.dp, vertical = 7.dp),
+        .padding(horizontal = 10.dp, vertical = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
       Box(
         modifier = Modifier
-          .size(46.dp)
-          .clip(RoundedCornerShape(10.dp))
+          .size(48.dp)
+          .onGloballyPositioned { coords ->
+            if (coords.isAttached) {
+              artworkBoundsInRoot = coords.boundsInRoot()
+            }
+          }
+          .shadow(
+            elevation = if (palette.isDark) 0.dp else 2.5.dp,
+            shape = RoundedCornerShape(11.dp),
+            clip = false
+          )
+          .clip(RoundedCornerShape(11.dp))
+          .border(
+            width = 0.75.dp,
+            color = if (isHighlighted) ambientColor.copy(alpha = 0.5f)
+            else if (palette.isDark) Color.White.copy(alpha = 0.12f)
+            else Color.Black.copy(alpha = 0.06f),
+            shape = RoundedCornerShape(11.dp)
+          )
       ) {
         CoverArtImage(
           artworkPath = item.thumbnailUrl,
           contentDescription = item.title,
-          thumbnailSizeDp = 46.dp,
-          modifier = Modifier.matchParentSize()
+          thumbnailSizeDp = 48.dp,
+          modifier = Modifier.fillMaxSize()
         )
         if (isCurrentPlaying) {
           Box(
             modifier = Modifier
-              .matchParentSize()
-              .background(palette.accent.copy(alpha = 0.65f)),
+              .fillMaxSize()
+              .background(
+                Brush.radialGradient(
+                  listOf(
+                    ambientColor.copy(alpha = 0.45f),
+                    Color.Black.copy(alpha = 0.48f)
+                  )
+                )
+              ),
             contentAlignment = Alignment.Center
           ) {
             Icon(
               imageVector = AppIcons.GraphicEq,
               contentDescription = "Playing",
-              tint = palette.onAccent,
-              modifier = Modifier.size(20.dp)
+              tint = Color.White,
+              modifier = Modifier.size(21.dp)
             )
           }
         }
@@ -306,13 +500,14 @@ internal fun YouTubeTrackRow(
 
       Column(
         modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
       ) {
         Text(
           text = item.title,
-          fontSize = 13.sp,
-          fontWeight = FontWeight.SemiBold,
-          color = if (isCurrentPlaying) palette.accent else palette.text,
+          fontFamily = PlusJakartaFontFamily,
+          fontSize = 13.5.sp,
+          fontWeight = FontWeight.Bold,
+          color = if (isCurrentPlaying) ambientColor else palette.text,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
@@ -326,7 +521,7 @@ internal fun YouTubeTrackRow(
         }
         Text(
           text = metaLine,
-          fontSize = 11.sp,
+          fontSize = 11.5.sp,
           color = palette.muted,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
@@ -540,12 +735,18 @@ internal fun YouTubeDownloadTaskRow(
   onRetry: () -> Unit
 ) {
   val palette = LocalPlayerPalette.current
+  val rowBrush = remember(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom) {
+    Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
+  }
   Surface(
-    shape = RoundedCornerShape(14.dp),
-    color = palette.glassTileSurface,
+    shape = RoundedCornerShape(15.dp),
+    color = Color.Transparent,
     border = BorderStroke(1.dp, palette.glassBorder),
+    shadowElevation = if (palette.isDark) 0.dp else 1.5.dp,
     modifier = Modifier
       .fillMaxWidth()
+      .clip(RoundedCornerShape(15.dp))
+      .background(rowBrush)
       .testTag("youtube_download_task_${task.videoId}")
   ) {
     Column(

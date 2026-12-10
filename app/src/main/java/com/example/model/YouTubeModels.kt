@@ -104,7 +104,8 @@ data class YouTubeResolvedAudioStream(
   val contentLength: Long,
   val approxDurationMs: Long,
   val expiresAtMs: Long,
-  val headers: Map<String, String> = emptyMap()
+  val headers: Map<String, String> = emptyMap(),
+  val sourceProfileKey: String = ""
 )
 
 enum class YouTubeDownloadStatus {

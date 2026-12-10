@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -62,20 +63,24 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.Track
 import com.example.player.PlaybackUiState
 import com.example.ui.components.CoverArtImage
+import com.example.ui.components.LocalSharedArtworkTransition
 import com.example.ui.components.interactiveTap
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.LocalPlayerPalette
+import com.example.ui.theme.PlusJakartaFontFamily
+import com.example.ui.theme.rememberArtworkAmbientColor
 import com.example.voice.VoiceListeningMode
 import com.example.voice.VoiceUiState
 import kotlinx.coroutines.delay
@@ -100,7 +105,14 @@ fun MiniPlayerBar(
   modifier: Modifier = Modifier
 ) {
   val palette = LocalPlayerPalette.current
+  val density = LocalDensity.current
+  val sharedTransition = LocalSharedArtworkTransition.current
   val durationMs = playbackState.durationMs.takeIf { it > 0 } ?: currentTrack?.durationMs ?: 0L
+  val ambientColor = rememberArtworkAmbientColor(
+    artworkPath = currentTrack?.artworkPath,
+    fallbackColor = palette.accent,
+    enabled = currentTrack != null
+  )
 
   val isVoiceActivelyListening = voiceState.mode == VoiceListeningMode.ONE_SHOT
 
@@ -127,25 +139,40 @@ fun MiniPlayerBar(
   )
 
   val glowColor by animateColorAsState(
-    targetValue = if (isVoiceActivelyListening) palette.accent else palette.glassBorder,
+    targetValue = if (isVoiceActivelyListening) palette.accent else ambientColor,
     animationSpec = tween(durationMillis = 260),
     label = "miniPlayerGlowColor"
   )
 
-  val animatedBorderColor = if (glowVisibility > 0.01f) {
-    val edgeAlpha = if (isVoiceActivelyListening) 0.36f + 0.34f * pulseProgress else 0.32f
-    lerp(palette.glassBorder, glowColor.copy(alpha = edgeAlpha), glowVisibility)
+  val baseBorder = if (currentTrack != null) {
+    lerp(palette.glassBorder, ambientColor.copy(alpha = 0.42f), 0.35f)
   } else {
     palette.glassBorder
   }
 
+  val animatedBorderColor = if (glowVisibility > 0.01f) {
+    val edgeAlpha = if (isVoiceActivelyListening) 0.36f + 0.34f * pulseProgress else 0.32f
+    lerp(baseBorder, glowColor.copy(alpha = edgeAlpha), glowVisibility)
+  } else {
+    baseBorder
+  }
+
+  val surfaceBrush = remember(palette.elevatedSurfaceTop, palette.glassCardSurface, ambientColor, currentTrack?.id) {
+    val top = if (currentTrack != null) lerp(palette.elevatedSurfaceTop, ambientColor, 0.09f) else palette.elevatedSurfaceTop
+    val bottom = palette.glassCardSurface
+    Brush.verticalGradient(listOf(top, bottom))
+  }
+  val resolvedShadow = if (shadowElevation > 0.dp) shadowElevation else if (palette.isDark) 4.dp else 10.dp
+
   Surface(
     shape = shape,
-    color = palette.glassCardSurface,
+    color = Color.Transparent,
     border = BorderStroke(1.dp, animatedBorderColor),
-    shadowElevation = shadowElevation,
+    shadowElevation = resolvedShadow,
     modifier = modifier
       .fillMaxWidth()
+      .clip(shape)
+      .background(surfaceBrush)
       .pointerInput(Unit) {
         val velocityTracker = VelocityTracker()
         awaitEachGesture {
@@ -181,6 +208,20 @@ fun MiniPlayerBar(
       modifier = Modifier
         .fillMaxWidth()
         .drawBehind {
+          if (currentTrack != null) {
+            drawCircle(
+              brush = Brush.radialGradient(
+                colors = listOf(
+                  ambientColor.copy(alpha = if (palette.isDark) 0.16f else 0.13f),
+                  Color.Transparent
+                ),
+                center = Offset(38.dp.toPx(), size.height * 0.55f),
+                radius = 120.dp.toPx()
+              ),
+              radius = 120.dp.toPx(),
+              center = Offset(38.dp.toPx(), size.height * 0.55f)
+            )
+          }
           if (glowVisibility > 0.01f) {
             val auraAlpha = if (isVoiceActivelyListening) {
               (0.10f + 0.14f * pulseProgress) * glowVisibility
@@ -206,8 +247,9 @@ fun MiniPlayerBar(
         .then(if (applyNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
     ) {
       // Hairline live progress bar along the top edge (draw-phase only, zero recomposition)
-      val progressBrush = remember(palette.accent, palette.teal) {
-        Brush.horizontalGradient(listOf(palette.accent, palette.teal))
+      val progressBrush = remember(ambientColor, palette.teal, currentTrack?.id) {
+        val start = if (currentTrack != null) ambientColor else palette.accent
+        Brush.horizontalGradient(listOf(start, palette.teal))
       }
       val trackBgColor = palette.border.copy(alpha = 0.35f)
       Canvas(
@@ -231,7 +273,10 @@ fun MiniPlayerBar(
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .clickable(onClick = onExpandFullScreen)
+          .clickable {
+            sharedTransition?.markMiniPlayerExpand()
+            onExpandFullScreen()
+          }
           .padding(top = 5.dp, bottom = 1.dp),
         contentAlignment = Alignment.Center
       ) {
@@ -264,7 +309,10 @@ fun MiniPlayerBar(
             .weight(1f)
             .clip(RoundedCornerShape(12.dp))
             .tvFocusHighlight(shape = RoundedCornerShape(12.dp))
-            .clickable(onClick = onExpandFullScreen)
+            .clickable {
+              sharedTransition?.markMiniPlayerExpand()
+              onExpandFullScreen()
+            }
             .padding(vertical = 2.dp)
             .testTag("mini_player_expand_area"),
           verticalAlignment = Alignment.CenterVertically,
@@ -277,15 +325,28 @@ fun MiniPlayerBar(
             playbackState.isPlaying ||
             playbackState.currentPositionMs > 0L ||
             (!playbackState.isBuffering && !isRemoteArt)
-          CoverArtImage(
-            artworkPath = if (allowArtworkLoad) currentTrack?.artworkPath else null,
-            contentDescription = currentTrack?.title ?: "Default cover",
-            showTextInEmblem = false,
-            thumbnailSizeDp = 44.dp,
+          val miniCornerPx = remember(density.density) { with(density) { 11.dp.toPx() } }
+          Box(
             modifier = Modifier
-              .size(44.dp)
-              .clip(RoundedCornerShape(10.dp))
-          )
+              .size(46.dp)
+              .onGloballyPositioned { coords ->
+                sharedTransition?.updateMiniPlayerBounds(coords, miniCornerPx)
+              }
+              .shadow(
+                elevation = if (palette.isDark) 0.dp else 3.dp,
+                shape = RoundedCornerShape(11.dp),
+                clip = false
+              )
+              .clip(RoundedCornerShape(11.dp))
+          ) {
+            CoverArtImage(
+              artworkPath = if (allowArtworkLoad) currentTrack?.artworkPath else null,
+              contentDescription = currentTrack?.title ?: "Default cover",
+              showTextInEmblem = false,
+              thumbnailSizeDp = 46.dp,
+              modifier = Modifier.matchParentSize()
+            )
+          }
 
           Column(
             modifier = Modifier.weight(1f),
@@ -293,6 +354,7 @@ fun MiniPlayerBar(
           ) {
             Text(
               text = currentTrack?.title ?: if (hasTracks) "Ready to play" else "No songs loaded",
+              fontFamily = PlusJakartaFontFamily,
               fontSize = 14.sp,
               fontWeight = FontWeight.Bold,
               color = palette.text,

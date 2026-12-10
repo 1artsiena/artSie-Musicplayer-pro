@@ -106,6 +106,8 @@ class PlayerController(private val context: Context) {
   private var restoredRepeat: RepeatMode? = null
   private var queueSyncJob: Job? = null
   private var queuePrepareJob: Job? = null
+  private var streamRecoveryJob: Job? = null
+  private var activeRecoveryAttemptedTrackId: String? = null
   private var lastSyncedTimeline: Timeline? = null
   private var lastAllIdsTimeline: Timeline? = null
   private var lastSyncedShuffle: Boolean? = null
@@ -629,6 +631,9 @@ class PlayerController(private val context: Context) {
 
       override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         val id = mediaItem?.mediaId
+        if (id != null && id != activeRecoveryAttemptedTrackId) {
+          activeRecoveryAttemptedTrackId = null
+        }
         if (_playbackState.value.activeSource == PlaybackSource.MIDI) {
           val prevId = _playbackState.value.currentTrackId
           _playbackState.update { it.copy(currentTrackId = id ?: it.currentTrackId, currentPositionMs = 0L, hasAudioStarted = false) }
@@ -697,29 +702,115 @@ class PlayerController(private val context: Context) {
         val currentId = _playbackState.value.currentTrackId
         val track = findTrackById(currentId)
         val uriString = track?.uriString.orEmpty()
-        val msg = if (uriString.startsWith("yt://")) {
+        if (uriString.startsWith("yt://") && track != null) {
           val videoId = uriString.removePrefix("yt://").substringBefore("?").substringBefore("/").trim()
+          val detail = extractPlaybackErrorDetail(error)
+          val isBotCheck = detail.contains("LOGIN_REQUIRED", ignoreCase = true) ||
+            detail.contains("Session expired", ignoreCase = true)
+          val isMidStreamFormatSwitch = detail.contains("Stream format changed mid-stream", ignoreCase = true)
+          val canAttemptAutoRecovery = !isBotCheck &&
+            videoId.isNotBlank() &&
+            activeRecoveryAttemptedTrackId != track.id &&
+            isRecoverableStreamError(detail, error)
+
+          if (canAttemptAutoRecovery) {
+            activeRecoveryAttemptedTrackId = track.id
+            val resumePosMs = max(controller.currentPosition, _playbackState.value.currentPositionMs).coerceAtLeast(0L)
+            val shouldResumePlay = desiredPlaying || controller.playWhenReady
+            val targetIdx = controller.currentMediaItemIndex
+            YouTubeStreamCache.registerTrackHint(videoId, track.title, track.artist)
+            YouTubeStreamCache.evict(context, videoId)
+            if (!isMidStreamFormatSwitch) {
+              InnerTubeClient.invalidateStream(videoId)
+            }
+            _playbackState.update { it.copy(isBuffering = true) }
+            streamRecoveryJob?.cancel()
+            streamRecoveryJob = scope.launch {
+              val resolved = withContext(Dispatchers.IO) {
+                InnerTubeClient.resolveAudioStreamBlocking(
+                  videoId = videoId,
+                  quality = YouTubeStreamCache.getActiveQuality(),
+                  verifyPlayback = true,
+                  fallbackTitle = track.title,
+                  fallbackArtist = track.artist
+                )
+              }
+              val liveController = mediaController
+              if (resolved != null && liveController != null && _playbackState.value.currentTrackId == track.id) {
+                val safeIdx = if (targetIdx in 0 until liveController.mediaItemCount) {
+                  targetIdx
+                } else {
+                  (0 until liveController.mediaItemCount).firstOrNull { i ->
+                    liveController.getMediaItemAt(i).mediaId == track.id
+                  } ?: C.INDEX_UNSET
+                }
+                if (safeIdx != C.INDEX_UNSET) {
+                  liveController.seekTo(safeIdx, resumePosMs)
+                } else {
+                  liveController.seekTo(resumePosMs)
+                }
+                liveController.prepare()
+                if (shouldResumePlay) {
+                  liveController.play()
+                }
+                return@launch
+              }
+
+              val finalDetail = InnerTubeClient.getLastFailureReason(videoId)
+                ?.takeIf { it.isNotBlank() }
+                ?: detail
+              emitYouTubePlaybackFailure(track, finalDetail)
+            }
+            return
+          }
+
           if (videoId.isNotBlank()) {
             InnerTubeClient.invalidateStream(videoId)
             YouTubeStreamCache.evict(context, videoId)
           }
-          val detail = extractPlaybackErrorDetail(error)
-          val isBotCheck = detail.contains("LOGIN_REQUIRED", ignoreCase = true) ||
-            detail.contains("Session expired", ignoreCase = true)
-          if (isBotCheck) {
-            onYouTubeBotCheckRequired?.invoke(track)
-          }
-          if (detail.contains("LOGIN_REQUIRED", ignoreCase = true)) {
+          emitYouTubePlaybackFailure(track, detail)
+          return
+        }
+
+        _playbackState.update { it.copy(isBuffering = false) }
+        onPlaybackError?.invoke("Playback error for \"${track?.title ?: "track"}\"")
+      }
+
+      private fun isRecoverableStreamError(
+        detail: String,
+        error: androidx.media3.common.PlaybackException
+      ): Boolean {
+        if (detail.contains("Network offline or timed out", ignoreCase = true)) return false
+        if (detail.contains("HTTP 403", ignoreCase = true) ||
+          detail.contains("HTTP 404", ignoreCase = true) ||
+          detail.contains("HTTP 410", ignoreCase = true) ||
+          detail.contains("HTTP 416", ignoreCase = true) ||
+          detail.contains("HTTP 429", ignoreCase = true) ||
+          detail.contains("Stream format changed mid-stream", ignoreCase = true) ||
+          detail.contains("Stream blocked", ignoreCase = true)
+        ) {
+          return true
+        }
+        return error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+          error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+          error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+      }
+
+      private fun emitYouTubePlaybackFailure(track: Track?, detail: String) {
+        val isBotCheck = detail.contains("LOGIN_REQUIRED", ignoreCase = true) ||
+          detail.contains("Session expired", ignoreCase = true)
+        if (isBotCheck) {
+          onYouTubeBotCheckRequired?.invoke(track)
+        }
+        val msg = when {
+          detail.contains("LOGIN_REQUIRED", ignoreCase = true) ->
             "YouTube bot check on this network — sign in to stream."
-          } else if (detail.contains("Session expired", ignoreCase = true)) {
+          detail.contains("Session expired", ignoreCase = true) ->
             "YouTube session expired — please sign in again."
-          } else if (detail.isNotBlank()) {
+          detail.isNotBlank() ->
             "Unable to stream \"${track?.title ?: "track"}\" ($detail)."
-          } else {
+          else ->
             "Unable to stream \"${track?.title ?: "track"}\". Check connection or retry."
-          }
-        } else {
-          "Playback error for \"${track?.title ?: "track"}\""
         }
         _playbackState.update { it.copy(isBuffering = false) }
         onPlaybackError?.invoke(msg)
@@ -870,6 +961,9 @@ class PlayerController(private val context: Context) {
       return
     }
     lastMetadataTracks = tracks
+    tracks.forEach { t ->
+      t.youTubeVideoId?.let { vid -> YouTubeStreamCache.registerTrackHint(vid, t.title, t.artist) }
+    }
     val pendingId = pendingPlayTrackId
     val mergedKnown = LinkedHashMap<String, Track>(tracks.size + currentQueue.size)
     tracks.forEach { mergedKnown[it.id] = it }
@@ -951,6 +1045,8 @@ class PlayerController(private val context: Context) {
     startPositionMs: Long = 0L
   ) {
     queuePrepareJob?.cancel()
+    streamRecoveryJob?.cancel()
+    activeRecoveryAttemptedTrackId = null
     cancelSourceCrossfade()
     restoredTrackId = null
     restoredPositionMs = 0L
@@ -1036,6 +1132,8 @@ class PlayerController(private val context: Context) {
   fun playShuffled(queue: List<Track>, autoPlay: Boolean = true) {
     if (queue.isEmpty()) return
     queuePrepareJob?.cancel()
+    streamRecoveryJob?.cancel()
+    activeRecoveryAttemptedTrackId = null
     cancelSourceCrossfade()
     val shuffled = queue.shuffled()
     val controller = mediaController
@@ -1110,6 +1208,8 @@ class PlayerController(private val context: Context) {
 
   fun skipToQueueTrack(trackId: String) {
     val controller = mediaController ?: return
+    streamRecoveryJob?.cancel()
+    activeRecoveryAttemptedTrackId = null
     val targetIdx = (0 until controller.mediaItemCount).firstOrNull { i ->
       controller.getMediaItemAt(i).mediaId == trackId
     } ?: return
@@ -1213,6 +1313,9 @@ class PlayerController(private val context: Context) {
     }
     val existingUpNext = _playbackState.value.upNextTrackIds.toHashSet()
     val currId = controller.currentMediaItem?.mediaId
+    tracksToAdd.forEach { t ->
+      t.youTubeVideoId?.let { vid -> YouTubeStreamCache.registerTrackHint(vid, t.title, t.artist) }
+    }
     val fresh = tracksToAdd.filter { it.id != currId && it.id !in existingUpNext }
     val toAppend = fresh.ifEmpty { tracksToAdd.take(3) }
     controller.addMediaItems(toAppend.map { it.toMediaItem() })
@@ -1467,6 +1570,8 @@ class PlayerController(private val context: Context) {
   }
 
   fun next() {
+    streamRecoveryJob?.cancel()
+    activeRecoveryAttemptedTrackId = null
     cancelSourceCrossfade()
     val controller = mediaController ?: return
     val stayInMidi = _playbackState.value.activeSource == PlaybackSource.MIDI
@@ -1508,6 +1613,8 @@ class PlayerController(private val context: Context) {
   }
 
   fun previous() {
+    streamRecoveryJob?.cancel()
+    activeRecoveryAttemptedTrackId = null
     cancelSourceCrossfade()
     val controller = mediaController ?: return
     val stayInMidi = _playbackState.value.activeSource == PlaybackSource.MIDI
@@ -1610,6 +1717,8 @@ class PlayerController(private val context: Context) {
   fun clearPlayback() {
     queuePrepareJob?.cancel()
     queueSyncJob?.cancel()
+    streamRecoveryJob?.cancel()
+    activeRecoveryAttemptedTrackId = null
     lastSyncedTimeline = null
     lastAllIdsTimeline = null
     cancelSourceCrossfade()
@@ -1673,6 +1782,7 @@ class PlayerController(private val context: Context) {
     stopPositionPolling()
     queuePrepareJob?.cancel()
     queueSyncJob?.cancel()
+    streamRecoveryJob?.cancel()
     sourceSwitchJob?.cancel()
     unduckJob?.cancel()
     duckAnimJob?.cancel()

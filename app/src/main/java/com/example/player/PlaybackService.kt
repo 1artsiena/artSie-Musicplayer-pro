@@ -139,23 +139,31 @@ class PlaybackService : MediaSessionService() {
 
           val failedUrls = HashSet<String>()
           var lastError: Throwable? = null
-          for (attempt in 0 until 2) {
+          var failedMidStreamSignature: String? = null
+          for (attempt in 0 until 3) {
             val activeQuality = latestYtQuality
             val resolved = InnerTubeClient.resolveAudioStreamBlocking(
               videoId = videoId,
               quality = activeQuality,
               excludedUrls = failedUrls,
-              verifyPlayback = attempt > 0,
+              verifyPlayback = true,
               fallbackTitle = hint?.title.orEmpty(),
               fallbackArtist = hint?.artist.orEmpty()
             ) ?: break
 
-            YouTubeStreamCache.ensureCacheStreamCompatibility(
+            val resolvedSig = "${resolved.codecLabel}|${resolved.fileExtension}|${resolved.contentLength}"
+            val compatibleWithHead = YouTubeStreamCache.ensureCacheStreamCompatibility(
               context = this@PlaybackService,
               videoId = videoId,
               quality = activeQuality,
               stream = resolved
             )
+            val compatibleWithFailedSpan = failedMidStreamSignature == null || failedMidStreamSignature == resolvedSig
+            if (dataSpec.position > 0L && (!compatibleWithHead || !compatibleWithFailedSpan)) {
+              YouTubeStreamCache.evict(this@PlaybackService, videoId)
+              InnerTubeClient.confirmWorkingStream(videoId, activeQuality, resolved)
+              throw IOException("Stream format changed mid-stream; recovering")
+            }
 
             val headers = HashMap<String, String>(resolved.headers)
             headers["User-Agent"] = resolved.userAgent
@@ -173,11 +181,14 @@ class PlaybackService : MediaSessionService() {
               runCatching { delegate.close() }
               lastError = e
               val retryableCode = (e as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-              val shouldRetry = retryableCode == null || retryableCode in setOf(403, 404, 410, 416, 429)
-              if (shouldRetry && attempt == 0) {
+              val shouldRetry = retryableCode == null || retryableCode in setOf(401, 403, 404, 410, 416, 429)
+              InnerTubeClient.reportStreamFailure(videoId, resolved, retryableCode)
+              if (shouldRetry && attempt < 2) {
                 failedUrls.add(resolved.url)
-                InnerTubeClient.invalidateStream(videoId)
                 if (dataSpec.position > 0L) {
+                  if (failedMidStreamSignature == null) {
+                    failedMidStreamSignature = resolvedSig
+                  }
                   YouTubeStreamCache.evict(this@PlaybackService, videoId)
                 }
                 continue

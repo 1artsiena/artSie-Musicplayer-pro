@@ -167,23 +167,25 @@ fun activeLyricsFontLabel(ls: LyricsSettings): String {
 
 val Typography = Typography(
   headlineSmall = TextStyle(
-    fontFamily = InterFontFamily,
-    fontWeight = FontWeight.Bold,
+    fontFamily = PlusJakartaFontFamily,
+    fontWeight = FontWeight.ExtraBold,
     fontSize = 22.sp,
-    lineHeight = 26.sp,
-    letterSpacing = (-0.3).sp
+    lineHeight = 27.sp,
+    letterSpacing = (-0.45).sp
   ),
   titleLarge = TextStyle(
-    fontFamily = InterFontFamily,
+    fontFamily = PlusJakartaFontFamily,
     fontWeight = FontWeight.Bold,
     fontSize = 19.sp,
-    lineHeight = 24.sp
+    lineHeight = 24.sp,
+    letterSpacing = (-0.25).sp
   ),
   titleMedium = TextStyle(
-    fontFamily = InterFontFamily,
+    fontFamily = PlusJakartaFontFamily,
     fontWeight = FontWeight.Bold,
-    fontSize = 15.sp,
-    lineHeight = 20.sp
+    fontSize = 15.5.sp,
+    lineHeight = 20.sp,
+    letterSpacing = (-0.15).sp
   ),
   bodyLarge = TextStyle(
     fontFamily = InterFontFamily,

@@ -162,4 +162,56 @@ class YouTubeInnerTubeParserTest {
     )
     assertEquals(listOf("buf", "slow", "cold"), ranked.map { it.videoId })
   }
+
+  @Test
+  fun failedProfilePurgesSiblingBackupsWhileKeepingAlternateSources() {
+    val base = com.example.model.YouTubeResolvedAudioStream(
+      videoId = "alice_vid",
+      url = "https://rr1.googlevideo.com/videoplayback?itag=140",
+      userAgent = "ua",
+      mimeType = "audio/mp4",
+      bitrateBps = 128_000,
+      codecLabel = "M4A",
+      fileExtension = "m4a",
+      contentLength = 3_000_000L,
+      approxDurationMs = 180_000L,
+      expiresAtMs = 2_000_000_000_000L,
+      sourceProfileKey = "IOS:20.11.6"
+    )
+    val siblingSameProfile = base.copy(url = "https://rr1.googlevideo.com/videoplayback?itag=251")
+    val alternateProfile = base.copy(
+      url = "https://rr2.googlevideo.com/videoplayback?itag=140",
+      sourceProfileKey = "ANDROID_VR:1.71.26"
+    )
+    val mirror = base.copy(
+      url = "https://mirror.example/stream/alice",
+      sourceProfileKey = "MIRROR"
+    )
+
+    val filtered = com.example.data.youtube.InnerTubeClient.filterBackupCandidatesAfterFailure(
+      candidates = listOf(base, siblingSameProfile, alternateProfile, mirror),
+      failedUrl = base.url,
+      failedProfileKey = "IOS:20.11.6"
+    )
+    assertEquals(listOf("ANDROID_VR:1.71.26", "MIRROR"), filtered.map { it.sourceProfileKey })
+  }
+
+  @Test
+  fun webViewUrlCleanupPreservesSignatureAndPoTokenEncoding() {
+    val rawUrl =
+      "https://rr3.googlevideo.com/videoplayback?expire=1800000000&sparams=aitags%2Cclen%2Cdur&sig=AbC%2B123%2Fxyz%3D&range=0-131071&rn=1&rbuf=0"
+    val stripped = com.example.data.youtube.YouTubeWebViewExtractor.stripRangeQueryParamsPreserveEncoding(rawUrl)
+    assertEquals(
+      "https://rr3.googlevideo.com/videoplayback?expire=1800000000&sparams=aitags%2Cclen%2Cdur&sig=AbC%2B123%2Fxyz%3D",
+      stripped
+    )
+
+    val withPot = com.example.data.youtube.YouTubeWebViewExtractor.appendQueryParamRawIfMissing(
+      url = stripped,
+      key = "pot",
+      rawValue = "Mln%2BAbC%2F123%3D%3D"
+    )
+    assertEquals("$stripped&pot=Mln%2BAbC%2F123%3D%3D", withPot)
+    assertEquals("Mln%2BAbC%2F123%3D%3D", com.example.data.youtube.YouTubeWebViewExtractor.extractRawQueryParam(withPot, "pot"))
+  }
 }

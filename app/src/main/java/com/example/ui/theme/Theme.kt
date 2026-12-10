@@ -23,16 +23,20 @@ data class PlayerPalette(
   val bg: Color = DefaultBg,
   val card: Color = DefaultCard,
   val text: Color = DefaultText,
-  val muted: Color = Color(0xFF6B7280),
-  val border: Color = Color(0xFFE5E7EB),
+  val muted: Color = Color(0xFF64748B),
+  val border: Color = Color(0xFFE2E8F0),
   val accent: Color = DefaultAccent,
   val onAccent: Color = Color.White,
   val accentSoft: Color = DefaultAccent.copy(alpha = 0.16f),
   val teal: Color = DefaultTeal,
   val tealSoft: Color = DefaultTeal.copy(alpha = 0.18f),
-  val glassCardSurface: Color = Color.White.copy(alpha = 0.56f),
-  val glassTileSurface: Color = Color.White.copy(alpha = 0.42f),
-  val glassBorder: Color = Color.White.copy(alpha = 0.62f),
+  val glassCardSurface: Color = Color.White.copy(alpha = 0.72f),
+  val glassTileSurface: Color = Color.White.copy(alpha = 0.56f),
+  val glassBorder: Color = Color.White.copy(alpha = 0.72f),
+  val elevatedSurfaceTop: Color = Color.White,
+  val elevatedSurfaceBottom: Color = Color(0xFFF8FAFC),
+  val cardHighlight: Color = Color.White.copy(alpha = 0.85f),
+  val softShadowColor: Color = Color(0xFF0F172A).copy(alpha = 0.11f),
   val isDark: Boolean = false
 )
 
@@ -77,51 +81,93 @@ fun ThemeConfig.toPlayerPalette(isLandscape: Boolean = false): PlayerPalette {
     Color(glassTileTintHex)
   }
 
+  val luminousCardLight = Color(
+    red = (cardColor.red * 0.94f + 0.06f).coerceIn(0f, 1f),
+    green = (cardColor.green * 0.94f + 0.06f).coerceIn(0f, 1f),
+    blue = (cardColor.blue * 0.94f + 0.06f).coerceIn(0f, 1f),
+    alpha = 0.94f
+  )
+
   val glassCard = when {
-    !glassEnabled -> cardColor
-    hasBackdrop -> resolvedCardTint.copy(alpha = glassCardOpacity.coerceIn(0.18f, 0.96f))
-    // Without a wallpaper/cover backdrop, render a crisp opaque card surface so nested layers never bleed or ghost
-    else -> cardColor
+    !glassEnabled -> if (isDark) cardColor else luminousCardLight
+    hasBackdrop -> resolvedCardTint.copy(alpha = glassCardOpacity.coerceIn(0.24f, 0.96f))
+    // Without a wallpaper/cover backdrop, render a crisp luminous card surface
+    else -> if (isDark) cardColor else luminousCardLight
   }
 
   val glassTile = when {
-    !glassEnabled -> Color(
-      red = (cardColor.red * 0.45f + bgColor.red * 0.55f),
-      green = (cardColor.green * 0.45f + bgColor.green * 0.55f),
-      blue = (cardColor.blue * 0.45f + bgColor.blue * 0.55f),
-      alpha = 1f
-    )
-    hasBackdrop -> resolvedTileTint.copy(alpha = glassTileOpacity.coerceIn(0.16f, 0.92f))
-    // Clean subtle contrast tile inside the crisp card (matches reference UI cleanly)
+    !glassEnabled -> if (isDark) {
+      Color(
+        red = (cardColor.red * 0.55f + bgColor.red * 0.45f),
+        green = (cardColor.green * 0.55f + bgColor.green * 0.45f),
+        blue = (cardColor.blue * 0.55f + bgColor.blue * 0.45f),
+        alpha = 1f
+      )
+    } else {
+      Color(
+        red = (cardColor.red * 0.78f + bgColor.red * 0.22f),
+        green = (cardColor.green * 0.78f + bgColor.green * 0.22f),
+        blue = (cardColor.blue * 0.78f + bgColor.blue * 0.22f),
+        alpha = 1f
+      )
+    }
+    hasBackdrop -> resolvedTileTint.copy(alpha = glassTileOpacity.coerceIn(0.22f, 0.94f))
     else -> Color(
-      red = (cardColor.red * 0.55f + resolvedTileTint.red * 0.45f),
-      green = (cardColor.green * 0.55f + resolvedTileTint.green * 0.45f),
-      blue = (cardColor.blue * 0.55f + resolvedTileTint.blue * 0.45f),
+      red = (cardColor.red * 0.65f + resolvedTileTint.red * 0.35f),
+      green = (cardColor.green * 0.65f + resolvedTileTint.green * 0.35f),
+      blue = (cardColor.blue * 0.65f + resolvedTileTint.blue * 0.35f),
       alpha = 1f
     )
   }
 
-  val crispBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFE5E7EB)
+  val crispBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFE2E8F0).copy(alpha = 0.9f)
   val gBorder = if (glassEnabled && hasBackdrop) {
-    if (isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.62f)
+    if (isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.76f)
+  } else if (!isDark) {
+    Color(0xFFDDE3EE)
   } else {
     crispBorder
+  }
+
+  val elevatedTop = if (isDark) {
+    Color(
+      red = (cardColor.red * 1.08f).coerceIn(0f, 1f),
+      green = (cardColor.green * 1.08f).coerceIn(0f, 1f),
+      blue = (cardColor.blue * 1.08f).coerceIn(0f, 1f),
+      alpha = glassTile.alpha
+    )
+  } else {
+    Color.White.copy(alpha = if (glassEnabled && hasBackdrop) 0.82f else 0.98f)
+  }
+  val elevatedBottom = if (isDark) {
+    glassTile
+  } else {
+    Color(
+      red = (cardColor.red * 0.60f + bgColor.red * 0.40f),
+      green = (cardColor.green * 0.60f + bgColor.green * 0.40f),
+      blue = (cardColor.blue * 0.60f + bgColor.blue * 0.40f),
+      alpha = if (glassEnabled && hasBackdrop) 0.66f else 0.96f
+    )
   }
 
   return PlayerPalette(
     bg = bgColor,
     card = cardColor,
     text = textColor,
-    muted = if (isDark) Color(0xFF94A3B8) else if (hasBackdrop) Color(0xFF374151) else Color(0xFF6B7280),
+    muted = if (isDark) Color(0xFF94A3B8) else if (hasBackdrop) Color(0xFF475569) else Color(0xFF64748B),
     border = crispBorder,
     accent = accentColor,
     onAccent = accentColor.contrastOnAccent(),
-    accentSoft = accentColor.copy(alpha = 0.16f),
+    accentSoft = accentColor.copy(alpha = if (isDark) 0.18f else 0.13f),
     teal = tealColor,
-    tealSoft = tealColor.copy(alpha = 0.18f),
+    tealSoft = tealColor.copy(alpha = if (isDark) 0.18f else 0.14f),
     glassCardSurface = glassCard,
     glassTileSurface = glassTile,
     glassBorder = gBorder,
+    elevatedSurfaceTop = elevatedTop,
+    elevatedSurfaceBottom = elevatedBottom,
+    cardHighlight = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.88f),
+    softShadowColor = if (isDark) Color.Black.copy(alpha = 0.35f) else Color(0xFF0F172A).copy(alpha = 0.11f),
     isDark = isDark
   )
 }

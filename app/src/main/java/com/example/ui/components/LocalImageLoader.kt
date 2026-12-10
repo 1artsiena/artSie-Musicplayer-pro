@@ -233,27 +233,73 @@ fun LocalAsyncImage(
   }
 }
 
+internal fun decodeSampledArgbPixels(
+  context: Context,
+  source: Any,
+  targetPx: Int = 36
+): IntArray? {
+  val bmp = decodeSampledAndroidBitmap(
+    context = context,
+    source = source,
+    targetPx = targetPx,
+    allowRgb565 = false,
+    allowNetworkFetch = false
+  ) ?: return null
+  return try {
+    val w = bmp.width
+    val h = bmp.height
+    if (w <= 0 || h <= 0) return null
+    val pixels = IntArray(w * h)
+    bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+    pixels
+  } finally {
+    bmp.recycle()
+  }
+}
+
 private fun decodeSampledImageBitmap(
   context: Context,
   source: Any,
   targetPx: Int,
   allowRgb565: Boolean
-): ImageBitmap? {
+): ImageBitmap? = decodeSampledAndroidBitmap(
+  context = context,
+  source = source,
+  targetPx = targetPx,
+  allowRgb565 = allowRgb565,
+  allowNetworkFetch = true
+)?.asImageBitmap()
+
+private fun decodeSampledAndroidBitmap(
+  context: Context,
+  source: Any,
+  targetPx: Int,
+  allowRgb565: Boolean,
+  allowNetworkFetch: Boolean
+): Bitmap? {
   val rawStr = source as? String
   if (rawStr != null && rawStr.startsWith(MEDIASTORE_THUMB_PREFIX)) {
-    return decodeMediaStoreThumbnail(context, rawStr, targetPx, allowRgb565)
+    return decodeMediaStoreThumbnailBitmap(context, rawStr, targetPx, allowRgb565)
   }
   val uriStr = (source as? Uri)?.toString()
   if (uriStr != null && uriStr.startsWith(MEDIASTORE_THUMB_PREFIX)) {
-    return decodeMediaStoreThumbnail(context, uriStr, targetPx, allowRgb565)
+    return decodeMediaStoreThumbnailBitmap(context, uriStr, targetPx, allowRgb565)
   }
 
   return runCatching {
     val resolvedSource: Any = when {
       source is String && (source.startsWith("http://", true) || source.startsWith("https://", true)) ->
-        fetchOrGetCachedHttpImageFile(context, source) ?: return null
+        if (allowNetworkFetch) {
+          fetchOrGetCachedHttpImageFile(context, source) ?: return null
+        } else {
+          getCachedHttpImageFileIfPresent(context, source) ?: return null
+        }
       source is Uri && (source.scheme.equals("http", true) || source.scheme.equals("https", true)) ->
-        fetchOrGetCachedHttpImageFile(context, source.toString()) ?: return null
+        if (allowNetworkFetch) {
+          fetchOrGetCachedHttpImageFile(context, source.toString()) ?: return null
+        } else {
+          getCachedHttpImageFileIfPresent(context, source.toString()) ?: return null
+        }
       else -> source
     }
 
@@ -321,21 +367,21 @@ private fun decodeSampledImageBitmap(
       }
     }
 
-    bitmap.asImageBitmap()
+    bitmap
   }.getOrNull()
 }
 
-private fun decodeMediaStoreThumbnail(
+private fun decodeMediaStoreThumbnailBitmap(
   context: Context,
   thumbToken: String,
   targetPx: Int,
   allowRgb565: Boolean
-): ImageBitmap? {
+): Bitmap? {
   val payload = thumbToken.removePrefix(MEDIASTORE_THUMB_PREFIX)
   val parts = payload.split('/')
   val mediaId = parts.getOrNull(0)?.toLongOrNull() ?: return null
   val albumId = parts.getOrNull(1)?.toLongOrNull() ?: 0L
-  val clampedPx = targetPx.coerceIn(96, 512)
+  val clampedPx = targetPx.coerceIn(36, 512)
 
   return runCatching {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -348,7 +394,7 @@ private fun decodeMediaStoreThumbnail(
           bmp = converted
         }
       }
-      bmp.asImageBitmap()
+      bmp
     } else if (albumId > 0L) {
       val artUri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
       val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -359,7 +405,7 @@ private fun decodeMediaStoreThumbnail(
         inPreferredConfig = if (allowRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
       }
       context.contentResolver.openInputStream(artUri)?.use {
-        BitmapFactory.decodeStream(it, null, decodeOpts)?.asImageBitmap()
+        BitmapFactory.decodeStream(it, null, decodeOpts)
       }
     } else {
       null
@@ -377,13 +423,24 @@ private fun openUriStream(context: Context, uri: Uri): InputStream? {
   }
 }
 
-private fun fetchOrGetCachedHttpImageFile(context: Context, urlString: String): File? {
+private fun resolveHttpThumbCacheTarget(context: Context, urlString: String): File {
   val cacheDir = File(context.cacheDir, "yt_thumbs").apply { if (!exists()) mkdirs() }
   val hash = MessageDigest.getInstance("SHA-256")
     .digest(urlString.toByteArray(Charsets.UTF_8))
     .joinToString("") { "%02x".format(it) }
     .take(32)
-  val target = File(cacheDir, "$hash.img")
+  return File(cacheDir, "$hash.img")
+}
+
+private fun getCachedHttpImageFileIfPresent(context: Context, urlString: String): File? {
+  val target = resolveHttpThumbCacheTarget(context, urlString)
+  return if (target.exists() && target.length() > 0L) target else null
+}
+
+private fun fetchOrGetCachedHttpImageFile(context: Context, urlString: String): File? {
+  val target = resolveHttpThumbCacheTarget(context, urlString)
+  val cacheDir = target.parentFile ?: return null
+  val hash = target.nameWithoutExtension
   if (target.exists() && target.length() > 0L) {
     target.setLastModified(System.currentTimeMillis())
     return target

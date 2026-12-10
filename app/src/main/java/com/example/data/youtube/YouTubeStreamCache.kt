@@ -102,14 +102,16 @@ object YouTubeStreamCache {
     videoId: String,
     quality: YouTubeAudioQuality,
     stream: YouTubeResolvedAudioStream
-  ) {
+  ): Boolean {
     val cacheKey = cacheKeyFor(videoId, quality)
     val expectedSig = sessionHeadCodecByKey[cacheKey]
     val newSig = codecSignature(stream)
     if (expectedSig != null && expectedSig != newSig) {
       sessionHeadCodecByKey.remove(cacheKey)
       runCatching { getCache(context).removeResource(cacheKey) }
+      return false
     }
+    return true
   }
 
   private fun codecSignature(stream: YouTubeResolvedAudioStream): String =
