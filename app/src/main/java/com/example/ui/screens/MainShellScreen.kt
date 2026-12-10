@@ -137,7 +137,7 @@ import com.example.ui.modals.SettingsDialog
 import com.example.ui.modals.SleepTimerDialog
 import com.example.ui.modals.ThemeVisualsDialog
 import com.example.ui.modals.WelcomeSyncDialog
-import com.example.ui.modals.YouTubeHubModal
+import com.example.ui.modals.YouTubeOnlineTabPane
 import com.example.ui.theme.LocalModalViewportBounds
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.ui.theme.ModalViewportBounds
@@ -233,6 +233,12 @@ fun MainShellScreen(
     val targetTab = mainTabs[targetMod]
     if (targetTab != uiState.activeTab) {
       viewModel.selectTab(targetTab)
+    }
+  }
+
+  LaunchedEffect(uiState.activeTab) {
+    if (uiState.activeTab == MainTab.ONLINE) {
+      viewModel.onOnlineTabVisible()
     }
   }
 
@@ -389,7 +395,6 @@ fun MainShellScreen(
                 voiceState = voiceState,
                 isLandscape = isLandscape,
                 onMicTap = onMicTap,
-                onOpenYouTube = { viewModel.setShowYouTubeModal(true) },
                 onOpenDonation = { viewModel.setShowDonationModal(true) },
                 onOpenPolicy = { viewModel.setShowPolicyModal(true) },
                 onOpenSync = { viewModel.setShowSyncModal(true) },
@@ -561,7 +566,6 @@ fun MainShellScreen(
               voiceState = voiceState,
               isLandscape = isLandscape,
               onMicTap = onMicTap,
-              onOpenYouTube = { viewModel.setShowYouTubeModal(true) },
               onOpenDonation = { viewModel.setShowDonationModal(true) },
               onOpenPolicy = { viewModel.setShowPolicyModal(true) },
               onOpenSync = { viewModel.setShowSyncModal(true) },
@@ -932,54 +936,6 @@ fun MainShellScreen(
       )
     }
 
-    if (uiState.showYouTubeModal) {
-      val ytState by viewModel.youtubeState.collectAsStateWithLifecycle()
-      val ytDownloads by viewModel.youtubeDownloads.collectAsStateWithLifecycle()
-      val ytSignedIn by viewModel.isYouTubeSignedIn.collectAsStateWithLifecycle()
-      val ytPlaybackMeta by remember(viewModel) {
-        viewModel.playbackState.map { it.copy(currentPositionMs = 0L) }.distinctUntilChanged()
-      }.collectAsStateWithLifecycle(initialValue = PlaybackUiState())
-      val ytPositionMsState = remember(viewModel) {
-        viewModel.playbackState.map { it.currentPositionMs }.distinctUntilChanged()
-      }.collectAsStateWithLifecycle(initialValue = 0L)
-      YouTubeHubModal(
-        state = ytState,
-        downloads = ytDownloads,
-        settings = appSettings,
-        currentTrackId = currentTrack?.id,
-        onDismiss = { viewModel.setShowYouTubeModal(false) },
-        onQueryChange = { viewModel.updateYouTubeQuery(it) },
-        onSubmitQueryOrUrl = { viewModel.submitYouTubeQueryOrUrl(it) },
-        onSelectFilter = { viewModel.setYouTubeSearchFilter(it) },
-        onSelectMood = { cat, force -> viewModel.selectYouTubeMood(cat, force) },
-        onOpenPlaylist = { viewModel.openYouTubePlaylist(it) },
-        onClosePlaylist = { viewModel.closeYouTubePlaylist() },
-        onSetDownloadsTab = { viewModel.setYouTubeDownloadsTab(it) },
-        onPlayTrack = { item, ctx -> viewModel.playYouTubeTrack(item, ctx) },
-        onPlayNext = { viewModel.playYouTubeNext(it) },
-        onAddToQueue = { viewModel.addYouTubeToQueue(it) },
-        onStartRadio = { viewModel.startYouTubeRadio(it) },
-        onPlayPlaylist = { viewModel.playYouTubePlaylist(it) },
-        onQueuePlaylist = { viewModel.queueYouTubePlaylist(it) },
-        onDownloadTrack = { viewModel.downloadYouTubeTrack(it) },
-        onDownloadPlaylist = { viewModel.downloadYouTubePlaylist(it) },
-        onClearFinishedDownloads = { viewModel.clearFinishedYouTubeDownloads() },
-        onSelectAudioQuality = { viewModel.setYouTubeAudioQuality(it) },
-        onToggleRadioAutoQueue = { viewModel.setYouTubeRadioAutoQueue(it) },
-        isSignedIn = ytSignedIn,
-        onSignedInCookie = { viewModel.setYouTubeSessionCookie(it) },
-        onSignOut = { viewModel.signOutYouTube() },
-        onDismissBotCheck = { viewModel.dismissYouTubeBotCheckPrompt() },
-        currentTrack = currentTrack,
-        playbackState = ytPlaybackMeta,
-        positionMsProvider = { ytPositionMsState.value },
-        toastMessage = uiState.toastMessage,
-        onTogglePlayPause = { viewModel.togglePlayPause() },
-        onNextTrack = { viewModel.playNext() },
-        onOpenFullPlayer = { viewModel.openFullScreen() }
-      )
-    }
-
     // Launch Splash Overlay (1.2s animated emblem + equalizer wave)
     SplashScreenOverlay(
       visible = uiState.isSplashVisible,
@@ -1001,7 +957,6 @@ private fun AppHeaderSection(
   voiceState: VoiceUiState,
   isLandscape: Boolean,
   onMicTap: () -> Unit,
-  onOpenYouTube: () -> Unit,
   onOpenDonation: () -> Unit,
   onOpenPolicy: () -> Unit,
   onOpenSync: () -> Unit,
@@ -1052,31 +1007,6 @@ private fun AppHeaderSection(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)
       ) {
-        Surface(
-          shape = CircleShape,
-          color = palette.glassCardSurface,
-          border = BorderStroke(1.dp, palette.glassBorder),
-          shadowElevation = 0.dp,
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(CircleShape)
-            .tvFocusHighlight(shape = CircleShape)
-            .clickable(onClick = onOpenYouTube)
-            .testTag("header_youtube_button")
-        ) {
-          Box(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
-          ) {
-            Icon(
-              imageVector = AppIcons.Search,
-              contentDescription = "Search and stream YouTube Music",
-              tint = palette.accent,
-              modifier = Modifier.size(15.dp)
-            )
-          }
-        }
-
         Surface(
           shape = CircleShape,
           color = if (isVoiceActive) palette.accent else palette.glassCardSurface,
@@ -1724,7 +1654,6 @@ private fun LibraryPagerContent(
           val favoriteTracks by viewModel.favoriteTracks.collectAsStateWithLifecycle()
           val playlists by viewModel.playlists.collectAsStateWithLifecycle()
           val playlistCards by viewModel.playlistCards.collectAsStateWithLifecycle()
-          val folderGroups by viewModel.folderGroups.collectAsStateWithLifecycle()
           val subFilterTracks by viewModel.subFilterTracks.collectAsStateWithLifecycle()
 
           LibraryTabHost(
@@ -1737,9 +1666,6 @@ private fun LibraryPagerContent(
             playlistCards = playlistCards,
             filteredSongs = emptyList(),
             artistGroups = emptyList(),
-            albumGroups = emptyList(),
-            genreGroups = emptyList(),
-            folderGroups = folderGroups,
             subFilterTracks = subFilterTracks,
             favorites = favorites,
             currentTrackId = activeTrackPlayback.first,
@@ -1766,9 +1692,7 @@ private fun LibraryPagerContent(
             onDeletePlaylist = { viewModel.deletePlaylist(it) },
             onShuffleAll = { viewModel.shuffleAllTracks() },
             onShuffleTracks = { viewModel.shuffleTracks(it) },
-            onPickAudioFiles = onPickAudioFiles,
-            onLinkFolder = onLinkFolder,
-            onRemoveFolder = { viewModel.removeFolderAndContents(it) }
+            onPickAudioFiles = onPickAudioFiles
           )
         }
 
@@ -1788,8 +1712,6 @@ private fun LibraryPagerContent(
             playlistCards = emptyList(),
             filteredSongs = filteredSongs,
             artistGroups = emptyList(),
-            albumGroups = emptyList(),
-            genreGroups = emptyList(),
             subFilterTracks = emptyList(),
             favorites = favorites,
             currentTrackId = activeTrackPlayback.first,
@@ -1820,13 +1742,11 @@ private fun LibraryPagerContent(
           )
         }
 
-        MainTab.ARTISTS, MainTab.ALBUMS, MainTab.GENRES -> {
+        MainTab.ARTISTS -> {
           val subFilter by remember(viewModel) {
             viewModel.uiState.map { it.subFilter }.distinctUntilChanged()
           }.collectAsStateWithLifecycle(initialValue = null)
           val artistGroups by viewModel.artistGroups.collectAsStateWithLifecycle()
-          val albumGroups by viewModel.albumGroups.collectAsStateWithLifecycle()
-          val genreGroups by viewModel.genreGroups.collectAsStateWithLifecycle()
           val subFilterTracks by viewModel.subFilterTracks.collectAsStateWithLifecycle()
 
           LibraryTabHost(
@@ -1839,8 +1759,6 @@ private fun LibraryPagerContent(
             playlistCards = emptyList(),
             filteredSongs = emptyList(),
             artistGroups = artistGroups,
-            albumGroups = albumGroups,
-            genreGroups = genreGroups,
             subFilterTracks = subFilterTracks,
             favorites = favorites,
             currentTrackId = activeTrackPlayback.first,
@@ -1868,6 +1786,133 @@ private fun LibraryPagerContent(
             onShuffleAll = { viewModel.shuffleAllTracks() },
             onShuffleTracks = { viewModel.shuffleTracks(it) },
             onPickAudioFiles = onPickAudioFiles
+          )
+        }
+
+        MainTab.FOLDERS -> {
+          val subFilter by remember(viewModel) {
+            viewModel.uiState.map { it.subFilter }.distinctUntilChanged()
+          }.collectAsStateWithLifecycle(initialValue = null)
+          val folderGroups by viewModel.folderGroups.collectAsStateWithLifecycle()
+          val subFilterTracks by viewModel.subFilterTracks.collectAsStateWithLifecycle()
+
+          LibraryTabHost(
+            tab = tab,
+            totalTrackCount = totalTrackCount,
+            recentTracks = emptyList(),
+            recentDateGroups = emptyList(),
+            favoriteTracks = emptyList(),
+            playlists = emptyList(),
+            playlistCards = emptyList(),
+            filteredSongs = emptyList(),
+            artistGroups = emptyList(),
+            folderGroups = folderGroups,
+            subFilterTracks = subFilterTracks,
+            favorites = favorites,
+            currentTrackId = activeTrackPlayback.first,
+            isPlaying = activeTrackPlayback.second,
+            playlistSubTab = PlaylistSubTab.LAST_ADDED,
+            subFilter = subFilter,
+            searchQuery = "",
+            sortOrder = SortOrder.ADDED_DESC,
+            isRefreshing = isRefreshing,
+            scrollStates = scrollStates,
+            isLandscape = isLandscape,
+            onRefresh = { viewModel.syncLinkedFolders(silentIfEmpty = false) },
+            onSelectPlaylistSubTab = { viewModel.selectPlaylistSubTab(it) },
+            onOpenSubFilter = { type, value -> viewModel.openSubFilter(type, value) },
+            onClearSubFilter = { viewModel.clearSubFilter() },
+            onSearchQueryChange = { viewModel.updateSearchQuery(it) },
+            onSortOrderChange = { viewModel.updateSortOrder(it) },
+            onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) },
+            onToggleFavorite = { viewModel.toggleFavorite(it) },
+            onEditTrack = { viewModel.openEditTrackModal(it) },
+            onPickPlaylistForTrack = { viewModel.openPlaylistPicker(it) },
+            onCreatePlaylist = { viewModel.createPlaylist(it) },
+            onRemoveFromPlaylist = { pl, track -> viewModel.removeTrackFromPlaylist(pl, track) },
+            onDeletePlaylist = { viewModel.deletePlaylist(it) },
+            onShuffleAll = { viewModel.shuffleAllTracks() },
+            onShuffleTracks = { viewModel.shuffleTracks(it) },
+            onPickAudioFiles = onPickAudioFiles,
+            onLinkFolder = onLinkFolder,
+            onRemoveFolder = { viewModel.removeFolderAndContents(it) }
+          )
+        }
+
+        MainTab.ONLINE -> {
+          val ytState by viewModel.youtubeState.collectAsStateWithLifecycle()
+          val ytDownloads by viewModel.youtubeDownloads.collectAsStateWithLifecycle()
+          val ytSignedIn by viewModel.isYouTubeSignedIn.collectAsStateWithLifecycle()
+          val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+
+          LibraryTabHost(
+            tab = tab,
+            totalTrackCount = totalTrackCount,
+            recentTracks = emptyList(),
+            recentDateGroups = emptyList(),
+            favoriteTracks = emptyList(),
+            playlists = emptyList(),
+            playlistCards = emptyList(),
+            filteredSongs = emptyList(),
+            artistGroups = emptyList(),
+            subFilterTracks = emptyList(),
+            favorites = favorites,
+            currentTrackId = activeTrackPlayback.first,
+            isPlaying = activeTrackPlayback.second,
+            playlistSubTab = PlaylistSubTab.LAST_ADDED,
+            subFilter = null,
+            searchQuery = "",
+            sortOrder = SortOrder.ADDED_DESC,
+            isRefreshing = false,
+            scrollStates = scrollStates,
+            isLandscape = isLandscape,
+            onRefresh = { viewModel.refreshOnlineTab() },
+            onSelectPlaylistSubTab = { viewModel.selectPlaylistSubTab(it) },
+            onOpenSubFilter = { type, value -> viewModel.openSubFilter(type, value) },
+            onClearSubFilter = { viewModel.clearSubFilter() },
+            onSearchQueryChange = { viewModel.updateSearchQuery(it) },
+            onSortOrderChange = { viewModel.updateSortOrder(it) },
+            onPlayTrack = { track, queue -> viewModel.playTrack(track, queue) },
+            onToggleFavorite = { viewModel.toggleFavorite(it) },
+            onEditTrack = { viewModel.openEditTrackModal(it) },
+            onPickPlaylistForTrack = { viewModel.openPlaylistPicker(it) },
+            onCreatePlaylist = { viewModel.createPlaylist(it) },
+            onRemoveFromPlaylist = { pl, track -> viewModel.removeTrackFromPlaylist(pl, track) },
+            onDeletePlaylist = { viewModel.deletePlaylist(it) },
+            onShuffleAll = { viewModel.shuffleAllTracks() },
+            onShuffleTracks = { viewModel.shuffleTracks(it) },
+            onPickAudioFiles = onPickAudioFiles,
+            onlineContent = {
+              YouTubeOnlineTabPane(
+                state = ytState,
+                downloads = ytDownloads,
+                settings = appSettings,
+                currentTrackId = activeTrackPlayback.first,
+                isLandscape = isLandscape,
+                onQueryChange = { viewModel.updateYouTubeQuery(it) },
+                onSubmitQueryOrUrl = { viewModel.submitYouTubeQueryOrUrl(it) },
+                onSelectFilter = { viewModel.setYouTubeSearchFilter(it) },
+                onSelectMood = { cat, force -> viewModel.selectYouTubeMood(cat, force) },
+                onOpenPlaylist = { viewModel.openYouTubePlaylist(it) },
+                onClosePlaylist = { viewModel.closeYouTubePlaylist() },
+                onSetDownloadsTab = { viewModel.setYouTubeDownloadsTab(it) },
+                onPlayTrack = { item, ctx -> viewModel.playYouTubeTrack(item, ctx) },
+                onPlayNext = { viewModel.playYouTubeNext(it) },
+                onAddToQueue = { viewModel.addYouTubeToQueue(it) },
+                onStartRadio = { viewModel.startYouTubeRadio(it) },
+                onPlayPlaylist = { viewModel.playYouTubePlaylist(it) },
+                onQueuePlaylist = { viewModel.queueYouTubePlaylist(it) },
+                onDownloadTrack = { viewModel.downloadYouTubeTrack(it) },
+                onDownloadPlaylist = { viewModel.downloadYouTubePlaylist(it) },
+                onClearFinishedDownloads = { viewModel.clearFinishedYouTubeDownloads() },
+                onSelectAudioQuality = { viewModel.setYouTubeAudioQuality(it) },
+                onToggleRadioAutoQueue = { viewModel.setYouTubeRadioAutoQueue(it) },
+                isSignedIn = ytSignedIn,
+                onSignedInCookie = { viewModel.setYouTubeSessionCookie(it) },
+                onSignOut = { viewModel.signOutYouTube() },
+                onDismissBotCheck = { viewModel.dismissYouTubeBotCheckPrompt() }
+              )
+            }
           )
         }
       }

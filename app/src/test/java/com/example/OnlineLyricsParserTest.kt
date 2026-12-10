@@ -1,7 +1,9 @@
 package com.example
 
 import com.example.data.local.MetadataExtractor
+import com.example.data.lyrics.LyricsProvider
 import com.example.data.lyrics.OnlineLyricsParsers
+import com.example.data.lyrics.OnlineLyricsRepository
 import com.example.data.lyrics.TimedLyricCue
 import com.example.model.DuetPart
 import org.junit.Assert.assertEquals
@@ -107,5 +109,54 @@ class OnlineLyricsParserTest {
     assertEquals(2, lines.size)
     assertEquals(5.2f, lines[0].timeSec, 0.02f)
     assertEquals(9.5f, lines[1].timeSec, 0.02f)
+  }
+
+  @Test
+  fun lyricsProvidersListMatchesExactOrderAndOnlyLrclibAutoQueries() {
+    val expected = listOf(
+      "YouLyPlus (LyricsPlus)",
+      "BetterLyrics",
+      "lrc.red",
+      "SimpMusic",
+      "LRCLIB",
+      "Deezer",
+      "YouTube Subtitles",
+      "YouTube Music",
+      "NetEase",
+      "QQ Music",
+      "KuGou",
+      "YouTube Auto Captions",
+      "BiniLyrics",
+      "BetterLyrics Portato",
+      "Unison",
+      "Genius"
+    )
+    assertEquals(expected, LyricsProvider.entries.map { it.displayName })
+    assertEquals(listOf(LyricsProvider.LRCLIB), LyricsProvider.entries.filter { it.autoRaceDefault })
+  }
+
+  @Test
+  fun lrclibEndpointUrlAndUserAgentAreBuiltCorrectly() {
+    val url = OnlineLyricsRepository.buildLrclibGetUrl(
+      title = "Ako Ang Bagyo",
+      artist = "SHEAN",
+      album = "Single",
+      durationSec = 215
+    )
+    assertTrue(url.startsWith("https://lrclib.net/api/get?"))
+    assertTrue(url.contains("track_name=Ako+Ang+Bagyo"))
+    assertTrue(url.contains("artist_name=SHEAN"))
+    assertTrue(url.contains("album_name=Single"))
+    assertTrue(url.contains("duration=215"))
+    assertTrue(OnlineLyricsRepository.APP_USER_AGENT.contains("artSie"))
+
+    val urlNoAlbum = OnlineLyricsRepository.buildLrclibGetUrl(
+      title = "Song",
+      artist = "Artist",
+      album = "",
+      durationSec = 0
+    )
+    assertFalse(urlNoAlbum.contains("album_name="))
+    assertFalse(urlNoAlbum.contains("duration="))
   }
 }

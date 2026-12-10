@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.local.LocalLibraryRepository
 import com.example.model.LinkedFolder
+import com.example.model.MainTab
 import com.example.model.PlaylistSubTab
 import com.example.model.Track
 import com.example.viewmodel.computeFolderGroups
@@ -33,8 +34,15 @@ class FolderGroupingAndPathTest {
   )
 
   @Test
-  fun playlistSubTab_includesFolderTabNamedFolder() {
-    assertEquals("Folder", PlaylistSubTab.FOLDERS.title)
+  fun mainTabs_includeFoldersAndOnlineInPlaceOfAlbumsAndGenres() {
+    assertEquals(
+      listOf("Playlists", "Songs", "Artists", "Folders", "Online"),
+      MainTab.entries.map { it.title }
+    )
+    assertEquals(
+      listOf("Last added", "Favorite ❤️", "Playlists"),
+      PlaylistSubTab.entries.map { it.title }
+    )
   }
 
   @Test

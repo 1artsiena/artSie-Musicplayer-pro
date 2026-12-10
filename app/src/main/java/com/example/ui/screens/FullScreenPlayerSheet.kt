@@ -170,6 +170,7 @@ import com.example.ui.theme.resolveLyricsFontFamily
 import com.example.voice.VoiceListeningMode
 import com.example.voice.VoiceUiState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -289,6 +290,15 @@ fun FullScreenPlayerSheet(
   }
 
   // Respect background image (with bundled default wallpaper fallback) / video BGV settings
+  val isRemoteCoverArt = track?.artworkPath?.let {
+    it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+  } == true
+  val canLoadTrackArtwork = playbackState.hasAudioStarted ||
+    playbackState.isPlaying ||
+    playbackState.currentPositionMs > 0L ||
+    (!playbackState.isBuffering && !isRemoteCoverArt)
+  val effectiveArtworkPath = if (canLoadTrackArtwork) track?.artworkPath else null
+
   val backdropSuppressed = (isSplitPane || isLandscape) && !themeConfig.showBgInLandscape
   val bgImageModel by produceState<Any?>(
     initialValue = if (backdropSuppressed) null else R.drawable.default_bg_wallpaper,
@@ -296,13 +306,13 @@ fun FullScreenPlayerSheet(
     themeConfig.customBgVideoPath,
     themeConfig.useCoverBg,
     backdropSuppressed,
-    track?.artworkPath
+    effectiveArtworkPath
   ) {
     value = if (backdropSuppressed) {
       null
     } else {
       withContext(Dispatchers.IO) {
-        val artPath = track?.artworkPath
+        val artPath = effectiveArtworkPath
         when {
           themeConfig.useCoverBg && !artPath.isNullOrBlank() ->
             if (artPath.startsWith("http://", ignoreCase = true) || artPath.startsWith("https://", ignoreCase = true)) {
@@ -323,9 +333,9 @@ fun FullScreenPlayerSheet(
     themeConfig.customBgVideoPath,
     themeConfig.useCoverBg,
     backdropSuppressed,
-    track?.artworkPath
+    effectiveArtworkPath
   ) {
-    value = if (backdropSuppressed || (themeConfig.useCoverBg && !track?.artworkPath.isNullOrBlank())) {
+    value = if (backdropSuppressed || (themeConfig.useCoverBg && !effectiveArtworkPath.isNullOrBlank())) {
       null
     } else {
       withContext(Dispatchers.IO) {
@@ -588,6 +598,7 @@ fun FullScreenPlayerSheet(
                 PlayerSheetTab.NOW_PLAYING -> {
                   DiscCoverStage(
                     track = track,
+                    canLoadArtwork = canLoadTrackArtwork,
                     isPlaying = playbackState.isPlaying,
                     bassEnergyProvider = { spectrumProvider().bassEnergy },
                     isCompactHeight = isCompactHeight,
@@ -1230,20 +1241,23 @@ private fun CompactPlayerControlsDeck(
     }
 
     // Inline Adaptive-Density Studio Waveform Row: [1:07] [||||||] [3:32]
+    val gatedPositionProvider: () -> Long = {
+      if (playbackState.hasAudioStarted || playbackState.currentPositionMs > 0L) positionMsProvider() else 0L
+    }
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
       PlaybackPositionLabel(
-        positionMsProvider = positionMsProvider,
+        positionMsProvider = gatedPositionProvider,
         compact = compact
       )
 
       WaveformScrubber(
         progressProvider = {
-          if (durationMs > 0L) {
-            (positionMsProvider().toFloat() / durationMs).coerceIn(0f, 1f)
+          if (durationMs > 0L && (playbackState.hasAudioStarted || playbackState.currentPositionMs > 0L)) {
+            (gatedPositionProvider().toFloat() / durationMs).coerceIn(0f, 1f)
           } else 0f
         },
         trackKey = track?.signature ?: "default",
@@ -1356,6 +1370,17 @@ private fun CompactPlayerControlsDeck(
             )
           }
 
+          val isWaitingForBuffer = playbackState.isBuffering && !playbackState.isPlaying
+          var showPlayButtonProgress by remember { mutableStateOf(false) }
+          LaunchedEffect(isWaitingForBuffer, track?.id) {
+            if (isWaitingForBuffer) {
+              showPlayButtonProgress = false
+              delay(280L)
+              showPlayButtonProgress = true
+            } else {
+              showPlayButtonProgress = false
+            }
+          }
           Box(
             modifier = Modifier
               .size(playSize)
@@ -1365,6 +1390,17 @@ private fun CompactPlayerControlsDeck(
               .testTag("fs_play_pause_button"),
             contentAlignment = Alignment.Center
           ) {
+            if (showPlayButtonProgress) {
+              CircularProgressIndicator(
+                color = palette.onAccent,
+                trackColor = palette.onAccent.copy(alpha = 0.22f),
+                strokeWidth = 2.dp,
+                modifier = Modifier
+                  .matchParentSize()
+                  .padding(2.dp)
+                  .testTag("fs_play_buffering_line")
+              )
+            }
             Icon(
               imageVector = if (playbackState.isPlaying) AppIcons.Pause else Icons.Rounded.PlayArrow,
               contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
@@ -1568,6 +1604,7 @@ private fun PlaybackPositionLabel(
 @Composable
 private fun DiscCoverStage(
   track: Track?,
+  canLoadArtwork: Boolean = true,
   isPlaying: Boolean,
   bassEnergy: Float = 0f,
   bassEnergyProvider: () -> Float = { bassEnergy },
@@ -1724,7 +1761,7 @@ private fun DiscCoverStage(
         contentAlignment = Alignment.Center
       ) {
         CoverArtImage(
-          artworkPath = track?.artworkPath,
+          artworkPath = if (canLoadArtwork) track?.artworkPath else null,
           contentDescription = track?.title ?: "Now playing artwork",
           thumbnailSizeDp = discDp,
           modifier = Modifier

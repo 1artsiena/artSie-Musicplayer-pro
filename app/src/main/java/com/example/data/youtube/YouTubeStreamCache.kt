@@ -7,20 +7,32 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheKeyFactory
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import com.example.model.YouTubeAudioQuality
+import com.example.model.YouTubeResolvedAudioStream
+import com.example.model.YouTubeTrackItem
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+data class YouTubeTrackHint(
+  val title: String,
+  val artist: String
+)
 
 @OptIn(UnstableApi::class)
 object YouTubeStreamCache {
 
   private const val CACHE_DIR_NAME = "yt_audio_stream_cache"
-  private const val MAX_CACHE_BYTES = 96L * 1024L * 1024L
-  const val PREBUFFER_HEAD_BYTES = 256L * 1024L
+  private const val MAX_CACHE_BYTES = 128L * 1024L * 1024L
+  const val PREBUFFER_HEAD_BYTES = 160L * 1024L
 
   @Volatile private var simpleCache: SimpleCache? = null
   @Volatile private var activeQuality: YouTubeAudioQuality = YouTubeAudioQuality.AUTO_BEST
+
+  private val trackHints = ConcurrentHashMap<String, YouTubeTrackHint>()
+  private val sessionHeadCodecByKey = ConcurrentHashMap<String, String>()
 
   fun setActiveQuality(quality: YouTubeAudioQuality) {
     activeQuality = quality
@@ -33,6 +45,24 @@ object YouTubeStreamCache {
     quality: YouTubeAudioQuality = activeQuality
   ): String = "yt_audio_${videoId}_${quality.name}"
 
+  fun registerTrackHint(videoId: String, title: String, artist: String) {
+    val cleanId = videoId.trim()
+    if (cleanId.isBlank() || title.isBlank()) return
+    trackHints[cleanId] = YouTubeTrackHint(title = title.trim(), artist = artist.trim())
+    if (trackHints.size > 400) {
+      val toDrop = trackHints.keys.take(100)
+      toDrop.forEach { trackHints.remove(it) }
+    }
+  }
+
+  fun registerTrackHints(items: List<YouTubeTrackItem>) {
+    for (item in items) {
+      registerTrackHint(item.videoId, item.title, item.artist)
+    }
+  }
+
+  fun getTrackHint(videoId: String): YouTubeTrackHint? = trackHints[videoId.trim()]
+
   fun getCache(context: Context): SimpleCache {
     simpleCache?.let { return it }
     synchronized(this) {
@@ -43,11 +73,47 @@ object YouTubeStreamCache {
       }
       val evictor = LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES)
       val dbProvider = StandaloneDatabaseProvider(appCtx)
-      return SimpleCache(cacheDir, evictor, dbProvider).also {
-        simpleCache = it
+      return SimpleCache(cacheDir, evictor, dbProvider).also { created ->
+        // Remove incomplete/stale partial head chunks left over from previous app processes whose signed URLs expired.
+        runCatching {
+          for (key in created.keys.toList()) {
+            val totalLen = ContentMetadata.getContentLength(created.getContentMetadata(key))
+            val cached = created.getCachedBytes(key, 0L, if (totalLen > 0L) totalLen else Long.MAX_VALUE)
+            if (totalLen <= 0L || cached < totalLen) {
+              created.removeResource(key)
+            }
+          }
+        }
+        simpleCache = created
       }
     }
   }
+
+  fun recordSessionHeadCodec(
+    videoId: String,
+    quality: YouTubeAudioQuality,
+    stream: YouTubeResolvedAudioStream
+  ) {
+    sessionHeadCodecByKey[cacheKeyFor(videoId, quality)] = codecSignature(stream)
+  }
+
+  fun ensureCacheStreamCompatibility(
+    context: Context,
+    videoId: String,
+    quality: YouTubeAudioQuality,
+    stream: YouTubeResolvedAudioStream
+  ) {
+    val cacheKey = cacheKeyFor(videoId, quality)
+    val expectedSig = sessionHeadCodecByKey[cacheKey]
+    val newSig = codecSignature(stream)
+    if (expectedSig != null && expectedSig != newSig) {
+      sessionHeadCodecByKey.remove(cacheKey)
+      runCatching { getCache(context).removeResource(cacheKey) }
+    }
+  }
+
+  private fun codecSignature(stream: YouTubeResolvedAudioStream): String =
+    "${stream.codecLabel}|${stream.fileExtension}|${stream.contentLength}"
 
   fun extractVideoIdFromYtUri(uriString: String): String {
     return uriString
@@ -87,7 +153,7 @@ object YouTubeStreamCache {
     context: Context,
     videoId: String,
     quality: YouTubeAudioQuality = activeQuality,
-    minBytes: Long = 160L * 1024L
+    minBytes: Long = 112L * 1024L
   ): Boolean {
     return runCatching {
       val cache = getCache(context)
@@ -99,8 +165,10 @@ object YouTubeStreamCache {
   fun evict(context: Context, videoId: String) {
     val cache = simpleCache ?: runCatching { getCache(context) }.getOrNull() ?: return
     for (q in YouTubeAudioQuality.entries) {
+      val key = cacheKeyFor(videoId, q)
+      sessionHeadCodecByKey.remove(key)
       runCatching {
-        cache.removeResource(cacheKeyFor(videoId, q))
+        cache.removeResource(key)
       }
     }
   }

@@ -118,7 +118,6 @@ data class MusicUiState(
   val showSyncModal: Boolean = false,
   val showWelcomeSyncModal: Boolean = false,
   val showQuickTutorialModal: Boolean = false,
-  val showYouTubeModal: Boolean = false,
   val showLyricsProviderModal: Boolean = false,
   val syncPermissionDenied: Boolean = false,
   val showSleepTimerModal: Boolean = false,
@@ -332,16 +331,6 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     .flowOn(Dispatchers.Default)
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-  val albumGroups: StateFlow<List<MediaGroupSummary>> = tracks
-    .map { list -> computeMediaGroups(list) { it.album.ifBlank { "Single / Unknown" } } }
-    .flowOn(Dispatchers.Default)
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-  val genreGroups: StateFlow<List<MediaGroupSummary>> = tracks
-    .map { list -> computeMediaGroups(list) { it.genre.ifBlank { "Other" } } }
-    .flowOn(Dispatchers.Default)
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
   val folderGroups: StateFlow<List<FolderGroupSummary>> = combine(
     tracks,
     linkedFolders
@@ -368,8 +357,6 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         list.filter { resolveTrackFolderKey(it, folderNamesById) == sub.value }
       }
       "artist" -> list.filter { it.artist.ifBlank { "Unknown Artist" }.equals(sub.value, ignoreCase = true) }
-      "album" -> list.filter { it.album.ifBlank { "Single / Unknown" }.equals(sub.value, ignoreCase = true) }
-      "genre" -> list.filter { it.genre.ifBlank { "Other" }.equals(sub.value, ignoreCase = true) }
       else -> emptyList()
     }
   }.flowOn(Dispatchers.Default)
@@ -568,14 +555,20 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       }
     }
     viewModelScope.launch {
-      combine(currentTrack, upNextTracks) { cur, upNext ->
-        cur to upNext
-      }.distinctUntilChanged().collect { (cur, upNext) ->
-        onlineLyricsRepository.prefetchForQueue(
-          currentTrack = cur,
-          upNextTracks = upNext,
-          hasLocalLyricsFor = ::hasBuiltInOrCustomLyrics
-        )
+      combine(
+        currentTrack,
+        upNextTracks,
+        playbackState.map { it.hasAudioStarted || it.isPlaying || it.currentPositionMs > 0L }.distinctUntilChanged()
+      ) { cur, upNext, audioStarted ->
+        Triple(cur, upNext, audioStarted)
+      }.distinctUntilChanged().collect { (cur, upNext, audioStarted) ->
+        if (audioStarted) {
+          onlineLyricsRepository.prefetchForQueue(
+            currentTrack = cur,
+            upNextTracks = upNext,
+            hasLocalLyricsFor = ::hasBuiltInOrCustomLyrics
+          )
+        }
       }
     }
     viewModelScope.launch {
@@ -674,7 +667,14 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       playerController.onYouTubeBotCheckRequired = { failedTrack ->
         _isYouTubeSignedIn.value = InnerTubeClient.isSignedIn()
         youtubeController.onBotCheckRequired(failedTrack)
-        _uiState.update { it.copy(showYouTubeModal = true) }
+        _uiState.update {
+          it.copy(
+            activeTab = MainTab.ONLINE,
+            subFilter = null,
+            isFullScreenOpen = false
+          )
+        }
+        persistNavigationState()
       }
       launch {
         youtubeController.streamTracks.collect { map ->
@@ -916,11 +916,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   fun setShowDonationModal(show: Boolean) { _uiState.update { it.copy(showDonationModal = show) } }
   fun setShowSyncModal(show: Boolean) { _uiState.update { it.copy(showSyncModal = show) } }
   fun setShowSleepTimerModal(show: Boolean) { _uiState.update { it.copy(showSleepTimerModal = show) } }
-  fun setShowYouTubeModal(show: Boolean) {
-    _uiState.update { it.copy(showYouTubeModal = show) }
-    if (show) {
-      youtubeController.onModalOpened()
-    }
+  fun onOnlineTabVisible() {
+    youtubeController.onModalOpened()
+  }
+
+  fun refreshOnlineTab() {
+    youtubeController.refreshActiveView()
   }
 
   val youtubeState: StateFlow<YouTubeHubUiState>

@@ -120,10 +120,6 @@ class LibraryScrollStates {
   val songsListState = LazyListState()
   val artistsGridState = LazyGridState()
   val artistsTracksState = LazyListState()
-  val albumsGridState = LazyGridState()
-  val albumsTracksState = LazyListState()
-  val genresGridState = LazyGridState()
-  val genresTracksState = LazyListState()
 }
 
 @Composable
@@ -141,8 +137,6 @@ fun LibraryTabHost(
   playlistCards: List<PlaylistCardSummary>,
   filteredSongs: List<Track>,
   artistGroups: List<MediaGroupSummary>,
-  albumGroups: List<MediaGroupSummary>,
-  genreGroups: List<MediaGroupSummary>,
   folderGroups: List<FolderGroupSummary> = emptyList(),
   subFilterTracks: List<Track>,
   favorites: Set<String>,
@@ -173,6 +167,7 @@ fun LibraryTabHost(
   onPickAudioFiles: () -> Unit,
   onLinkFolder: () -> Unit = {},
   onRemoveFolder: (FolderGroupSummary) -> Unit = {},
+  onlineContent: @Composable () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val palette = LocalPlayerPalette.current
@@ -199,7 +194,6 @@ fun LibraryTabHost(
           favoriteTracks = favoriteTracks,
           playlists = playlists,
           playlistCards = playlistCards,
-          folderGroups = folderGroups,
           subFilterTracks = subFilterTracks,
           favorites = favorites,
           currentTrackId = currentTrackId,
@@ -219,9 +213,7 @@ fun LibraryTabHost(
           onRemoveFromPlaylist = onRemoveFromPlaylist,
           onDeletePlaylist = onDeletePlaylist,
           onShuffleTracks = onShuffleTracks,
-          onPickAudioFiles = onPickAudioFiles,
-          onLinkFolder = onLinkFolder,
-          onRemoveFolder = onRemoveFolder
+          onPickAudioFiles = onPickAudioFiles
         )
 
         MainTab.SONGS -> SongsTabContent(
@@ -266,19 +258,16 @@ fun LibraryTabHost(
           onPickAudioFiles = onPickAudioFiles
         )
 
-        MainTab.ALBUMS -> GroupedMediaTabContent(
-          groupType = "album",
-          emptyTitle = "No Albums Yet",
-          emptySubtitle = "Your albums with embedded cover art will appear here automatically.",
-          emptyIcon = AppIcons.Album,
-          groups = albumGroups,
-          groupTracks = subFilterTracks,
+        MainTab.FOLDERS -> FoldersTabContent(
+          folderGroups = folderGroups,
+          subFilterTracks = subFilterTracks,
           favorites = favorites,
           currentTrackId = currentTrackId,
           isPlaying = isPlaying,
           subFilter = subFilter,
-          gridState = scrollStates.albumsGridState,
-          tracksListState = scrollStates.albumsTracksState,
+          foldersListState = scrollStates.foldersListState,
+          folderTracksState = scrollStates.folderTracksState,
+          isLandscape = isLandscape,
           onOpenSubFilter = onOpenSubFilter,
           onClearSubFilter = onClearSubFilter,
           onPlayTrack = onPlayTrack,
@@ -286,31 +275,11 @@ fun LibraryTabHost(
           onEditTrack = onEditTrack,
           onPickPlaylistForTrack = onPickPlaylistForTrack,
           onShuffleTracks = onShuffleTracks,
-          onPickAudioFiles = onPickAudioFiles
+          onLinkFolder = onLinkFolder,
+          onRemoveFolder = onRemoveFolder
         )
 
-        MainTab.GENRES -> GroupedMediaTabContent(
-          groupType = "genre",
-          emptyTitle = "No Genres Yet",
-          emptySubtitle = "Genre tags from MP3, M4A, FLAC, and OGG files are grouped here.",
-          emptyIcon = AppIcons.GraphicEq,
-          groups = genreGroups,
-          groupTracks = subFilterTracks,
-          favorites = favorites,
-          currentTrackId = currentTrackId,
-          isPlaying = isPlaying,
-          subFilter = subFilter,
-          gridState = scrollStates.genresGridState,
-          tracksListState = scrollStates.genresTracksState,
-          onOpenSubFilter = onOpenSubFilter,
-          onClearSubFilter = onClearSubFilter,
-          onPlayTrack = onPlayTrack,
-          onToggleFavorite = onToggleFavorite,
-          onEditTrack = onEditTrack,
-          onPickPlaylistForTrack = onPickPlaylistForTrack,
-          onShuffleTracks = onShuffleTracks,
-          onPickAudioFiles = onPickAudioFiles
-        )
+        MainTab.ONLINE -> onlineContent()
       }
     }
   }
@@ -324,7 +293,6 @@ private fun PlaylistsTabContent(
   favoriteTracks: List<Track>,
   playlists: List<Playlist>,
   playlistCards: List<PlaylistCardSummary>,
-  folderGroups: List<FolderGroupSummary>,
   subFilterTracks: List<Track>,
   favorites: Set<String>,
   currentTrackId: String?,
@@ -344,9 +312,7 @@ private fun PlaylistsTabContent(
   onRemoveFromPlaylist: (Playlist, Track) -> Unit,
   onDeletePlaylist: (String) -> Unit,
   onShuffleTracks: (List<Track>) -> Unit,
-  onPickAudioFiles: () -> Unit,
-  onLinkFolder: () -> Unit,
-  onRemoveFolder: (FolderGroupSummary) -> Unit
+  onPickAudioFiles: () -> Unit
 ) {
   val palette = LocalPlayerPalette.current
   val subTabScrollState = rememberScrollState()
@@ -354,7 +320,7 @@ private fun PlaylistsTabContent(
   LaunchedEffect(subTab) {
     when (subTab) {
       PlaylistSubTab.LAST_ADDED -> subTabScrollState.animateScrollTo(0)
-      PlaylistSubTab.FOLDERS -> subTabScrollState.animateScrollTo(subTabScrollState.maxValue)
+      PlaylistSubTab.CUSTOM -> subTabScrollState.animateScrollTo(subTabScrollState.maxValue)
       else -> Unit
     }
   }
@@ -365,7 +331,7 @@ private fun PlaylistsTabContent(
       .padding(horizontal = 12.dp, vertical = if (isLandscape) 8.dp else 12.dp),
     verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 12.dp)
   ) {
-    // Sub-Tab Pill Bar (Last added / Favorite ❤️ / Playlists / Folder)
+    // Sub-Tab Pill Bar (Last added / Favorite ❤️ / Playlists)
     Surface(
       shape = CircleShape,
       color = palette.glassTileSurface,
@@ -394,7 +360,6 @@ private fun PlaylistsTabContent(
                 PlaylistSubTab.LAST_ADDED -> recentTracks.size
                 PlaylistSubTab.FAVORITES -> favoriteTracks.size
                 PlaylistSubTab.CUSTOM -> playlists.size
-                PlaylistSubTab.FOLDERS -> folderGroups.size
               }
               Box(
                 modifier = Modifier
@@ -788,177 +753,206 @@ private fun PlaylistsTabContent(
           }
         }
       }
+    }
+  }
+}
 
-      PlaylistSubTab.FOLDERS -> {
-        val activeFolderPath = if (subFilter?.type == "folder") subFilter.value else null
-        if (activeFolderPath != null) {
-          val folderTracks = subFilterTracks
-          val folderDisplay = activeFolderPath.substringAfterLast('/').ifBlank { activeFolderPath }
-          val folderParent = if (activeFolderPath.contains('/')) activeFolderPath.substringBeforeLast('/') else ""
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+@Composable
+private fun FoldersTabContent(
+  folderGroups: List<FolderGroupSummary>,
+  subFilterTracks: List<Track>,
+  favorites: Set<String>,
+  currentTrackId: String?,
+  isPlaying: Boolean,
+  subFilter: SubFilter?,
+  foldersListState: LazyListState,
+  folderTracksState: LazyListState,
+  isLandscape: Boolean = false,
+  onOpenSubFilter: (String, String) -> Unit,
+  onClearSubFilter: () -> Unit,
+  onPlayTrack: (Track, List<Track>) -> Unit,
+  onToggleFavorite: (Track) -> Unit,
+  onEditTrack: (Track) -> Unit,
+  onPickPlaylistForTrack: (Track) -> Unit,
+  onShuffleTracks: (List<Track>) -> Unit,
+  onLinkFolder: () -> Unit,
+  onRemoveFolder: (FolderGroupSummary) -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val activeFolderPath = if (subFilter?.type == "folder") subFilter.value else null
+
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(horizontal = 12.dp, vertical = if (isLandscape) 8.dp else 12.dp),
+    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 12.dp)
+  ) {
+    if (activeFolderPath != null) {
+      val folderTracks = subFilterTracks
+      val folderDisplay = activeFolderPath.substringAfterLast('/').ifBlank { activeFolderPath }
+      val folderParent = if (activeFolderPath.contains('/')) activeFolderPath.substringBeforeLast('/') else ""
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.weight(1f)
+        ) {
+          PillButton(
+            onClick = onClearSubFilter,
+            modifier = Modifier.testTag("folder_back_button")
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              modifier = Modifier.weight(1f)
-            ) {
-              PillButton(
-                onClick = onClearSubFilter,
-                modifier = Modifier.testTag("folder_back_button")
-              ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Back", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-              }
-              Column {
-                Text(
-                  text = folderDisplay,
-                  fontSize = 16.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = palette.text,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                  text = if (folderParent.isNotBlank()) {
-                    "$folderParent • ${folderTracks.size} song${if (folderTracks.size == 1) "" else "s"}"
-                  } else {
-                    "${folderTracks.size} song${if (folderTracks.size == 1) "" else "s"}"
-                  },
-                  fontSize = 11.sp,
-                  color = palette.muted,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis
-                )
-              }
-            }
-            if (folderTracks.isNotEmpty()) {
-              PillButton(
-                onClick = { onShuffleTracks(folderTracks) },
-                primary = true,
-                modifier = Modifier.testTag("shuffle_folder_button")
-              ) {
-                Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                  text = "Shuffle All",
-                  fontSize = 12.sp,
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  softWrap = false
-                )
-              }
-            }
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Back", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
           }
-
-          if (folderTracks.isEmpty()) {
-            DashedEmptyState(
-              icon = AppIcons.FolderOpen,
-              title = "Folder is Empty",
-              subtitle = "No audio files are currently in this folder.",
-              actionLabel = null,
-              onAction = {},
-              modifier = Modifier.weight(1f)
+          Column {
+            Text(
+              text = folderDisplay,
+              fontSize = 16.sp,
+              fontWeight = FontWeight.Bold,
+              color = palette.text,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
-          } else {
-            LazyColumn(
-              state = scrollStates.folderTracksState,
-              modifier = Modifier.weight(1f),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-              contentPadding = PaddingValues(bottom = 12.dp)
-            ) {
-              items(
-                items = folderTracks,
-                key = { t -> "fld_${activeFolderPath}_${t.id}" },
-                contentType = { _ -> "track_row" }
-              ) { track ->
-                TrackRow(
-                  track = track,
-                  isActive = track.id == currentTrackId,
-                  isPlaying = isPlaying && track.id == currentTrackId,
-                  isFavorite = favorites.contains(track.signature),
-                  onClick = { onPlayTrack(track, folderTracks) },
-                  onToggleFavorite = { onToggleFavorite(track) },
-                  onEdit = { onEditTrack(track) },
-                  onAddToPlaylist = { onPickPlaylistForTrack(track) }
-                )
-              }
-            }
+            Text(
+              text = if (folderParent.isNotBlank()) {
+                "$folderParent • ${folderTracks.size} song${if (folderTracks.size == 1) "" else "s"}"
+              } else {
+                "${folderTracks.size} song${if (folderTracks.size == 1) "" else "s"}"
+              },
+              fontSize = 11.sp,
+              color = palette.muted,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
           }
-        } else {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        }
+        if (folderTracks.isNotEmpty()) {
+          PillButton(
+            onClick = { onShuffleTracks(folderTracks) },
+            primary = true,
+            modifier = Modifier.testTag("shuffle_folder_button")
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-              Text(
-                text = "Folder",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = palette.text
-              )
-              CountBadgePill(text = "${folderGroups.size} folder${if (folderGroups.size == 1) "" else "s"}")
-            }
-            PillButton(
-              onClick = onLinkFolder,
-              primary = true,
-              modifier = Modifier.testTag("folder_link_button")
-            ) {
-              Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-              Spacer(Modifier.width(3.dp))
-              Text("Link Folder", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-          }
-
-          if (folderGroups.isEmpty()) {
-            DashedEmptyState(
-              icon = AppIcons.FolderOpen,
-              title = "No Song Folders Detected",
-              subtitle = "Sync device audio or link a music folder to browse detected song folders here.",
-              actionLabel = "Link Folder",
-              onAction = onLinkFolder,
-              modifier = Modifier.weight(1f)
+            Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(
+              text = "Shuffle All",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              softWrap = false
             )
-          } else {
-            var pendingRemoveFolder by remember { mutableStateOf<FolderGroupSummary?>(null) }
-
-            LazyColumn(
-              state = scrollStates.foldersListState,
-              modifier = Modifier.weight(1f),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-              contentPadding = PaddingValues(bottom = 12.dp)
-            ) {
-              items(
-                items = folderGroups,
-                key = { g -> "folder_group_${g.pathKey}" },
-                contentType = { _ -> "folder_row" }
-              ) { group ->
-                FolderRowCard(
-                  group = group,
-                  onClick = { onOpenSubFilter("folder", group.pathKey) },
-                  onLongClick = { pendingRemoveFolder = group }
-                )
-              }
-            }
-
-            pendingRemoveFolder?.let { target ->
-              RemoveFolderDialog(
-                group = target,
-                onDismiss = { pendingRemoveFolder = null },
-                onConfirmRemove = {
-                  pendingRemoveFolder = null
-                  onRemoveFolder(target)
-                }
-              )
-            }
           }
+        }
+      }
+
+      if (folderTracks.isEmpty()) {
+        DashedEmptyState(
+          icon = AppIcons.FolderOpen,
+          title = "Folder is Empty",
+          subtitle = "No audio files are currently in this folder.",
+          actionLabel = null,
+          onAction = {},
+          modifier = Modifier.weight(1f)
+        )
+      } else {
+        LazyColumn(
+          state = folderTracksState,
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+          contentPadding = PaddingValues(bottom = 12.dp)
+        ) {
+          items(
+            items = folderTracks,
+            key = { t -> "fld_${activeFolderPath}_${t.id}" },
+            contentType = { _ -> "track_row" }
+          ) { track ->
+            TrackRow(
+              track = track,
+              isActive = track.id == currentTrackId,
+              isPlaying = isPlaying && track.id == currentTrackId,
+              isFavorite = favorites.contains(track.signature),
+              onClick = { onPlayTrack(track, folderTracks) },
+              onToggleFavorite = { onToggleFavorite(track) },
+              onEdit = { onEditTrack(track) },
+              onAddToPlaylist = { onPickPlaylistForTrack(track) }
+            )
+          }
+        }
+      }
+    } else {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Text(
+            text = "Folders",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.text
+          )
+          CountBadgePill(text = "${folderGroups.size} folder${if (folderGroups.size == 1) "" else "s"}")
+        }
+        PillButton(
+          onClick = onLinkFolder,
+          primary = true,
+          modifier = Modifier.testTag("folder_link_button")
+        ) {
+          Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(3.dp))
+          Text("Link Folder", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+      }
+
+      if (folderGroups.isEmpty()) {
+        DashedEmptyState(
+          icon = AppIcons.FolderOpen,
+          title = "No Song Folders Detected",
+          subtitle = "Sync device audio or link a music folder to browse detected song folders here.",
+          actionLabel = "Link Folder",
+          onAction = onLinkFolder,
+          modifier = Modifier.weight(1f)
+        )
+      } else {
+        var pendingRemoveFolder by remember { mutableStateOf<FolderGroupSummary?>(null) }
+
+        LazyColumn(
+          state = foldersListState,
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+          contentPadding = PaddingValues(bottom = 12.dp)
+        ) {
+          items(
+            items = folderGroups,
+            key = { g -> "folder_group_${g.pathKey}" },
+            contentType = { _ -> "folder_row" }
+          ) { group ->
+            FolderRowCard(
+              group = group,
+              onClick = { onOpenSubFilter("folder", group.pathKey) },
+              onLongClick = { pendingRemoveFolder = group }
+            )
+          }
+        }
+
+        pendingRemoveFolder?.let { target ->
+          RemoveFolderDialog(
+            group = target,
+            onDismiss = { pendingRemoveFolder = null },
+            onConfirmRemove = {
+              pendingRemoveFolder = null
+              onRemoveFolder(target)
+            }
+          )
         }
       }
     }

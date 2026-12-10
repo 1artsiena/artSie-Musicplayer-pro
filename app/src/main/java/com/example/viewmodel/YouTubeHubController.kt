@@ -3,7 +3,9 @@ package com.example.viewmodel
 import androidx.compose.runtime.Immutable
 import com.example.data.youtube.InnerTubeClient
 import com.example.data.youtube.YouTubeDownloadManager
+import com.example.data.youtube.YouTubeStreamCache
 import com.example.data.youtube.YouTubeStreamPrewarmer
+import com.example.data.youtube.WarmedStreamInfo
 import com.example.model.RepeatMode
 import com.example.model.Track
 import com.example.model.YouTubeAudioQuality
@@ -59,6 +61,7 @@ class YouTubeHubController(
 
   private val _streamTracks = MutableStateFlow<Map<String, Track>>(emptyMap())
   val streamTracks: StateFlow<Map<String, Track>> = _streamTracks.asStateFlow()
+  val warmedStreams: StateFlow<Map<String, WarmedStreamInfo>> = YouTubeStreamPrewarmer.warmedTracks
 
   private var suggestJob: Job? = null
   private var searchJob: Job? = null
@@ -76,6 +79,15 @@ class YouTubeHubController(
       selectMood(st.selectedMood, forceRefresh = false)
     } else if (st.homeTracks.isNotEmpty()) {
       YouTubeStreamPrewarmer.warmBrowseList(st.homeTracks.map { it.videoId })
+    }
+  }
+
+  fun refreshActiveView() {
+    val st = _uiState.value
+    when {
+      st.activePlaylist != null -> openPlaylist(st.activePlaylist.playlistId)
+      st.hasSubmittedSearch && st.query.isNotBlank() -> submitQueryOrUrl(st.query)
+      !st.showDownloadsTab -> selectMood(st.selectedMood, forceRefresh = true)
     }
   }
 
@@ -104,6 +116,7 @@ class YouTubeHubController(
             )
           }
           if (feed.tracks.isNotEmpty()) {
+            YouTubeStreamCache.registerTrackHints(feed.tracks)
             YouTubeStreamPrewarmer.warmBrowseList(feed.tracks.map { it.videoId })
           }
         },
@@ -197,6 +210,7 @@ class YouTubeHubController(
                   errorMessage = null
                 )
               }
+              YouTubeStreamCache.registerTrackHints(listOf(trackItem))
               YouTubeStreamPrewarmer.warmBrowseList(listOf(trackItem.videoId), resolveCount = 1, prebufferCount = 1)
             },
             onFailure = {
@@ -232,6 +246,7 @@ class YouTubeHubController(
             )
           }
           if (res.tracks.isNotEmpty()) {
+            YouTubeStreamCache.registerTrackHints(res.tracks)
             YouTubeStreamPrewarmer.warmBrowseList(res.tracks.map { it.videoId })
           }
         },
@@ -268,6 +283,7 @@ class YouTubeHubController(
             )
           }
           if (detail.tracks.isNotEmpty()) {
+            YouTubeStreamCache.registerTrackHints(detail.tracks)
             YouTubeStreamPrewarmer.warmBrowseList(detail.tracks.map { it.videoId })
           }
         },
@@ -297,11 +313,20 @@ class YouTubeHubController(
     contextItems: List<YouTubeTrackItem>,
     radioAutoQueue: Boolean
   ) {
+    YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(item.videoId)
+    YouTubeStreamCache.registerTrackHint(item.videoId, item.title, item.artist)
+    InnerTubeClient.prefetchStreamUrlAsync(
+      videoId = item.videoId,
+      quality = YouTubeStreamCache.getActiveQuality(),
+      fallbackTitle = item.title,
+      fallbackArtist = item.artist
+    )
     val queueSource = if (contextItems.any { it.videoId == item.videoId }) {
       contextItems
     } else {
       listOf(item) + contextItems
     }
+    YouTubeStreamCache.registerTrackHints(queueSource)
     val domainTracks = queueSource.map { it.toStreamTrack() }
     registerStreamTracks(domainTracks)
     val target = domainTracks.find { it.id == "yt_${item.videoId}" } ?: item.toStreamTrack()
@@ -310,10 +335,6 @@ class YouTubeHubController(
     pendingBotCheckTrack = null
     _uiState.update { it.copy(botCheckRequiredForTitle = null) }
     onPlayQueue(target, domainTracks)
-    onToast("Streaming \"${target.title}\"")
-    val tappedIdx = queueSource.indexOfFirst { it.videoId == item.videoId }.coerceAtLeast(0)
-    val upcomingIds = queueSource.drop(tappedIdx + 1).take(3).map { it.videoId }
-    YouTubeStreamPrewarmer.prioritizeForQueue(item.videoId, upcomingIds)
 
     if (radioAutoQueue && domainTracks.size <= 3) {
       appendRadioTracksAsync(item.videoId, item.watchPlaylistId, showNotice = false)
@@ -321,6 +342,13 @@ class YouTubeHubController(
   }
 
   fun playNext(item: YouTubeTrackItem) {
+    YouTubeStreamCache.registerTrackHint(item.videoId, item.title, item.artist)
+    InnerTubeClient.prefetchStreamUrlAsync(
+      videoId = item.videoId,
+      quality = YouTubeStreamCache.getActiveQuality(),
+      fallbackTitle = item.title,
+      fallbackArtist = item.artist
+    )
     val track = item.toStreamTrack()
     registerStreamTracks(listOf(track))
     onPlayNext(track, listOf(track))
@@ -328,6 +356,7 @@ class YouTubeHubController(
   }
 
   fun addToQueue(item: YouTubeTrackItem) {
+    YouTubeStreamCache.registerTrackHint(item.videoId, item.title, item.artist)
     val track = item.toStreamTrack()
     registerStreamTracks(listOf(track))
     onAddTracksToQueue(listOf(track))
@@ -335,6 +364,14 @@ class YouTubeHubController(
   }
 
   fun startRadio(item: YouTubeTrackItem) {
+    YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(item.videoId)
+    YouTubeStreamCache.registerTrackHint(item.videoId, item.title, item.artist)
+    InnerTubeClient.prefetchStreamUrlAsync(
+      videoId = item.videoId,
+      quality = YouTubeStreamCache.getActiveQuality(),
+      fallbackTitle = item.title,
+      fallbackArtist = item.artist
+    )
     val seedTrack = item.toStreamTrack()
     registerStreamTracks(listOf(seedTrack))
     lastAutoRadioTrackId = seedTrack.id
@@ -347,13 +384,21 @@ class YouTubeHubController(
 
   fun playPlaylist(detail: YouTubePlaylistDetail) {
     if (detail.tracks.isEmpty()) return
+    YouTubeStreamCache.registerTrackHints(detail.tracks)
+    val first = detail.tracks.first()
+    YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(first.videoId)
+    InnerTubeClient.prefetchStreamUrlAsync(
+      videoId = first.videoId,
+      quality = YouTubeStreamCache.getActiveQuality(),
+      fallbackTitle = first.title,
+      fallbackArtist = first.artist
+    )
     val domainTracks = detail.tracks.map { it.toStreamTrack() }
     registerStreamTracks(domainTracks)
     lastRequestedPlayQueue = domainTracks
     pendingBotCheckTrack = null
     _uiState.update { it.copy(botCheckRequiredForTitle = null) }
     onPlayQueue(domainTracks.first(), domainTracks)
-    onToast("Playing \"${detail.title}\" (${domainTracks.size} tracks)")
   }
 
   fun onBotCheckRequired(failedTrack: Track?) {
@@ -428,6 +473,7 @@ class YouTubeHubController(
       val res = InnerTubeClient.fetchRadioQueue(seedVideoId, watchPlaylistId)
       res.fold(
         onSuccess = { radioItems ->
+          YouTubeStreamCache.registerTrackHints(radioItems)
           val existingIds = getCurrentQueueIds()
           val freshTracks = radioItems
             .map { it.toStreamTrack() }

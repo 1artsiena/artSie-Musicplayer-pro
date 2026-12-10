@@ -168,30 +168,15 @@ object InnerTubeClient {
     )
   )
 
-  private val pipedMirrorBases = listOf(
-    "https://api.piped.private.coffee",
-    "https://pipedapi.adminforge.de",
-    "https://pipedapi.leptons.xyz",
-    "https://api.piped.yt",
-    "https://pipedapi.nosebs.ru",
-    "https://pipedapi.kavin.rocks"
-  )
-
-  private val fallbackInvidiousBases = listOf(
-    "https://yewtu.be",
-    "https://inv.nadeko.net",
-    "https://invidious.nerdvpn.de",
-    "https://invidious.privacydev.net",
-    "https://inv.tux.pizza",
-    "https://invidious.fdn.fr",
-    "https://iv.datura.network"
-  )
-
   private val streamCache = ConcurrentHashMap<String, YouTubeResolvedAudioStream>()
+  private val backupCandidatesByKey = ConcurrentHashMap<String, List<YouTubeResolvedAudioStream>>()
+  private val profileLatencyMs = ConcurrentHashMap<String, Long>()
+  private val profileFailureCount = ConcurrentHashMap<String, Int>()
   private val inFlightResolves = ConcurrentHashMap<String, CompletableFuture<YouTubeResolvedAudioStream?>>()
   private val homeCache = ConcurrentHashMap<YouTubeMoodCategory, YouTubeHomeFeed>()
   private val lastFailureByVideoId = ConcurrentHashMap<String, String>()
   private val configWarmupExecutor = Executors.newSingleThreadExecutor()
+  private val tapPrefetchExecutor = Executors.newCachedThreadPool()
   private val configWarmupStarted = AtomicBoolean(false)
 
   @Volatile private var appContext: Context? = null
@@ -199,8 +184,6 @@ object InnerTubeClient {
   @Volatile private var cachedApiKey: String = ""
   @Volatile private var cachedSts: Int = 0
   @Volatile private var cachedAuthCookie: String = ""
-  @Volatile private var cachedDynamicInvidious: List<String> = emptyList()
-  @Volatile private var cachedInvidiousFetchedAtMs: Long = 0L
 
   fun init(context: Context) {
     val app = context.applicationContext
@@ -221,7 +204,7 @@ object InnerTubeClient {
     if (configWarmupStarted.compareAndSet(false, true)) {
       configWarmupExecutor.execute {
         runCatching { ensureYouTubeConfig(null) }
-        runCatching { getHealthyInvidiousHosts() }
+        OnlineMusicFallbackResolver.warmHealthyHostsAsync()
       }
     }
   }
@@ -240,6 +223,7 @@ object InnerTubeClient {
       }
     }
     streamCache.clear()
+    backupCandidatesByKey.clear()
     lastFailureByVideoId.clear()
   }
 
@@ -274,6 +258,34 @@ object InnerTubeClient {
   }
 
   fun getLastFailureReason(videoId: String): String? = lastFailureByVideoId[videoId]
+
+  fun prefetchStreamUrlAsync(
+    videoId: String,
+    quality: YouTubeAudioQuality = YouTubeStreamCache.getActiveQuality(),
+    fallbackTitle: String = "",
+    fallbackArtist: String = ""
+  ) {
+    val cleanId = videoId.trim()
+    if (cleanId.isBlank()) return
+    if (fallbackTitle.isNotBlank()) {
+      YouTubeStreamCache.registerTrackHint(cleanId, fallbackTitle, fallbackArtist)
+    }
+    val cacheKey = "${cleanId}_${quality.name}"
+    val now = System.currentTimeMillis()
+    val cached = streamCache[cacheKey]
+    if (cached != null && cached.expiresAtMs > now + 180_000L) return
+    tapPrefetchExecutor.execute {
+      runCatching {
+        resolveAudioStreamBlocking(
+          videoId = cleanId,
+          quality = quality,
+          verifyPlayback = true,
+          fallbackTitle = fallbackTitle,
+          fallbackArtist = fallbackArtist
+        )
+      }
+    }
+  }
 
   suspend fun fetchSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
     val clean = query.trim()
@@ -683,7 +695,9 @@ object InnerTubeClient {
     videoId: String,
     quality: YouTubeAudioQuality = YouTubeAudioQuality.AUTO_BEST,
     excludedUrls: Set<String> = emptySet(),
-    verifyPlayback: Boolean = true
+    verifyPlayback: Boolean = true,
+    fallbackTitle: String = "",
+    fallbackArtist: String = ""
   ): YouTubeResolvedAudioStream? {
     val cacheKey = "${videoId}_${quality.name}"
     val now = System.currentTimeMillis()
@@ -695,15 +709,28 @@ object InnerTubeClient {
       streamCache.remove(cacheKey)
     }
 
+    // Zero-latency retry recovery: reuse alternate URLs gathered during earlier parallel resolution.
+    if (excludedUrls.isNotEmpty()) {
+      backupCandidatesByKey[cacheKey]?.firstOrNull { candidate ->
+        candidate.url !in excludedUrls &&
+          candidate.expiresAtMs > now + 180_000L &&
+          probeStreamUrl(candidate).first
+      }?.let { backup ->
+        streamCache[cacheKey] = backup
+        lastFailureByVideoId.remove(videoId)
+        return backup
+      }
+    }
+
     if (excludedUrls.isEmpty()) {
       val existingFuture = inFlightResolves[cacheKey]
       if (existingFuture != null) {
-        return runCatching { existingFuture.get(12_000L, TimeUnit.MILLISECONDS) }.getOrNull()
+        return runCatching { existingFuture.get(9_000L, TimeUnit.MILLISECONDS) }.getOrNull()
       }
       val ownFuture = CompletableFuture<YouTubeResolvedAudioStream?>()
       val race = inFlightResolves.putIfAbsent(cacheKey, ownFuture)
       if (race != null) {
-        return runCatching { race.get(12_000L, TimeUnit.MILLISECONDS) }.getOrNull()
+        return runCatching { race.get(9_000L, TimeUnit.MILLISECONDS) }.getOrNull()
       }
       return try {
         val result = resolveAudioStreamInternal(
@@ -711,7 +738,9 @@ object InnerTubeClient {
           quality = quality,
           cacheKey = cacheKey,
           excludedUrls = emptySet(),
-          verifyPlayback = verifyPlayback
+          verifyPlayback = verifyPlayback,
+          fallbackTitle = fallbackTitle,
+          fallbackArtist = fallbackArtist
         )
         ownFuture.complete(result)
         result
@@ -728,8 +757,154 @@ object InnerTubeClient {
       quality = quality,
       cacheKey = cacheKey,
       excludedUrls = excludedUrls,
-      verifyPlayback = verifyPlayback
+      verifyPlayback = verifyPlayback,
+      fallbackTitle = fallbackTitle,
+      fallbackArtist = fallbackArtist
     )
+  }
+
+  private fun profileKey(profile: PlayerClientProfile): String =
+    "${profile.clientName}:${profile.clientVersion}"
+
+  private fun recordProfileSuccess(key: String, latencyMs: Long) {
+    profileFailureCount.remove(key)
+    val prev = profileLatencyMs[key]
+    val next = if (prev == null) latencyMs else ((prev * 2L) + latencyMs) / 3L
+    profileLatencyMs[key] = next.coerceAtLeast(10L)
+  }
+
+  private fun penalizeProfile(key: String) {
+    profileFailureCount.compute(key) { _, prev -> (prev ?: 0) + 1 }
+  }
+
+  private data class ProfileAttemptOutcome(
+    val stream: YouTubeResolvedAudioStream? = null,
+    val backups: List<YouTubeResolvedAudioStream> = emptyList(),
+    val failureReason: String? = null
+  )
+
+  private fun attemptPlayerProfile(
+    profile: PlayerClientProfile,
+    videoId: String,
+    quality: YouTubeAudioQuality,
+    excludedUrls: Set<String>,
+    verifyPlayback: Boolean
+  ): ProfileAttemptOutcome {
+    val startNs = System.nanoTime()
+    val pKey = profileKey(profile)
+    if (profile.supportsCookieAuth || profile.needsSignatureTimestamp) {
+      ensureYouTubeConfig(videoId)
+    }
+    val body = buildPlayerContext(profile).apply {
+      put("videoId", videoId)
+      put("racyCheckOk", true)
+      put("contentCheckOk", true)
+    }
+    val res = postJsonWithStatus(
+      url = buildPlayerUrl(profile.supportsCookieAuth),
+      body = body,
+      userAgent = profile.userAgent,
+      origin = if (profile.sendOriginReferer) profile.requestOrigin else null,
+      clientHeaderId = profile.clientHeaderId,
+      clientVersion = profile.clientVersion,
+      useCookieAuth = profile.supportsCookieAuth,
+      connectTimeoutMs = 4_500,
+      readTimeoutMs = 6_000
+    )
+    val response = res.json
+    if (response == null) {
+      penalizeProfile(pKey)
+      return ProfileAttemptOutcome(failureReason = res.errorSummary ?: "Network error reaching YouTube")
+    }
+
+    val playability = response.optJSONObject("playabilityStatus")
+    val status = playability?.optString("status").orEmpty()
+    val reason = playability?.optString("reason").orEmpty()
+    var failureMsg: String? = null
+    if (status.isNotBlank() && status != "OK") {
+      failureMsg = when (status) {
+        "LOGIN_REQUIRED" -> if (isSignedIn()) {
+          "Session expired — please re-sign in to YouTube"
+        } else {
+          "Sign-in / bot check (LOGIN_REQUIRED)"
+        }
+        "UNPLAYABLE", "ERROR" -> reason.ifBlank { "Video unavailable ($status)" }
+        else -> reason.ifBlank { status }
+      }
+    }
+
+    val streamingData = response.optJSONObject("streamingData")
+    if (streamingData == null) {
+      penalizeProfile(pKey)
+      return ProfileAttemptOutcome(failureReason = failureMsg ?: "No streaming data returned")
+    }
+
+    val adaptive = streamingData.optJSONArray("adaptiveFormats")
+    val fallbackFormats = streamingData.optJSONArray("formats")
+    val lenSec = response.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toLongOrNull() ?: 0L
+    val approxDurationMs = lenSec * 1000L
+    val streamHeaders = if (profile.sendOriginReferer) {
+      mapOf("Origin" to profile.requestOrigin, "Referer" to "${profile.requestOrigin}/")
+    } else {
+      emptyMap()
+    }
+
+    val candidates = ArrayList<YouTubeResolvedAudioStream>()
+    candidates.addAll(
+      InnerTubeParsers.selectAudioCandidates(
+        formatsArray = adaptive,
+        videoId = videoId,
+        userAgent = profile.userAgent,
+        quality = quality,
+        approxDurationMs = approxDurationMs,
+        allowMuxedFallback = false
+      ).map { it.copy(headers = streamHeaders) }
+    )
+    candidates.addAll(
+      InnerTubeParsers.selectAudioCandidates(
+        formatsArray = fallbackFormats,
+        videoId = videoId,
+        userAgent = profile.userAgent,
+        quality = quality,
+        approxDurationMs = approxDurationMs,
+        allowMuxedFallback = true
+      ).map { it.copy(headers = streamHeaders) }
+    )
+
+    val distinctCandidates = candidates
+      .distinctBy { it.url }
+      .filter { it.url !in excludedUrls }
+      .take(4)
+
+    if (distinctCandidates.isEmpty()) {
+      penalizeProfile(pKey)
+      return ProfileAttemptOutcome(failureReason = failureMsg ?: "No direct audio URL returned")
+    }
+
+    if (!verifyPlayback && (profileFailureCount[pKey] ?: 0) == 0 && distinctCandidates.isNotEmpty()) {
+      val latencyMs = (System.nanoTime() - startNs) / 1_000_000L
+      recordProfileSuccess(pKey, latencyMs)
+      return ProfileAttemptOutcome(
+        stream = distinctCandidates.first(),
+        backups = distinctCandidates.drop(1)
+      )
+    }
+
+    for ((idx, candidate) in distinctCandidates.withIndex()) {
+      val (reachable, probeCode) = probeStreamUrl(candidate)
+      if (reachable) {
+        val latencyMs = (System.nanoTime() - startNs) / 1_000_000L
+        recordProfileSuccess(pKey, latencyMs)
+        return ProfileAttemptOutcome(
+          stream = candidate,
+          backups = distinctCandidates.filterIndexed { i, _ -> i > idx }
+        )
+      }
+      failureMsg = if (probeCode > 0) "Stream blocked (HTTP $probeCode)" else "Stream connection failed"
+    }
+
+    penalizeProfile(pKey)
+    return ProfileAttemptOutcome(failureReason = failureMsg)
   }
 
   private fun resolveAudioStreamInternal(
@@ -737,142 +912,235 @@ object InnerTubeClient {
     quality: YouTubeAudioQuality,
     cacheKey: String,
     excludedUrls: Set<String>,
-    verifyPlayback: Boolean
+    verifyPlayback: Boolean,
+    fallbackTitle: String,
+    fallbackArtist: String
   ): YouTubeResolvedAudioStream? {
     warmUpConfigAsync()
+    val rankedProfiles = orderedPlayerProfiles()
+    val collectedBackups = java.util.Collections.synchronizedList(ArrayList<YouTubeResolvedAudioStream>())
+    val failureRef = AtomicReference<String?>(null)
 
-    var lastFailureReason: String? = null
-    var ensuredWebConfig = false
-
-    for ((profileIdx, profile) in orderedPlayerProfiles().withIndex()) {
-      if (!ensuredWebConfig && (profile.supportsCookieAuth || profile.needsSignatureTimestamp)) {
-        ensuredWebConfig = true
-        ensureYouTubeConfig(videoId)
+    fun saveWin(winner: YouTubeResolvedAudioStream): YouTubeResolvedAudioStream {
+      streamCache[cacheKey] = winner
+      if (collectedBackups.isNotEmpty()) {
+        backupCandidatesByKey[cacheKey] = collectedBackups.filter { it.url != winner.url }.distinctBy { it.url }
       }
-      val body = buildPlayerContext(profile).apply {
-        put("videoId", videoId)
-        put("racyCheckOk", true)
-        put("contentCheckOk", true)
-      }
-      val res = postJsonWithStatus(
-        url = buildPlayerUrl(profile.supportsCookieAuth),
-        body = body,
-        userAgent = profile.userAgent,
-        origin = if (profile.sendOriginReferer) profile.requestOrigin else null,
-        clientHeaderId = profile.clientHeaderId,
-        clientVersion = profile.clientVersion,
-        useCookieAuth = profile.supportsCookieAuth
-      )
-      val response = res.json
-      if (response == null) {
-        lastFailureReason = res.errorSummary ?: "Network error reaching YouTube"
-        continue
-      }
-
-      val playability = response.optJSONObject("playabilityStatus")
-      val status = playability?.optString("status").orEmpty()
-      val reason = playability?.optString("reason").orEmpty()
-      if (status.isNotBlank() && status != "OK") {
-        lastFailureReason = when (status) {
-          "LOGIN_REQUIRED" -> if (isSignedIn()) {
-            "Session expired — please re-sign in to YouTube"
-          } else {
-            "Sign-in / bot check (LOGIN_REQUIRED)"
-          }
-          "UNPLAYABLE", "ERROR" -> reason.ifBlank { "Video unavailable ($status)" }
-          else -> reason.ifBlank { status }
-        }
-      }
-
-      val streamingData = response.optJSONObject("streamingData") ?: continue
-      val adaptive = streamingData.optJSONArray("adaptiveFormats")
-      val fallbackFormats = streamingData.optJSONArray("formats")
-      val lenSec = response.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toLongOrNull() ?: 0L
-      val approxDurationMs = lenSec * 1000L
-      val streamHeaders = if (profile.sendOriginReferer) {
-        mapOf("Origin" to profile.requestOrigin, "Referer" to "${profile.requestOrigin}/")
-      } else {
-        emptyMap()
-      }
-
-      val candidates = ArrayList<YouTubeResolvedAudioStream>()
-      candidates.addAll(
-        InnerTubeParsers.selectAudioCandidates(
-          formatsArray = adaptive,
-          videoId = videoId,
-          userAgent = profile.userAgent,
-          quality = quality,
-          approxDurationMs = approxDurationMs,
-          allowMuxedFallback = false
-        ).map { it.copy(headers = streamHeaders) }
-      )
-      candidates.addAll(
-        InnerTubeParsers.selectAudioCandidates(
-          formatsArray = fallbackFormats,
-          videoId = videoId,
-          userAgent = profile.userAgent,
-          quality = quality,
-          approxDurationMs = approxDurationMs,
-          allowMuxedFallback = true
-        ).map { it.copy(headers = streamHeaders) }
-      )
-
-      if (candidates.isEmpty()) {
-        if (lastFailureReason == null) {
-          lastFailureReason = "No direct audio URL returned"
-        }
-        continue
-      }
-
-      val distinctCandidates = candidates
-        .distinctBy { it.url }
-        .filter { it.url !in excludedUrls }
-        .take(5)
-      if (!verifyPlayback && profileIdx == 0 && excludedUrls.isEmpty() && distinctCandidates.isNotEmpty()) {
-        // Fast path: let ExoPlayer connect directly on attempt 0 instead of doing 2 throwaway HTTP probes first.
-        lastFailureByVideoId.remove(videoId)
-        return distinctCandidates.first()
-      }
-      for (candidate in distinctCandidates) {
-        val (reachable, probeCode) = probeStreamUrl(candidate)
-        if (reachable) {
-          streamCache[cacheKey] = candidate
-          lastFailureByVideoId.remove(videoId)
-          return candidate
-        }
-        lastFailureReason = if (probeCode > 0) {
-          "Stream blocked (HTTP $probeCode)"
-        } else {
-          "Stream connection failed"
-        }
-      }
+      lastFailureByVideoId.remove(videoId)
+      return winner
     }
 
-    appContext?.let { ctx ->
-      val (wvStream, wvBotCheck) = YouTubeWebViewExtractor.extractStreamBlocking(
-        context = ctx,
+    // Tier 1: Parallel fast race across top 3 adaptive-ranked profiles + top fast Piped/Invidious mirrors.
+    val tier1Profiles = rankedProfiles.take(3)
+    val pipedTop = OnlineMusicFallbackResolver.pipedMirrorBases.take(2)
+    val invidiousTop = OnlineMusicFallbackResolver.getHealthyInvidiousHosts().take(1)
+    val tier1Total = tier1Profiles.size + pipedTop.size + invidiousTop.size
+    val tier1Pool = Executors.newFixedThreadPool(tier1Total.coerceAtMost(6))
+    val tier1Winner = AtomicReference<YouTubeResolvedAudioStream?>(null)
+    val tier1Latch = CountDownLatch(tier1Total)
+    try {
+      for (profile in tier1Profiles) {
+        tier1Pool.execute {
+          try {
+            if (tier1Winner.get() == null) {
+              val outcome = attemptPlayerProfile(profile, videoId, quality, excludedUrls, verifyPlayback)
+              if (outcome.backups.isNotEmpty()) collectedBackups.addAll(outcome.backups)
+              val st = outcome.stream
+              if (st != null) {
+                if (!tier1Winner.compareAndSet(null, st)) {
+                  collectedBackups.add(st)
+                }
+              } else if (!outcome.failureReason.isNullOrBlank()) {
+                failureRef.compareAndSet(null, outcome.failureReason)
+              }
+            }
+          } finally {
+            tier1Latch.countDown()
+          }
+        }
+      }
+      for (host in pipedTop) {
+        tier1Pool.execute {
+          try {
+            if (tier1Winner.get() == null) {
+              val st = OnlineMusicFallbackResolver.resolveFromPipedHost(host, videoId, quality, excludedUrls) {
+                probeStreamUrl(it).first
+              }
+              if (st != null && !tier1Winner.compareAndSet(null, st)) {
+                collectedBackups.add(st)
+              }
+            }
+          } finally {
+            tier1Latch.countDown()
+          }
+        }
+      }
+      for (host in invidiousTop) {
+        tier1Pool.execute {
+          try {
+            if (tier1Winner.get() == null) {
+              val st = OnlineMusicFallbackResolver.resolveFromInvidiousHost(host, videoId, quality, excludedUrls) {
+                probeStreamUrl(it).first
+              }
+              if (st != null && !tier1Winner.compareAndSet(null, st)) {
+                collectedBackups.add(st)
+              }
+            }
+          } finally {
+            tier1Latch.countDown()
+          }
+        }
+      }
+      val tier1Deadline = System.currentTimeMillis() + 3_200L
+      while (tier1Winner.get() == null && tier1Latch.count > 0 && System.currentTimeMillis() < tier1Deadline) {
+        tier1Latch.await(80L, TimeUnit.MILLISECONDS)
+      }
+    } finally {
+      tier1Pool.shutdownNow()
+    }
+
+    tier1Winner.get()?.let { return saveWin(it) }
+
+    // Tier 2: Parallel resilient fallback race (remaining InnerTube profiles + mirrors + WebView + alternate song sources)
+    val hint = YouTubeStreamCache.getTrackHint(videoId)
+    val effectiveTitle = fallbackTitle.ifBlank { hint?.title.orEmpty() }
+    val effectiveArtist = fallbackArtist.ifBlank { hint?.artist.orEmpty() }
+    val remainingProfiles = rankedProfiles.drop(3)
+
+    val tier2Tasks = ArrayList<() -> YouTubeResolvedAudioStream?>()
+    for (profile in remainingProfiles) {
+      tier2Tasks.add {
+        val outcome = attemptPlayerProfile(profile, videoId, quality, excludedUrls, verifyPlayback = true)
+        if (outcome.backups.isNotEmpty()) collectedBackups.addAll(outcome.backups)
+        if (outcome.stream == null && !outcome.failureReason.isNullOrBlank()) {
+          failureRef.compareAndSet(null, outcome.failureReason)
+        }
+        outcome.stream
+      }
+    }
+    tier2Tasks.add {
+      OnlineMusicFallbackResolver.resolveViaPublicMirrors(
         videoId = videoId,
         quality = quality,
-        excludedUrls = excludedUrls
-      )
-      if (wvStream != null && wvStream.url !in excludedUrls && probeStreamUrl(wvStream).first) {
-        streamCache[cacheKey] = wvStream
-        lastFailureByVideoId.remove(videoId)
-        return wvStream
+        excludedUrls = excludedUrls,
+        maxHostsPerType = 4,
+        timeoutMs = 3_600L
+      ) { probeStreamUrl(it).first }
+    }
+    appContext?.let { ctx ->
+      tier2Tasks.add {
+        val (wvStream, wvBotCheck) = YouTubeWebViewExtractor.extractStreamBlocking(
+          context = ctx,
+          videoId = videoId,
+          quality = quality,
+          excludedUrls = excludedUrls
+        )
+        if (wvStream != null && wvStream.url !in excludedUrls && probeStreamUrl(wvStream).first) {
+          wvStream
+        } else {
+          if (wvBotCheck && !isSignedIn()) {
+            failureRef.set("Sign-in / bot check (LOGIN_REQUIRED)")
+          }
+          null
+        }
       }
-      if (wvBotCheck && !isSignedIn()) {
-        lastFailureReason = "Sign-in / bot check (LOGIN_REQUIRED)"
+    }
+    if (effectiveTitle.isNotBlank()) {
+      tier2Tasks.add {
+        resolveAlternateYouTubeSongStream(
+          originalVideoId = videoId,
+          title = effectiveTitle,
+          artist = effectiveArtist,
+          quality = quality,
+          excludedUrls = excludedUrls
+        )
+      }
+      tier2Tasks.add {
+        OnlineMusicFallbackResolver.resolveOpenSongFallback(
+          videoId = videoId,
+          title = effectiveTitle,
+          artist = effectiveArtist,
+          quality = quality,
+          excludedUrls = excludedUrls
+        ) { probeStreamUrl(it).first }
       }
     }
 
-    val mirrorStream = resolveViaPublicMirrors(videoId, quality, excludedUrls)
-    if (mirrorStream != null) {
-      streamCache[cacheKey] = mirrorStream
-      lastFailureByVideoId.remove(videoId)
-      return mirrorStream
+    val tier2Pool = Executors.newFixedThreadPool(tier2Tasks.size.coerceAtMost(6))
+    val tier2Winner = AtomicReference<YouTubeResolvedAudioStream?>(null)
+    val tier2Latch = CountDownLatch(tier2Tasks.size)
+    try {
+      for (task in tier2Tasks) {
+        tier2Pool.execute {
+          try {
+            if (tier2Winner.get() == null) {
+              val st = runCatching { task() }.getOrNull()
+              if (st != null && !tier2Winner.compareAndSet(null, st)) {
+                collectedBackups.add(st)
+              }
+            }
+          } finally {
+            tier2Latch.countDown()
+          }
+        }
+      }
+      val tier2Deadline = System.currentTimeMillis() + 5_500L
+      while (tier2Winner.get() == null && tier2Latch.count > 0 && System.currentTimeMillis() < tier2Deadline) {
+        tier2Latch.await(100L, TimeUnit.MILLISECONDS)
+      }
+    } finally {
+      tier2Pool.shutdownNow()
     }
 
-    lastFailureByVideoId[videoId] = lastFailureReason ?: "Unable to resolve playable audio stream"
+    tier2Winner.get()?.let { return saveWin(it) }
+
+    lastFailureByVideoId[videoId] = failureRef.get() ?: "Unable to resolve playable audio stream"
+    return null
+  }
+
+  private fun resolveAlternateYouTubeSongStream(
+    originalVideoId: String,
+    title: String,
+    artist: String,
+    quality: YouTubeAudioQuality,
+    excludedUrls: Set<String>
+  ): YouTubeResolvedAudioStream? {
+    val cleanTitle = OnlineMusicFallbackResolver.cleanTrackSearchTerm(title)
+    if (cleanTitle.isBlank()) return null
+    val cleanArtist = artist.trim().takeUnless {
+      it.equals("YouTube", true) || it.equals("YouTube Music", true) || it.equals("Unknown Artist", true)
+    }.orEmpty()
+    val query = listOf(cleanTitle, cleanArtist, "audio").filter { it.isNotBlank() }.joinToString(" ")
+    val body = buildWebRemixContext().apply {
+      put("query", query)
+      put("params", "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D")
+    }
+    val json = postJsonWithStatus(
+      url = "$YTM_ORIGIN/youtubei/v1/search?prettyPrint=false",
+      body = body,
+      userAgent = WEB_UA,
+      origin = YTM_ORIGIN,
+      clientHeaderId = WEB_REMIX_CLIENT_ID,
+      clientVersion = WEB_REMIX_VERSION,
+      useCookieAuth = false,
+      connectTimeoutMs = 3_500,
+      readTimeoutMs = 4_500
+    ).json ?: return null
+    val parsed = InnerTubeParsers.parseWebRemixSearch(json)
+    val alternateIds = parsed.tracks
+      .asSequence()
+      .map { it.videoId }
+      .filter { it.isNotBlank() && it != originalVideoId }
+      .take(2)
+      .toList()
+    for (altId in alternateIds) {
+      for (profile in orderedPlayerProfiles().take(2)) {
+        val outcome = attemptPlayerProfile(profile, altId, quality, excludedUrls, verifyPlayback = true)
+        if (outcome.stream != null) {
+          return outcome.stream.copy(videoId = originalVideoId)
+        }
+      }
+    }
     return null
   }
 
@@ -885,16 +1153,18 @@ object InnerTubeClient {
 
   fun clearCaches() {
     streamCache.clear()
+    backupCandidatesByKey.clear()
     homeCache.clear()
     lastFailureByVideoId.clear()
   }
 
   private fun orderedPlayerProfiles(): List<PlayerClientProfile> {
-    return if (isSignedIn()) {
-      playerProfiles.sortedByDescending { it.supportsCookieAuth }
-    } else {
-      playerProfiles
-    }
+    val signedIn = isSignedIn()
+    return playerProfiles.sortedWith(
+      compareBy<PlayerClientProfile> { profileFailureCount[profileKey(it)] ?: 0 }
+        .thenByDescending { if (signedIn && it.supportsCookieAuth) 1 else 0 }
+        .thenBy { profileLatencyMs[profileKey(it)] ?: 2_000L }
+    )
   }
 
   private fun buildPlayerUrl(includeWebApiKey: Boolean = true): String {
@@ -908,7 +1178,7 @@ object InnerTubeClient {
 
   private fun ensureYouTubeConfig(sampleVideoId: String?) {
     if (cachedVisitorData.isBlank()) {
-      val swText = getText("$YT_ORIGIN/sw.js_data", WEB_UA, timeoutMs = 4_000)
+      val swText = getText("$YT_ORIGIN/sw.js_data", WEB_UA, timeoutMs = 2_800)
       if (!swText.isNullOrBlank()) {
         val match = Regex("\"(Cg[A-Za-z0-9_\\-=%]{8,})\"").find(swText)
         val vd = match?.groupValues?.getOrNull(1)?.trim().orEmpty()
@@ -920,7 +1190,7 @@ object InnerTubeClient {
 
     if (cachedApiKey.isBlank() || cachedSts <= 0 || cachedVisitorData.isBlank()) {
       val id = sampleVideoId?.takeIf { it.isNotBlank() } ?: "dQw4w9WgXcQ"
-      val embedHtml = getText("$YT_ORIGIN/embed/$id", WEB_UA, timeoutMs = 4_500)
+      val embedHtml = getText("$YT_ORIGIN/embed/$id", WEB_UA, timeoutMs = 3_000)
       if (!embedHtml.isNullOrBlank()) {
         if (cachedVisitorData.isBlank()) {
           Regex("\"VISITOR_DATA\"\\s*:\\s*\"([^\"]+)\"").find(embedHtml)?.groupValues?.getOrNull(1)
@@ -950,25 +1220,12 @@ object InnerTubeClient {
   }
 
   private fun probeStreamUrl(stream: YouTubeResolvedAudioStream): Pair<Boolean, Int> {
-    val openGet = probeSingleAttempt(
+    return probeSingleAttempt(
       url = stream.url,
       userAgent = stream.userAgent,
       headers = stream.headers,
-      rangeHeader = null
+      rangeHeader = "bytes=0-2047"
     )
-    if (!openGet.first) return openGet
-    if (stream.url.contains("googlevideo.com") && (stream.contentLength < 0L || stream.contentLength > 262_144L)) {
-      val midProbe = probeSingleAttempt(
-        url = stream.url,
-        userAgent = stream.userAgent,
-        headers = stream.headers,
-        rangeHeader = "bytes=131072-135167"
-      )
-      if (!midProbe.first && midProbe.second != 416) {
-        return midProbe
-      }
-    }
-    return openGet
   }
 
   private fun probeSingleAttempt(
@@ -981,8 +1238,8 @@ object InnerTubeClient {
     return try {
       conn = (URL(url).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
-        connectTimeout = 3_000
-        readTimeout = 3_500
+        connectTimeout = 2_200
+        readTimeout = 2_500
         instanceFollowRedirects = true
         setRequestProperty("User-Agent", userAgent)
         for ((k, v) in headers) {
@@ -997,7 +1254,7 @@ object InnerTubeClient {
       if (code !in 200..299 || contentType.startsWith("text/html")) {
         return false to code
       }
-      val buf = ByteArray(4096)
+      val buf = ByteArray(1024)
       val read = conn.inputStream.use { input -> input.read(buf) }
       if (read <= 0) {
         return false to code
@@ -1007,217 +1264,6 @@ object InnerTubeClient {
       false to 0
     } finally {
       conn?.disconnect()
-    }
-  }
-
-  private fun resolveViaPublicMirrors(
-    videoId: String,
-    quality: YouTubeAudioQuality,
-    excludedUrls: Set<String> = emptySet()
-  ): YouTubeResolvedAudioStream? {
-    val invidiousHosts = getHealthyInvidiousHosts().take(3)
-    val pipedHosts = pipedMirrorBases.take(3)
-    val tasks = ArrayList<() -> YouTubeResolvedAudioStream?>(invidiousHosts.size + pipedHosts.size)
-
-    for (base in invidiousHosts) {
-      tasks.add { resolveFromInvidiousHost(base, videoId, quality, excludedUrls) }
-    }
-    for (base in pipedHosts) {
-      tasks.add { resolveFromPipedHost(base, videoId, quality, excludedUrls) }
-    }
-    if (tasks.isEmpty()) return null
-
-    val pool = Executors.newFixedThreadPool(tasks.size.coerceAtMost(4))
-    val winner = AtomicReference<YouTubeResolvedAudioStream?>(null)
-    val latch = CountDownLatch(tasks.size)
-    try {
-      for (task in tasks) {
-        pool.execute {
-          try {
-            if (winner.get() == null) {
-              val res = task()
-              if (res != null) {
-                winner.compareAndSet(null, res)
-              }
-            }
-          } finally {
-            latch.countDown()
-          }
-        }
-      }
-      val deadlineMs = System.currentTimeMillis() + 5_500L
-      while (winner.get() == null && latch.count > 0 && System.currentTimeMillis() < deadlineMs) {
-        latch.await(150L, TimeUnit.MILLISECONDS)
-      }
-    } finally {
-      pool.shutdownNow()
-    }
-    return winner.get()
-  }
-
-  private fun resolveFromInvidiousHost(
-    base: String,
-    videoId: String,
-    quality: YouTubeAudioQuality,
-    excludedUrls: Set<String> = emptySet()
-  ): YouTubeResolvedAudioStream? {
-    val json = getJson("$base/api/v1/videos/$videoId?local=true", timeoutMs = 3_000)
-    val approxDurMs = json?.optLong("lengthSeconds", 0L)?.coerceAtLeast(0L)?.times(1000L) ?: 0L
-    val normalized = JSONArray()
-
-    if (json != null) {
-      val rawFormats = json.optJSONArray("adaptiveFormats")
-      if (rawFormats != null) {
-        for (i in 0 until rawFormats.length()) {
-          val item = rawFormats.optJSONObject(i) ?: continue
-          val rawUrl = item.optString("url").takeIf { it.isNotBlank() } ?: continue
-          val resolvedUrl = resolveRelativeUrl(base, rawUrl) ?: continue
-          val mime = item.optString("type")
-          if (!mime.lowercase().startsWith("audio/")) continue
-          val bitrate = item.optString("bitrate").toIntOrNull() ?: item.optInt("bitrate", 0)
-          val contentLength = item.optString("clen").toLongOrNull() ?: -1L
-          normalized.put(
-            JSONObject().apply {
-              put("url", resolvedUrl)
-              put("mimeType", mime)
-              put("bitrate", bitrate)
-              if (contentLength > 0L) put("contentLength", contentLength)
-            }
-          )
-        }
-      }
-    }
-
-    val candidates = ArrayList<YouTubeResolvedAudioStream>()
-    if (normalized.length() > 0) {
-      candidates.addAll(
-        InnerTubeParsers.selectAudioCandidates(
-          formatsArray = normalized,
-          videoId = videoId,
-          userAgent = WEB_UA,
-          quality = quality,
-          approxDurationMs = approxDurMs
-        )
-      )
-    }
-
-    val proxyFallbackItags = when (quality) {
-      YouTubeAudioQuality.OPUS_MAX -> listOf(251, 140, 18)
-      else -> listOf(140, 251, 18)
-    }
-    for (itag in proxyFallbackItags) {
-      val (mime, codec, ext) = when (itag) {
-        251 -> Triple("audio/webm", "OPUS", "webm")
-        18 -> Triple("video/mp4", "MP4", "mp4")
-        else -> Triple("audio/mp4", "M4A", "m4a")
-      }
-      candidates.add(
-        YouTubeResolvedAudioStream(
-          videoId = videoId,
-          url = "$base/latest_version?id=$videoId&itag=$itag&local=true",
-          userAgent = WEB_UA,
-          mimeType = mime,
-          bitrateBps = if (itag == 251) 160_000 else 128_000,
-          codecLabel = codec,
-          fileExtension = ext,
-          contentLength = -1L,
-          approxDurationMs = approxDurMs,
-          expiresAtMs = System.currentTimeMillis() + 3L * 3600L * 1000L
-        )
-      )
-    }
-
-    for (candidate in candidates.distinctBy { it.url }.filter { it.url !in excludedUrls }.take(3)) {
-      if (probeStreamUrl(candidate).first) {
-        return candidate
-      }
-    }
-    return null
-  }
-
-  private fun resolveFromPipedHost(
-    base: String,
-    videoId: String,
-    quality: YouTubeAudioQuality,
-    excludedUrls: Set<String> = emptySet()
-  ): YouTubeResolvedAudioStream? {
-    val json = getJson("$base/streams/$videoId", timeoutMs = 3_000) ?: return null
-    val approxDurMs = json.optLong("duration", 0L).coerceAtLeast(0L) * 1000L
-    val rawStreams = json.optJSONArray("audioStreams") ?: return null
-    val normalized = JSONArray()
-    for (i in 0 until rawStreams.length()) {
-      val item = rawStreams.optJSONObject(i) ?: continue
-      val rawUrl = item.optString("url").takeIf { it.isNotBlank() } ?: continue
-      val resolvedUrl = resolveRelativeUrl(base, rawUrl) ?: continue
-      val mime = item.optString("mimeType").ifBlank { "audio/mp4" }
-      val bitrate = item.optInt("bitrate", 0)
-      val contentLength = item.optLong("contentLength", -1L)
-      normalized.put(
-        JSONObject().apply {
-          put("url", resolvedUrl)
-          put("mimeType", mime)
-          put("bitrate", bitrate)
-          if (contentLength > 0L) put("contentLength", contentLength)
-        }
-      )
-    }
-    val candidates = InnerTubeParsers.selectAudioCandidates(
-      formatsArray = normalized,
-      videoId = videoId,
-      userAgent = WEB_UA,
-      quality = quality,
-      approxDurationMs = approxDurMs
-    )
-    for (candidate in candidates.filter { it.url !in excludedUrls }.take(2)) {
-      if (probeStreamUrl(candidate).first) {
-        return candidate
-      }
-    }
-    return null
-  }
-
-  private fun getHealthyInvidiousHosts(): List<String> {
-    val now = System.currentTimeMillis()
-    val cached = cachedDynamicInvidious
-    if (cached.isNotEmpty() && now - cachedInvidiousFetchedAtMs < 15 * 60_000L) {
-      return (cached + fallbackInvidiousBases).distinct()
-    }
-
-    val text = getText("https://api.invidious.io/instances.json?sort_by=health", WEB_UA, timeoutMs = 3_500)
-    if (!text.isNullOrBlank()) {
-      val discovered = ArrayList<String>()
-      runCatching {
-        val arr = JSONArray(text)
-        for (i in 0 until arr.length()) {
-          val pair = arr.optJSONArray(i) ?: continue
-          val meta = pair.optJSONObject(1) ?: continue
-          if (meta.optString("type") != "https") continue
-          if (!meta.optBoolean("api", false)) continue
-          val monitorDown = meta.optJSONObject("monitor")?.optBoolean("down", false) ?: false
-          if (monitorDown) continue
-          val uri = meta.optString("uri").trim().trimEnd('/')
-          if (uri.startsWith("https://")) {
-            discovered.add(uri)
-          }
-          if (discovered.size >= 8) break
-        }
-      }
-      if (discovered.isNotEmpty()) {
-        cachedDynamicInvidious = discovered
-        cachedInvidiousFetchedAtMs = now
-        return (discovered + fallbackInvidiousBases).distinct()
-      }
-    }
-    return fallbackInvidiousBases
-  }
-
-  private fun resolveRelativeUrl(base: String, url: String): String? {
-    val trimmed = url.trim()
-    return when {
-      trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
-      trimmed.startsWith("//") -> "https:$trimmed"
-      trimmed.startsWith("/") -> "${base.trimEnd('/')}$trimmed"
-      else -> null
     }
   }
 
@@ -1350,14 +1396,16 @@ object InnerTubeClient {
     origin: String?,
     clientHeaderId: String,
     clientVersion: String,
-    useCookieAuth: Boolean = false
+    useCookieAuth: Boolean = false,
+    connectTimeoutMs: Int = 5_000,
+    readTimeoutMs: Int = 7_000
   ): PostResult {
     var conn: HttpURLConnection? = null
     return try {
       conn = (URL(url).openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
-        connectTimeout = 9_000
-        readTimeout = 11_000
+        connectTimeout = connectTimeoutMs
+        readTimeout = readTimeoutMs
         doOutput = true
         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         setRequestProperty("Accept", "application/json")

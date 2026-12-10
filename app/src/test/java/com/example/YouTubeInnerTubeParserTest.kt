@@ -139,5 +139,27 @@ class YouTubeInnerTubeParserTest {
       "yt_audio_dQw4w9WgXcQ_OPUS_MAX",
       com.example.data.youtube.YouTubeStreamCache.cacheKeyFor("dQw4w9WgXcQ", YouTubeAudioQuality.OPUS_MAX)
     )
+
+    com.example.data.youtube.YouTubeStreamCache.registerTrackHint("vid_hint_1", "Ako Ang Bagyo", "SHEAN")
+    val hint = com.example.data.youtube.YouTubeStreamCache.getTrackHint("vid_hint_1")
+    assertEquals("Ako Ang Bagyo", hint?.title)
+    assertEquals("SHEAN", hint?.artist)
+  }
+
+  @Test
+  fun instantPlayRankingPrioritizesHeadBufferedThenLowestLatency() {
+    val now = System.currentTimeMillis()
+    val tCold = YouTubeTrackItem(videoId = "cold", title = "Cold", artist = "A")
+    val tResolvedSlow = YouTubeTrackItem(videoId = "slow", title = "Slow", artist = "B")
+    val tBuffered = YouTubeTrackItem(videoId = "buf", title = "Buffered", artist = "C")
+    val warmed = mapOf(
+      "slow" to com.example.data.youtube.WarmedStreamInfo("slow", now, resolveLatencyMs = 450L, isHeadBuffered = false),
+      "buf" to com.example.data.youtube.WarmedStreamInfo("buf", now, resolveLatencyMs = 210L, isHeadBuffered = true)
+    )
+    val ranked = com.example.data.youtube.YouTubeStreamPrewarmer.rankTracksForInstantPlay(
+      tracks = listOf(tCold, tResolvedSlow, tBuffered),
+      warmedMap = warmed
+    )
+    assertEquals(listOf("buf", "slow", "cold"), ranked.map { it.videoId })
   }
 }

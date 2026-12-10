@@ -44,8 +44,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +78,7 @@ import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.voice.VoiceListeningMode
 import com.example.voice.VoiceUiState
+import kotlinx.coroutines.delay
 
 @Composable
 fun MiniPlayerBar(
@@ -212,7 +216,7 @@ fun MiniPlayerBar(
           .height(2.5.dp)
       ) {
         drawRect(color = trackBgColor)
-        if (durationMs > 0L) {
+        if (durationMs > 0L && (playbackState.hasAudioStarted || playbackState.currentPositionMs > 0L)) {
           val frac = (positionMsProvider().toFloat() / durationMs).coerceIn(0f, 1f)
           if (frac > 0f) {
             drawRect(
@@ -266,8 +270,15 @@ fun MiniPlayerBar(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+          val isRemoteArt = currentTrack?.artworkPath?.let {
+            it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+          } == true
+          val allowArtworkLoad = playbackState.hasAudioStarted ||
+            playbackState.isPlaying ||
+            playbackState.currentPositionMs > 0L ||
+            (!playbackState.isBuffering && !isRemoteArt)
           CoverArtImage(
-            artworkPath = currentTrack?.artworkPath,
+            artworkPath = if (allowArtworkLoad) currentTrack?.artworkPath else null,
             contentDescription = currentTrack?.title ?: "Default cover",
             showTextInEmblem = false,
             thumbnailSizeDp = 44.dp,
@@ -375,6 +386,17 @@ fun MiniPlayerBar(
         }
 
         // Play / Pause primary circle button (48.dp touch target)
+        val isWaitingForBuffer = playbackState.isBuffering && !playbackState.isPlaying
+        var showPlayButtonProgress by remember { mutableStateOf(false) }
+        LaunchedEffect(isWaitingForBuffer, currentTrack?.id) {
+          if (isWaitingForBuffer) {
+            showPlayButtonProgress = false
+            delay(280L)
+            showPlayButtonProgress = true
+          } else {
+            showPlayButtonProgress = false
+          }
+        }
         Box(
           modifier = Modifier
             .minimumInteractiveComponentSize()
@@ -393,20 +415,23 @@ fun MiniPlayerBar(
             .testTag("mini_play_pause_button"),
           contentAlignment = Alignment.Center
         ) {
-          if (playbackState.isBuffering && !playbackState.isPlaying) {
+          if (showPlayButtonProgress) {
             CircularProgressIndicator(
               color = palette.onAccent,
-              strokeWidth = 2.2.dp,
-              modifier = Modifier.size(19.dp)
-            )
-          } else {
-            Icon(
-              imageVector = if (playbackState.isPlaying) AppIcons.Pause else Icons.Rounded.PlayArrow,
-              contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-              tint = palette.onAccent,
-              modifier = Modifier.size(23.dp)
+              trackColor = palette.onAccent.copy(alpha = 0.22f),
+              strokeWidth = 1.8.dp,
+              modifier = Modifier
+                .matchParentSize()
+                .padding(2.dp)
+                .testTag("mini_play_buffering_line")
             )
           }
+          Icon(
+            imageVector = if (playbackState.isPlaying) AppIcons.Pause else Icons.Rounded.PlayArrow,
+            contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+            tint = palette.onAccent,
+            modifier = Modifier.size(23.dp)
+          )
         }
 
         // Skip Next icon button (48.dp touch target)

@@ -63,7 +63,8 @@ data class PlaybackUiState(
   val hasMidiAttachment: Boolean = false,
   val attachedMidiName: String = "",
   val isBitPerfectActive: Boolean = false,
-  val isBuffering: Boolean = false
+  val isBuffering: Boolean = false,
+  val hasAudioStarted: Boolean = false
 )
 
 class PlayerController(private val context: Context) {
@@ -141,7 +142,12 @@ class PlayerController(private val context: Context) {
         } else if (!pausedByVoiceDuck) {
           desiredPlaying = false
         }
-        _playbackState.update { it.copy(isPlaying = playing) }
+        _playbackState.update {
+          it.copy(
+            isPlaying = playing,
+            hasAudioStarted = it.hasAudioStarted || playing
+          )
+        }
       }
     },
     onCompleted = {
@@ -452,7 +458,8 @@ class PlayerController(private val context: Context) {
           isPlaying = autoPlay,
           playbackSpeed = targetSpeed,
           volume = userVolume,
-          isBitPerfectActive = false
+          isBitPerfectActive = false,
+          hasAudioStarted = autoPlay
         )
       }
       if (autoPlay) {
@@ -606,15 +613,25 @@ class PlayerController(private val context: Context) {
         } else if (!pausedByVoiceDuck) {
           desiredPlaying = false
         }
-        _playbackState.update { it.copy(isPlaying = isPlaying) }
-        if (isPlaying) startPositionPolling() else stopPositionPolling()
+        _playbackState.update {
+          it.copy(
+            isPlaying = isPlaying,
+            hasAudioStarted = it.hasAudioStarted || isPlaying
+          )
+        }
+        if (isPlaying) {
+          startPositionPolling()
+          triggerBackgroundNextPrefetch()
+        } else {
+          stopPositionPolling()
+        }
       }
 
       override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         val id = mediaItem?.mediaId
         if (_playbackState.value.activeSource == PlaybackSource.MIDI) {
           val prevId = _playbackState.value.currentTrackId
-          _playbackState.update { it.copy(currentTrackId = id ?: it.currentTrackId) }
+          _playbackState.update { it.copy(currentTrackId = id ?: it.currentTrackId, currentPositionMs = 0L, hasAudioStarted = false) }
           syncQueueFromController(controller)
           if (id != null && id != prevId) {
             transitionMidiOrRevertToAudio(id, autoPlay = desiredPlaying || midiSynth.isPlaying())
@@ -623,13 +640,15 @@ class PlayerController(private val context: Context) {
           }
           return
         }
-        val pos = controller.currentPosition.coerceAtLeast(0L)
+        val startedNow = controller.isPlaying || controller.currentPosition > 0L
+        val pos = if (startedNow) controller.currentPosition.coerceAtLeast(0L) else 0L
         val dur = controller.duration.takeIf { it > 0 } ?: 0L
         _playbackState.update {
           it.copy(
             currentTrackId = id ?: it.currentTrackId,
             currentPositionMs = pos,
-            durationMs = dur
+            durationMs = dur,
+            hasAudioStarted = startedNow
           )
         }
         refreshCurrentTrackMidiMeta(id ?: _playbackState.value.currentTrackId)
@@ -643,12 +662,20 @@ class PlayerController(private val context: Context) {
       override fun onPlaybackStateChanged(playbackState: Int) {
         if (_playbackState.value.activeSource == PlaybackSource.MIDI) return
         val dur = controller.duration.takeIf { it > 0 } ?: _playbackState.value.durationMs
-        _playbackState.update {
-          it.copy(
+        val rawPos = controller.currentPosition.coerceAtLeast(0L)
+        val audioReadyPlaying = controller.isPlaying || (playbackState == Player.STATE_READY && rawPos > 0L)
+        _playbackState.update { prev ->
+          val started = prev.hasAudioStarted || audioReadyPlaying
+          val emittedPos = if (!started && desiredPlaying) 0L else rawPos
+          prev.copy(
             durationMs = dur,
-            currentPositionMs = controller.currentPosition.coerceAtLeast(0L),
-            isBuffering = playbackState == Player.STATE_BUFFERING
+            currentPositionMs = emittedPos,
+            isBuffering = playbackState == Player.STATE_BUFFERING,
+            hasAudioStarted = started
           )
+        }
+        if (playbackState == Player.STATE_READY && controller.isPlaying) {
+          triggerBackgroundNextPrefetch()
         }
       }
 
@@ -806,15 +833,21 @@ class PlayerController(private val context: Context) {
           upNextTrackIds = upNext
         )
       }
-      val activeTrackId = allIds.getOrNull(currIdx)
-      val activeVideoId = findTrackById(activeTrackId)?.youTubeVideoId
-      val nextVideoIds = upNext.asSequence()
-        .mapNotNull { id -> findTrackById(id)?.youTubeVideoId }
-        .take(3)
-        .toList()
-      if (activeVideoId != null || nextVideoIds.isNotEmpty()) {
-        YouTubeStreamPrewarmer.prioritizeForQueue(activeVideoId, nextVideoIds)
+      if (_playbackState.value.hasAudioStarted || controller.isPlaying) {
+        triggerBackgroundNextPrefetch()
       }
+    }
+  }
+
+  private fun triggerBackgroundNextPrefetch() {
+    val state = _playbackState.value
+    val activeVideoId = findTrackById(state.currentTrackId)?.youTubeVideoId
+    val nextVideoIds = state.upNextTrackIds.asSequence()
+      .mapNotNull { id -> findTrackById(id)?.youTubeVideoId }
+      .take(3)
+      .toList()
+    if (activeVideoId != null || nextVideoIds.isNotEmpty()) {
+      YouTubeStreamPrewarmer.prioritizeForQueue(activeVideoId, nextVideoIds)
     }
   }
 
@@ -932,12 +965,28 @@ class PlayerController(private val context: Context) {
     val track = queue[idx]
     track.youTubeVideoId?.let { vid ->
       YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(vid)
+      YouTubeStreamCache.registerTrackHint(vid, track.title, track.artist)
+      InnerTubeClient.prefetchStreamUrlAsync(
+        videoId = vid,
+        quality = YouTubeStreamCache.getActiveQuality(),
+        fallbackTitle = track.title,
+        fallbackArtist = track.artist
+      )
     }
 
     val controller = mediaController
     if (controller == null) {
       pendingPlayTrackId = trackId
       pendingAutoPlay = autoPlay
+      _playbackState.update {
+        it.copy(
+          currentTrackId = trackId,
+          currentPositionMs = if (startPositionMs > 0L) startPositionMs else 0L,
+          durationMs = track.durationMs,
+          hasAudioStarted = startPositionMs > 0L,
+          isBuffering = autoPlay
+        )
+      }
       connect()
       return
     }
@@ -958,7 +1007,9 @@ class PlayerController(private val context: Context) {
       it.copy(
         currentTrackId = trackId,
         currentPositionMs = 0L,
-        durationMs = track.durationMs
+        durationMs = track.durationMs,
+        hasAudioStarted = clampedStart > 0L,
+        isBuffering = autoPlay
       )
     }
     syncQueueFromController(controller)
@@ -1004,12 +1055,19 @@ class PlayerController(private val context: Context) {
     controller.prepare()
     controller.setPlaybackParameters(PlaybackParameters(effectiveAudioSpeed()))
     val firstTrack = shuffled.first()
+    firstTrack.youTubeVideoId?.let { vid ->
+      YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(vid)
+      YouTubeStreamCache.registerTrackHint(vid, firstTrack.title, firstTrack.artist)
+      InnerTubeClient.prefetchStreamUrlAsync(vid, YouTubeStreamCache.getActiveQuality(), firstTrack.title, firstTrack.artist)
+    }
     _playbackState.update {
       it.copy(
         currentTrackId = firstTrack.id,
         currentPositionMs = 0L,
         durationMs = firstTrack.durationMs,
-        shuffleEnabled = true
+        shuffleEnabled = true,
+        hasAudioStarted = false,
+        isBuffering = autoPlay
       )
     }
     syncQueueFromController(controller)
@@ -1055,9 +1113,23 @@ class PlayerController(private val context: Context) {
     val targetIdx = (0 until controller.mediaItemCount).firstOrNull { i ->
       controller.getMediaItemAt(i).mediaId == trackId
     } ?: return
+    findTrackById(trackId)?.let { t ->
+      t.youTubeVideoId?.let { vid ->
+        YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(vid)
+        YouTubeStreamCache.registerTrackHint(vid, t.title, t.artist)
+        InnerTubeClient.prefetchStreamUrlAsync(vid, YouTubeStreamCache.getActiveQuality(), t.title, t.artist)
+      }
+    }
     val stayInMidi = _playbackState.value.activeSource == PlaybackSource.MIDI
     controller.seekToDefaultPosition(targetIdx)
-    _playbackState.update { it.copy(currentTrackId = trackId) }
+    _playbackState.update {
+      it.copy(
+        currentTrackId = trackId,
+        currentPositionMs = 0L,
+        hasAudioStarted = false,
+        isBuffering = true
+      )
+    }
     syncQueueFromController(controller)
     if (stayInMidi) {
       controller.pause()
@@ -1403,7 +1475,20 @@ class PlayerController(private val context: Context) {
     if (controller.hasNextMediaItem()) {
       controller.seekToNextMediaItem()
       val nextId = controller.currentMediaItem?.mediaId
-      _playbackState.update { it.copy(currentTrackId = nextId ?: it.currentTrackId) }
+      findTrackById(nextId)?.let { t ->
+        t.youTubeVideoId?.let { vid ->
+          YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(vid)
+          InnerTubeClient.prefetchStreamUrlAsync(vid, YouTubeStreamCache.getActiveQuality(), t.title, t.artist)
+        }
+      }
+      _playbackState.update {
+        it.copy(
+          currentTrackId = nextId ?: it.currentTrackId,
+          currentPositionMs = 0L,
+          hasAudioStarted = false,
+          isBuffering = true
+        )
+      }
       syncQueueFromController(controller)
       if (stayInMidi) {
         controller.pause()
@@ -1436,7 +1521,20 @@ class PlayerController(private val context: Context) {
     if (controller.hasPreviousMediaItem()) {
       controller.seekToPreviousMediaItem()
       val prevId = controller.currentMediaItem?.mediaId
-      _playbackState.update { it.copy(currentTrackId = prevId ?: it.currentTrackId) }
+      findTrackById(prevId)?.let { t ->
+        t.youTubeVideoId?.let { vid ->
+          YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(vid)
+          InnerTubeClient.prefetchStreamUrlAsync(vid, YouTubeStreamCache.getActiveQuality(), t.title, t.artist)
+        }
+      }
+      _playbackState.update {
+        it.copy(
+          currentTrackId = prevId ?: it.currentTrackId,
+          currentPositionMs = 0L,
+          hasAudioStarted = false,
+          isBuffering = true
+        )
+      }
       syncQueueFromController(controller)
       if (stayInMidi) {
         controller.pause()
@@ -1534,7 +1632,9 @@ class PlayerController(private val context: Context) {
         activeSource = PlaybackSource.AUDIO,
         hasMidiAttachment = false,
         attachedMidiName = "",
-        isBitPerfectActive = false
+        isBitPerfectActive = false,
+        isBuffering = false,
+        hasAudioStarted = false
       )
     }
   }
@@ -1545,13 +1645,14 @@ class PlayerController(private val context: Context) {
       while (isActive) {
         if (_playbackState.value.activeSource == PlaybackSource.AUDIO) {
           val controller = mediaController
-          if (controller != null && controller.isPlaying) {
+          if (controller != null && controller.isPlaying && controller.playbackState == Player.STATE_READY) {
             val pos = controller.currentPosition.coerceAtLeast(0L)
             val dur = controller.duration.takeIf { it > 0 } ?: _playbackState.value.durationMs
             _playbackState.update {
               it.copy(
                 currentPositionMs = pos,
-                durationMs = dur
+                durationMs = dur,
+                hasAudioStarted = true
               )
             }
           }
@@ -1585,10 +1686,8 @@ class PlayerController(private val context: Context) {
   private fun Track.toMediaItem(): MediaItem {
     val artUri = artworkPath?.takeIf { it.isNotBlank() }?.let { path ->
       when {
-        path.startsWith("http://", true) ||
-          path.startsWith("https://", true) ||
-          path.startsWith("content://", true) ||
-          path.startsWith("file://", true) -> Uri.parse(path)
+        path.startsWith("http://", true) || path.startsWith("https://", true) -> null
+        path.startsWith("content://") || path.startsWith("file://") -> Uri.parse(path)
         else -> Uri.fromFile(File(path))
       }
     }

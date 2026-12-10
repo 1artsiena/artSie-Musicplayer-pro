@@ -203,17 +203,8 @@ private fun LyricsProviderRow(
   onClick: () -> Unit
 ) {
   val statusLabel = when {
-    isCurrent -> buildString {
-      append("Current provider")
-      if (isWordSynced) append(" • Word-synced")
-      else if (isLineSynced) append(" • Synced")
-    }
-    fetchState == ProviderFetchState.FOUND -> buildString {
-      append("Lyrics found")
-      if (isWordSynced) append(" • Word-synced")
-      else if (isLineSynced) append(" • Synced")
-      append(" • Tap to use")
-    }
+    isCurrent -> "Current provider"
+    fetchState == ProviderFetchState.FOUND -> "Lyrics found • Tap to use"
     fetchState == ProviderFetchState.FETCHING -> "Fetching synced lyrics..."
     fetchState == ProviderFetchState.NOT_FOUND -> "Lyrics not found • Tap to retry"
     else -> "Tap to fetch"

@@ -45,6 +45,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.LocalLibraryRepository
 import com.example.data.local.TrackExportDraft
 import com.example.model.AttachedMidi
+import com.example.model.MainTab
 import com.example.model.PlayerSheetTab
 import com.example.ui.components.isTvDevice
 import com.example.ui.screens.MainShellScreen
@@ -99,6 +100,7 @@ class MainActivity : ComponentActivity() {
       val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
       val themeConfig by viewModel.themeConfig.collectAsStateWithLifecycle()
       val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+      val ytState by viewModel.youtubeState.collectAsStateWithLifecycle()
       val context = LocalContext.current
       val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -384,15 +386,21 @@ class MainActivity : ComponentActivity() {
         }
       }
 
-      // Predictive Back Handling for Full-Screen Drawer, Sheet Tabs, and SubFilters
+      // Predictive Back Handling for Full-Screen Drawer, Sheet Tabs, SubFilters, and Online Tab
       BackHandler(
-        enabled = uiState.isFullScreenOpen || uiState.subFilter != null
+        enabled = uiState.isFullScreenOpen ||
+          uiState.subFilter != null ||
+          (uiState.activeTab == MainTab.ONLINE && (ytState.activePlaylist != null || ytState.showDownloadsTab))
       ) {
         when {
           uiState.isFullScreenOpen && uiState.activePlayerTab != PlayerSheetTab.NOW_PLAYING ->
             viewModel.selectPlayerTab(PlayerSheetTab.NOW_PLAYING)
           uiState.isFullScreenOpen -> viewModel.closeFullScreen()
           uiState.subFilter != null -> viewModel.clearSubFilter()
+          uiState.activeTab == MainTab.ONLINE && ytState.activePlaylist != null ->
+            viewModel.closeYouTubePlaylist()
+          uiState.activeTab == MainTab.ONLINE && ytState.showDownloadsTab ->
+            viewModel.setYouTubeDownloadsTab(false)
         }
       }
 

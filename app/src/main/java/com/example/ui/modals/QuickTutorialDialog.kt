@@ -79,7 +79,7 @@ fun QuickTutorialDialog(
         tint = palette.accent,
         badge = "Library & Sync",
         title = "Local Library & Folder Sync",
-        description = "Your device audio scans automatically so Playlists, Songs, Folders, Artists, Albums, and Genres stay organized.",
+        description = "Your device audio scans automatically so Playlists, Songs, Artists, Folders, and Online stay organized.",
         tips = listOf(
           "Swipe across library tabs or pull down to refresh—tap Sync in the header anytime to link folders or import files.",
           "Tracks downloaded from YT music beta save into Music/artSie/music and show up in Songs & Folders."
@@ -88,9 +88,9 @@ fun QuickTutorialDialog(
       TutorialStep(
         icon = AppIcons.Podcasts,
         tint = Color(0xFFEC4899),
-        badge = "YT music beta",
+        badge = "Online • YT music beta",
         title = "Stream & Save to artSie/music",
-        description = "Open YT music beta from the header to search songs, explore charts and moods, or play continuous radio.",
+        description = "Open the Online tab (YT music beta) to search songs, explore charts and moods, or play continuous radio.",
         tips = listOf(
           "Tap any result for instant background audio, or tap Download to save offline M4A/Opus files in Music/artSie/music.",
           "Stream without signing in anytime, or use optional Sign In if YouTube asks for account verification."
@@ -101,7 +101,7 @@ fun QuickTutorialDialog(
         tint = palette.teal,
         badge = "Player & Stage",
         title = "Mini Player & Clean Stage",
-        description = "Tap or swipe up the Mini Player bar—on the main screen or inside YT music beta—to open the full-screen stage.",
+        description = "Tap or swipe up the Mini Player bar anytime to open the full-screen stage and synced lyrics.",
         tips = listOf(
           "In landscape mode, player controls hide automatically for an unobstructed visualizer and artwork stage.",
           "Tap the active bottom tab (Playing, Lyrics, or Shuffle) anytime to show or hide playback controls."

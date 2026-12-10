@@ -12,19 +12,25 @@ enum class LyricsProvider(
     displayName = "YouLyPlus (LyricsPlus)",
     shortLabel = "YouLyPlus",
     supportsWordSync = true,
-    autoRaceDefault = true
+    autoRaceDefault = false
   ),
   BETTER_LYRICS(
     displayName = "BetterLyrics",
     shortLabel = "BetterLyrics",
     supportsWordSync = true,
-    autoRaceDefault = true
+    autoRaceDefault = false
+  ),
+  LRC_RED(
+    displayName = "lrc.red",
+    shortLabel = "lrc.red",
+    supportsWordSync = false,
+    autoRaceDefault = false
   ),
   SIMP_MUSIC(
     displayName = "SimpMusic",
     shortLabel = "SimpMusic",
     supportsWordSync = false,
-    autoRaceDefault = true
+    autoRaceDefault = false
   ),
   LRCLIB(
     displayName = "LRCLIB",
@@ -32,11 +38,23 @@ enum class LyricsProvider(
     supportsWordSync = false,
     autoRaceDefault = true
   ),
+  DEEZER(
+    displayName = "Deezer",
+    shortLabel = "Deezer",
+    supportsWordSync = false,
+    autoRaceDefault = false
+  ),
+  YOUTUBE_SUBTITLES(
+    displayName = "YouTube Subtitles",
+    shortLabel = "YouTube Subtitles",
+    supportsWordSync = true,
+    autoRaceDefault = false
+  ),
   YOUTUBE_MUSIC(
     displayName = "YouTube Music",
-    shortLabel = "YT Music",
+    shortLabel = "YouTube Music",
     supportsWordSync = false,
-    autoRaceDefault = true
+    autoRaceDefault = false
   ),
   NETEASE(
     displayName = "NetEase",
@@ -44,16 +62,46 @@ enum class LyricsProvider(
     supportsWordSync = true,
     autoRaceDefault = false
   ),
-  YOUTUBE_SUBTITLES(
-    displayName = "YouTube Subtitles",
-    shortLabel = "YT Subtitles",
+  QQ_MUSIC(
+    displayName = "QQ Music",
+    shortLabel = "QQ Music",
+    supportsWordSync = true,
+    autoRaceDefault = false
+  ),
+  KUGOU(
+    displayName = "KuGou",
+    shortLabel = "KuGou",
     supportsWordSync = true,
     autoRaceDefault = false
   ),
   YOUTUBE_AUTO_CAPTIONS(
     displayName = "YouTube Auto Captions",
-    shortLabel = "YT Captions",
+    shortLabel = "YouTube Auto Captions",
     supportsWordSync = true,
+    autoRaceDefault = false
+  ),
+  BINI_LYRICS(
+    displayName = "BiniLyrics",
+    shortLabel = "BiniLyrics",
+    supportsWordSync = false,
+    autoRaceDefault = false
+  ),
+  BETTER_LYRICS_PORTATO(
+    displayName = "BetterLyrics Portato",
+    shortLabel = "BetterLyrics Portato",
+    supportsWordSync = true,
+    autoRaceDefault = false
+  ),
+  UNISON(
+    displayName = "Unison",
+    shortLabel = "Unison",
+    supportsWordSync = false,
+    autoRaceDefault = false
+  ),
+  GENIUS(
+    displayName = "Genius",
+    shortLabel = "Genius",
+    supportsWordSync = false,
     autoRaceDefault = false
   )
 }

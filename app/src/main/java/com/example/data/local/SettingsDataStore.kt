@@ -191,7 +191,11 @@ class SettingsDataStore(private val context: Context) {
       volume = (p[Keys.PLAYBACK_VOLUME] ?: d.volume).coerceIn(0f, 1f),
       shuffleEnabled = p[Keys.SHUFFLE_ENABLED] ?: d.shuffleEnabled,
       repeatMode = safeEnum(p[Keys.REPEAT_MODE], d.repeatMode),
-      activeTab = safeEnum(p[Keys.ACTIVE_MAIN_TAB], d.activeTab),
+      activeTab = when (p[Keys.ACTIVE_MAIN_TAB]) {
+        "ALBUMS" -> MainTab.FOLDERS
+        "GENRES" -> MainTab.ONLINE
+        else -> safeEnum(p[Keys.ACTIVE_MAIN_TAB], d.activeTab)
+      },
       playlistSubTab = safeEnum(p[Keys.PLAYLIST_SUB_TAB], d.playlistSubTab),
       activePlayerTab = safeEnum(p[Keys.ACTIVE_PLAYER_TAB], d.activePlayerTab),
       isLibraryPaneHidden = p[Keys.LIBRARY_PANE_HIDDEN] ?: d.isLibraryPaneHidden,

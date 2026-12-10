@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal object YouTubeWebViewExtractor {
 
-  private const val EXTRACT_TIMEOUT_MS = 10_000L
+  private const val EXTRACT_TIMEOUT_MS = 6_000L
   private const val YT_ORIGIN = "https://www.youtube.com"
   private const val MWEB_ORIGIN = "https://m.youtube.com"
 
@@ -201,7 +201,7 @@ internal object YouTubeWebViewExtractor {
                           }
                         }
                       }
-                    }, 2_500L)
+                    }, 1_200L)
                   }
                 }
 

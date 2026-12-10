@@ -6,15 +6,14 @@ enum class MainTab(val title: String) {
   PLAYLISTS("Playlists"),
   SONGS("Songs"),
   ARTISTS("Artists"),
-  ALBUMS("Albums"),
-  GENRES("Genres")
+  FOLDERS("Folders"),
+  ONLINE("Online")
 }
 
 enum class PlaylistSubTab(val title: String) {
   LAST_ADDED("Last added"),
   FAVORITES("Favorite ❤️"),
-  CUSTOM("Playlists"),
-  FOLDERS("Folder")
+  CUSTOM("Playlists")
 }
 
 enum class PlayerSheetTab(val title: String) {

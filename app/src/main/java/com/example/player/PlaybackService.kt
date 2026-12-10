@@ -112,8 +112,8 @@ class PlaybackService : MediaSessionService() {
 
     val httpDataSourceFactory = DefaultHttpDataSource.Factory()
       .setAllowCrossProtocolRedirects(true)
-      .setConnectTimeoutMs(10_000)
-      .setReadTimeoutMs(15_000)
+      .setConnectTimeoutMs(5_000)
+      .setReadTimeoutMs(7_500)
 
     val upstreamFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
     val resolvingFactory = DataSource.Factory {
@@ -135,17 +135,27 @@ class PlaybackService : MediaSessionService() {
           }
 
           YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(videoId)
+          val hint = YouTubeStreamCache.getTrackHint(videoId)
 
           val failedUrls = HashSet<String>()
           var lastError: Throwable? = null
-          for (attempt in 0 until 4) {
+          for (attempt in 0 until 2) {
             val activeQuality = latestYtQuality
             val resolved = InnerTubeClient.resolveAudioStreamBlocking(
               videoId = videoId,
               quality = activeQuality,
               excludedUrls = failedUrls,
-              verifyPlayback = attempt > 0
+              verifyPlayback = attempt > 0,
+              fallbackTitle = hint?.title.orEmpty(),
+              fallbackArtist = hint?.artist.orEmpty()
             ) ?: break
+
+            YouTubeStreamCache.ensureCacheStreamCompatibility(
+              context = this@PlaybackService,
+              videoId = videoId,
+              quality = activeQuality,
+              stream = resolved
+            )
 
             val headers = HashMap<String, String>(resolved.headers)
             headers["User-Agent"] = resolved.userAgent
@@ -156,13 +166,15 @@ class PlaybackService : MediaSessionService() {
             try {
               val len = delegate.open(resolvedSpec)
               InnerTubeClient.confirmWorkingStream(videoId, activeQuality, resolved)
+              YouTubeStreamPrewarmer.clearFailedPrefetch(videoId)
+              YouTubeStreamCache.recordSessionHeadCodec(videoId, activeQuality, resolved)
               return len
             } catch (e: HttpDataSource.HttpDataSourceException) {
               runCatching { delegate.close() }
               lastError = e
               val retryableCode = (e as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-              val shouldRetry = retryableCode == null || retryableCode in setOf(403, 404, 410, 429)
-              if (shouldRetry && attempt < 3) {
+              val shouldRetry = retryableCode == null || retryableCode in setOf(403, 404, 410, 416, 429)
+              if (shouldRetry && attempt == 0) {
                 failedUrls.add(resolved.url)
                 InnerTubeClient.invalidateStream(videoId)
                 if (dataSpec.position > 0L) {
@@ -227,10 +239,10 @@ class PlaybackService : MediaSessionService() {
 
     val fastStartLoadControl = DefaultLoadControl.Builder()
       .setBufferDurationsMs(
-        /* minBufferMs = */ 15_000,
-        /* maxBufferMs = */ 60_000,
-        /* bufferForPlaybackMs = */ 250,
-        /* bufferForPlaybackAfterRebufferMs = */ 1_000
+        /* minBufferMs = */ 10_000,
+        /* maxBufferMs = */ 45_000,
+        /* bufferForPlaybackMs = */ 100,
+        /* bufferForPlaybackAfterRebufferMs = */ 500
       )
       .setPrioritizeTimeOverSizeThresholds(true)
       .build()

@@ -121,8 +121,8 @@ object OnlineLyricsJsonParsers {
       var bestScore = Int.MIN_VALUE
       for (i in 0 until arr.length()) {
         val obj = arr.optJSONObject(i) ?: continue
-        val synced = obj.optString("syncedLyrics").trim()
-        val plain = obj.optString("plainLyrics").trim()
+        val synced = optJsonString(obj, "syncedLyrics")
+        val plain = optJsonString(obj, "plainLyrics")
         if (synced.isEmpty() && plain.isEmpty()) continue
         val dur = obj.optDouble("duration", 0.0).toInt()
         val diff = if (targetDurationSec > 0 && dur > 0) abs(targetDurationSec - dur) else 5
@@ -138,9 +138,14 @@ object OnlineLyricsJsonParsers {
     return lrclibObjectToLyrics(obj)
   }
 
+  private fun optJsonString(obj: JSONObject, key: String): String {
+    if (obj.isNull(key)) return ""
+    return obj.optString(key, "").trim().takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+  }
+
   private fun lrclibObjectToLyrics(obj: JSONObject): ParsedOnlineLyrics? {
     if (obj.optBoolean("instrumental", false)) return null
-    val synced = obj.optString("syncedLyrics").trim()
+    val synced = optJsonString(obj, "syncedLyrics")
     if (synced.isNotEmpty()) {
       return ParsedOnlineLyrics(
         rawLrc = synced,
@@ -148,7 +153,7 @@ object OnlineLyricsJsonParsers {
         isWordSynced = OnlineLyricsParsers.hasWordTimestamps(synced)
       )
     }
-    val plain = obj.optString("plainLyrics").trim()
+    val plain = optJsonString(obj, "plainLyrics")
     if (plain.isNotEmpty()) {
       return ParsedOnlineLyrics(
         rawLrc = plain,
