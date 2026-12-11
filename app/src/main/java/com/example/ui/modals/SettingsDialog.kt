@@ -82,7 +82,6 @@ import com.example.model.DEFAULT_TALKBACK_VOICE_NAME
 import com.example.model.LyricsAnimStyle
 import com.example.model.LyricsFontOption
 import com.example.model.TabTransitionStyle
-import com.example.model.VisualizerStyle
 import com.example.model.VoiceDuckingBehavior
 import com.example.model.VoiceTalkBackPreset
 import com.example.ui.icons.AppIcons
@@ -120,7 +119,7 @@ fun SettingsDialog(
   val palette = LocalPlayerPalette.current
   val modalBounds = LocalModalViewportBounds.current
   val modalRadius = (settings.cornerRadiusDp * 1.0f).coerceAtLeast(12f).dp
-  val categories = listOf("Audio & EQ", "Voice", "Lrc & Visuals", "Motion & UI")
+  val categories = listOf("Audio & EQ", "Voice", "Lyrics", "Motion & UI")
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -226,7 +225,7 @@ fun SettingsDialog(
               onTestTalkBackVoice = onTestTalkBackVoice,
               onUpdateSettings = onUpdateSettings
             )
-            2 -> LyricsAndVisualizerTab(
+            2 -> LyricsSettingsTab(
               settings = settings,
               onImportLyricsFont = onImportLyricsFont,
               onRemoveLyricsFont = onRemoveLyricsFont,
@@ -808,7 +807,7 @@ private sealed interface LyricsFontDropdownChoice {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LyricsAndVisualizerTab(
+private fun LyricsSettingsTab(
   settings: AppSettings,
   onImportLyricsFont: () -> Unit,
   onRemoveLyricsFont: (String) -> Unit,
@@ -816,7 +815,6 @@ private fun LyricsAndVisualizerTab(
 ) {
   val palette = LocalPlayerPalette.current
   val ls = settings.lyrics
-  val vs = settings.visualizer
   val previewFontFamily = remember(ls.font, ls.activeCustomFontId, ls.customFonts) {
     resolveLyricsFontFamily(ls)
   }
@@ -1728,77 +1726,6 @@ private fun LyricsAndVisualizerTab(
           onValueChange = { v -> onUpdateSettings { it.copy(lyrics = it.lyrics.copy(shadowOffsetYDp = v)) } },
           valueRange = 0f..10f
         )
-      }
-    }
-  }
-
-  SettingsGroupCard(
-    title = "Audio Visualizer",
-    trailing = {
-      StyledSwitch(
-        checked = vs.enabled,
-        onCheckedChange = { checked -> onUpdateSettings { it.copy(visualizer = it.visualizer.copy(enabled = checked)) } }
-      )
-    }
-  ) {
-    EnumDropdownSelector(
-      selectedLabel = vs.style.label,
-      options = VisualizerStyle.entries.map { it to it.label },
-      onSelect = { chosen -> onUpdateSettings { it.copy(visualizer = it.visualizer.copy(style = chosen)) } },
-      testTag = "visualizer_style_dropdown",
-      modifier = Modifier.fillMaxWidth()
-    )
-
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-      Column(modifier = Modifier.weight(1f)) {
-        Text("Width (${vs.widthPercent.roundToInt()}%)", fontSize = 11.sp, color = palette.muted)
-        StyledSlider(
-          value = vs.widthPercent,
-          onValueChange = { v -> onUpdateSettings { it.copy(visualizer = it.visualizer.copy(widthPercent = v)) } },
-          valueRange = 30f..100f
-        )
-      }
-      Column(modifier = Modifier.weight(1f)) {
-        Text("Sensitivity (${vs.heightPercent.roundToInt()}%)", fontSize = 11.sp, color = palette.muted)
-        StyledSlider(
-          value = vs.heightPercent,
-          onValueChange = { v -> onUpdateSettings { it.copy(visualizer = it.visualizer.copy(heightPercent = v)) } },
-          valueRange = 40f..180f
-        )
-      }
-    }
-
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        ColorSwatchButton("C1", vs.color1Hex) { hex ->
-          onUpdateSettings { it.copy(visualizer = it.visualizer.copy(color1Hex = hex)) }
-        }
-        ColorSwatchButton("C2", vs.color2Hex) { hex ->
-          onUpdateSettings { it.copy(visualizer = it.visualizer.copy(color2Hex = hex)) }
-        }
-      }
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.clickable {
-          onUpdateSettings { it.copy(visualizer = it.visualizer.copy(matchThemeColors = !vs.matchThemeColors)) }
-        }
-      ) {
-        Checkbox(
-          checked = vs.matchThemeColors,
-          onCheckedChange = { checked ->
-            onUpdateSettings { it.copy(visualizer = it.visualizer.copy(matchThemeColors = checked)) }
-          },
-          modifier = Modifier.scale(0.85f).size(24.dp),
-          colors = CheckboxDefaults.colors(checkedColor = palette.accent)
-        )
-        Text("Theme Colors", fontSize = 11.sp, color = palette.text)
       }
     }
   }

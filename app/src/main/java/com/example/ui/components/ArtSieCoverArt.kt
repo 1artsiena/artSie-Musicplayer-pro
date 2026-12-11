@@ -18,7 +18,8 @@ fun CoverArtImage(
   contentDescription: String,
   modifier: Modifier = Modifier,
   showTextInEmblem: Boolean = true,
-  thumbnailSizeDp: Dp? = null
+  thumbnailSizeDp: Dp? = null,
+  cacheOnly: Boolean = false
 ) {
   val themeConfig = LocalThemeConfig.current
   val density = LocalDensity.current
@@ -56,6 +57,7 @@ fun CoverArtImage(
       targetSizePx = targetPx ?: 640,
       allowRgb565 = true,
       crossfade = targetPx == null,
+      cacheOnly = cacheOnly,
       fallbackResId = R.drawable.artsie_cover_art,
       modifier = modifier
     )

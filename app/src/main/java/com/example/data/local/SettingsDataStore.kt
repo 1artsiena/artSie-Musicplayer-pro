@@ -24,8 +24,6 @@ import com.example.model.RepeatMode
 import com.example.model.SortOrder
 import com.example.model.TabTransitionStyle
 import com.example.model.ThemeConfig
-import com.example.model.VisualizerSettings
-import com.example.model.VisualizerStyle
 import com.example.model.VoiceDuckingBehavior
 import com.example.model.VoiceTalkBackPreset
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +39,7 @@ data class PersistedSessionState(
   val volume: Float = 1.0f,
   val shuffleEnabled: Boolean = false,
   val repeatMode: RepeatMode = RepeatMode.OFF,
-  val activeTab: MainTab = MainTab.PLAYLISTS,
+  val activeTab: MainTab = MainTab.ONLINE,
   val playlistSubTab: PlaylistSubTab = PlaylistSubTab.LAST_ADDED,
   val activePlayerTab: PlayerSheetTab = PlayerSheetTab.NOW_PLAYING,
   val isLibraryPaneHidden: Boolean = false,
@@ -125,16 +123,6 @@ class SettingsDataStore(private val context: Context) {
     val LYRICS_STYLE_KINETIC_V13_MIGRATED = booleanPreferencesKey("lyrics_style_kinetic_v13_migrated")
     val LYRICS_SIZE_BASE_DEFAULT_MIGRATED = booleanPreferencesKey("lyrics_size_base_default_migrated")
     val LYRICS_TAB_DEFAULT_V2_MIGRATED = booleanPreferencesKey("lyrics_tab_default_v2_migrated")
-
-    // Visualizer
-    val VIS_ENABLED = booleanPreferencesKey("vis_enabled")
-    val VIS_STYLE = stringPreferencesKey("vis_style")
-    val VIS_WIDTH = floatPreferencesKey("vis_width")
-    val VIS_HEIGHT = floatPreferencesKey("vis_height")
-    val VIS_C1_HEX = longPreferencesKey("vis_c1_hex")
-    val VIS_C2_HEX = longPreferencesKey("vis_c2_hex")
-    val VIS_MATCH_THEME = booleanPreferencesKey("vis_match_theme")
-    val VIS_NEBULA_MIGRATED = booleanPreferencesKey("vis_nebula_wave_migrated")
 
     // Motion & UI & Sync
     val COVER_ANIM = stringPreferencesKey("cover_anim")
@@ -304,19 +292,6 @@ class SettingsDataStore(private val context: Context) {
         kineticLargeScale = (p[Keys.LYRICS_KINETIC_LARGE_SCALE] ?: d.lyrics.kineticLargeScale).coerceIn(2.0f, 4.2f),
         kineticStrokeEnabled = p[Keys.LYRICS_KINETIC_STROKE_EN] ?: d.lyrics.kineticStrokeEnabled
       ),
-      visualizer = VisualizerSettings(
-        enabled = if (p[Keys.OFF_DEFAULTS_V1_MIGRATED] != true) d.visualizer.enabled else (p[Keys.VIS_ENABLED] ?: d.visualizer.enabled),
-        style = if (p[Keys.VIS_NEBULA_MIGRATED] != true) {
-          VisualizerStyle.NEBULA_WAVE
-        } else {
-          safeEnum(p[Keys.VIS_STYLE], d.visualizer.style)
-        },
-        widthPercent = p[Keys.VIS_WIDTH] ?: d.visualizer.widthPercent,
-        heightPercent = p[Keys.VIS_HEIGHT] ?: d.visualizer.heightPercent,
-        color1Hex = p[Keys.VIS_C1_HEX] ?: d.visualizer.color1Hex,
-        color2Hex = p[Keys.VIS_C2_HEX] ?: d.visualizer.color2Hex,
-        matchThemeColors = p[Keys.VIS_MATCH_THEME] ?: d.visualizer.matchThemeColors
-      ),
       coverAnim = if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true) {
         d.coverAnim
       } else {
@@ -468,15 +443,6 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.LYRICS_STYLE_KINETIC_V13_MIGRATED] = true
       p[Keys.LYRICS_SIZE_BASE_DEFAULT_MIGRATED] = true
       p[Keys.LYRICS_TAB_DEFAULT_V2_MIGRATED] = true
-
-      p[Keys.VIS_ENABLED] = s.visualizer.enabled
-      p[Keys.VIS_STYLE] = s.visualizer.style.name
-      p[Keys.VIS_WIDTH] = s.visualizer.widthPercent
-      p[Keys.VIS_HEIGHT] = s.visualizer.heightPercent
-      p[Keys.VIS_C1_HEX] = s.visualizer.color1Hex
-      p[Keys.VIS_C2_HEX] = s.visualizer.color2Hex
-      p[Keys.VIS_MATCH_THEME] = s.visualizer.matchThemeColors
-      p[Keys.VIS_NEBULA_MIGRATED] = true
 
       p[Keys.COVER_ANIM] = s.coverAnim.name
       p[Keys.COVER_SPEED] = s.coverAnimSpeed

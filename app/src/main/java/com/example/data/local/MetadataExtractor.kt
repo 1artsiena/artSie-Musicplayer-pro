@@ -108,24 +108,35 @@ object MetadataExtractor {
   }
 
   fun extractMediaStoreAlbumArt(context: Context, audioUri: Uri, albumId: Long): String? {
-    return try {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val qSaved = runCatching {
         val bmp = context.contentResolver.loadThumbnail(audioUri, Size(512, 512), null)
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
         bmp.recycle()
         val bytes = out.toByteArray()
         if (bytes.isNotEmpty()) saveArtworkToCache(context, bytes) else null
-      } else if (albumId > 0L) {
+      }.getOrNull()
+      if (qSaved != null) return qSaved
+    }
+    if (albumId > 0L) {
+      val albumArtSaved = runCatching {
         val artUri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
         val bytes = context.contentResolver.openInputStream(artUri)?.use { it.readBytes() }
         if (bytes != null && bytes.isNotEmpty()) saveArtworkToCache(context, bytes) else null
-      } else {
-        null
-      }
-    } catch (_: Exception) {
-      null
+      }.getOrNull()
+      if (albumArtSaved != null) return albumArtSaved
     }
+    return runCatching {
+      val retriever = MediaMetadataRetriever()
+      try {
+        retriever.setDataSource(context, audioUri)
+        val pic = retriever.embeddedPicture
+        if (pic != null && pic.isNotEmpty()) saveArtworkToCache(context, pic) else null
+      } finally {
+        runCatching { retriever.release() }
+      }
+    }.getOrNull()
   }
 
   private fun saveArtworkToCache(context: Context, bytes: ByteArray): String? {

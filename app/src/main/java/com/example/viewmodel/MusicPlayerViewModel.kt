@@ -100,7 +100,7 @@ import kotlin.math.roundToInt
 
 @Immutable
 data class MusicUiState(
-  val activeTab: MainTab = MainTab.PLAYLISTS,
+  val activeTab: MainTab = MainTab.ONLINE,
   val tabDirection: Int = 1,
   val playlistSubTab: PlaylistSubTab = PlaylistSubTab.LAST_ADDED,
   val subFilter: SubFilter? = null,
@@ -111,7 +111,7 @@ data class MusicUiState(
   val isLibraryPaneHidden: Boolean = false,
   val showThemeModal: Boolean = false,
   val showSettingsModal: Boolean = false,
-  val settingsCategoryIndex: Int = 0, // 0=Audio & EQ, 1=Voice C, 2=Lrc & Visuals, 3=Motion & UI
+  val settingsCategoryIndex: Int = 0, // 0=Audio & EQ, 1=Voice, 2=Lyrics, 3=Motion & UI
   val showPolicyModal: Boolean = false,
   val activePolicyDoc: PolicyDocument? = null,
   val showDonationModal: Boolean = false,
@@ -252,6 +252,35 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     upNextIds.mapNotNull { byId[it] ?: ytMap[it] }
   }.flowOn(Dispatchers.Default)
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  private val adjacentQueueTracks: StateFlow<Pair<Track?, Track?>> = combine(
+    tracks,
+    youtubeStreamTracksFlow,
+    playbackState.map { it.queueTrackIds to it.currentTrackId }.distinctUntilChanged()
+  ) { list, ytMap, (queueIds, currentId) ->
+    if (currentId == null || queueIds.size <= 1) return@combine (null to null)
+    val byId = list.associateBy { it.id }
+    val resolvedQueue = queueIds.mapNotNull { byId[it] ?: ytMap[it] }
+    if (resolvedQueue.size <= 1) return@combine (null to null)
+    val idx = resolvedQueue.indexOfFirst { it.id == currentId }
+    if (idx < 0) return@combine (null to null)
+    val prev = resolvedQueue[if (idx - 1 >= 0) idx - 1 else resolvedQueue.lastIndex]
+      .takeIf { it.id != currentId }
+    val next = resolvedQueue[if (idx + 1 < resolvedQueue.size) idx + 1 else 0]
+      .takeIf { it.id != currentId }
+    prev to next
+  }.flowOn(Dispatchers.Default)
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null to null)
+
+  val prevTrackInQueue: StateFlow<Track?> = adjacentQueueTracks
+    .map { it.first }
+    .distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+  val nextTrackInQueue: StateFlow<Track?> = adjacentQueueTracks
+    .map { it.second }
+    .distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
   private val tracksBySignature: StateFlow<Map<String, Track>> = tracks
     .map { list -> list.associateBy { it.signature } }
@@ -1194,13 +1223,13 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
   }
 
-  fun playPrev() {
+  fun playPrev(forceSkip: Boolean = false) {
     val pb = playbackState.value
     if (tracks.value.isEmpty() && pb.currentTrackId == null && pb.queueTrackIds.isEmpty()) {
       showToast("No tracks in queue")
       return
     }
-    playerController.previous()
+    playerController.previous(forceSkip = forceSkip)
   }
 
   fun seekTo(ms: Long) = playerController.seekTo(ms)

@@ -251,7 +251,7 @@ internal object OnlineMusicFallbackResolver {
       { resolveFromJioSaavn(videoId, query, cleanTitle, quality, excludedUrls, probeFn) },
       { resolveFromAudius(videoId, query, cleanTitle, excludedUrls, probeFn) }
     )
-    return raceTasks(tasks, timeoutMs = 3_200L)
+    return raceTasks(tasks, timeoutMs = 4_200L)
   }
 
   internal fun parseJioSaavnSearchStream(
@@ -365,10 +365,11 @@ internal object OnlineMusicFallbackResolver {
     val encoded = URLEncoder.encode(query, "UTF-8")
     val hosts = listOf(
       "https://saavn.dev/api/search/songs?query=$encoded&limit=5",
+      "https://saavn.sumit.co/api/search/songs?query=$encoded&limit=5",
       "https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=$encoded&limit=5"
     )
     for (url in hosts) {
-      val json = getJson(url, timeoutMs = 2_400) ?: continue
+      val json = getJson(url, timeoutMs = 2_800) ?: continue
       val candidate = parseJioSaavnSearchStream(json, videoId, expectedTitle, quality) ?: continue
       if (candidate.url !in excludedUrls && probeFn(candidate)) {
         return candidate

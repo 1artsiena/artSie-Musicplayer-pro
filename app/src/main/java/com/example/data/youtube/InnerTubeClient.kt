@@ -87,7 +87,21 @@ object InnerTubeClient {
       osVersion = "12L",
       deviceMake = "Oculus",
       deviceModel = "Quest 3",
-      requiresProbe = false
+      requiresProbe = true
+    ),
+    PlayerClientProfile(
+      clientName = "ANDROID_MUSIC",
+      clientHeaderId = "21",
+      clientVersion = "7.02.52",
+      userAgent = "com.google.android.apps.youtube.music/7.02.52 (Linux; U; Android 14; Pixel 8) gzip",
+      sendOriginReferer = false,
+      supportsCookieAuth = true,
+      androidSdkVersion = 34,
+      osName = "Android",
+      osVersion = "14",
+      deviceMake = "Google",
+      deviceModel = "Pixel 8",
+      requiresProbe = true
     ),
     PlayerClientProfile(
       clientName = "ANDROID_VR",
@@ -101,7 +115,7 @@ object InnerTubeClient {
       osVersion = "12L",
       deviceMake = "Oculus",
       deviceModel = "Quest 3",
-      requiresProbe = false
+      requiresProbe = true
     ),
     PlayerClientProfile(
       clientName = "TVHTML5",
@@ -111,7 +125,7 @@ object InnerTubeClient {
       sendOriginReferer = true,
       supportsCookieAuth = true,
       needsSignatureTimestamp = true,
-      requiresProbe = false
+      requiresProbe = true
     ),
     PlayerClientProfile(
       clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
@@ -184,6 +198,7 @@ object InnerTubeClient {
   private val inFlightResolves = ConcurrentHashMap<String, CompletableFuture<YouTubeResolvedAudioStream?>>()
   private val homeCache = ConcurrentHashMap<YouTubeMoodCategory, YouTubeHomeFeed>()
   private val lastFailureByVideoId = ConcurrentHashMap<String, String>()
+  private val recentlyFailedUrlsByVideoId = ConcurrentHashMap<String, ConcurrentHashMap<String, Long>>()
   private val configWarmupExecutor = Executors.newSingleThreadExecutor()
   private val tapPrefetchExecutor = Executors.newCachedThreadPool()
   private val configWarmupStarted = AtomicBoolean(false)
@@ -263,6 +278,10 @@ object InnerTubeClient {
   ) {
     invalidateStream(videoId)
     val failedUrl = failedStream?.url
+    if (!failedUrl.isNullOrBlank()) {
+      val map = recentlyFailedUrlsByVideoId.computeIfAbsent(videoId) { ConcurrentHashMap() }
+      map[failedUrl] = System.currentTimeMillis() + 120_000L
+    }
     val failedProfile = failedStream?.sourceProfileKey?.takeIf { it.isNotBlank() }
     if (failedProfile != null && (httpCode == null || httpCode in setOf(401, 403, 404, 410, 429))) {
       penalizeProfile(failedProfile)
@@ -279,6 +298,22 @@ object InnerTubeClient {
         }
       }
     }
+  }
+
+  private fun getActiveFailedUrls(videoId: String): Set<String> {
+    val map = recentlyFailedUrlsByVideoId[videoId] ?: return emptySet()
+    val now = System.currentTimeMillis()
+    val out = HashSet<String>()
+    val iter = map.entries.iterator()
+    while (iter.hasNext()) {
+      val entry = iter.next()
+      if (entry.value > now) {
+        out.add(entry.key)
+      } else {
+        iter.remove()
+      }
+    }
+    return out
   }
 
   internal fun filterBackupCandidatesAfterFailure(
@@ -300,6 +335,7 @@ object InnerTubeClient {
     val cacheKey = "${videoId}_${quality.name}"
     streamCache[cacheKey] = stream
     lastFailureByVideoId.remove(videoId)
+    recentlyFailedUrlsByVideoId.remove(videoId)
   }
 
   fun getLastFailureReason(videoId: String): String? = lastFailureByVideoId[videoId]
@@ -745,9 +781,10 @@ object InnerTubeClient {
     fallbackArtist: String = ""
   ): YouTubeResolvedAudioStream? {
     val cacheKey = "${videoId}_${quality.name}"
+    val effectiveExcludedUrls = excludedUrls + getActiveFailedUrls(videoId)
     val now = System.currentTimeMillis()
     streamCache[cacheKey]?.let { cached ->
-      if (cached.url !in excludedUrls && cached.expiresAtMs > now + 180_000L) {
+      if (cached.url !in effectiveExcludedUrls && cached.expiresAtMs > now + 180_000L) {
         lastFailureByVideoId.remove(videoId)
         return cached
       }
@@ -755,11 +792,11 @@ object InnerTubeClient {
     }
 
     // Zero-latency retry recovery: reuse alternate verified URLs from other profiles/mirrors.
-    if (excludedUrls.isNotEmpty()) {
+    if (effectiveExcludedUrls.isNotEmpty()) {
       val backups = backupCandidatesByKey[cacheKey].orEmpty()
       val remainingBackups = backups.toMutableList()
       for (candidate in backups) {
-        if (candidate.url in excludedUrls || candidate.expiresAtMs <= now + 180_000L) {
+        if (candidate.url in effectiveExcludedUrls || candidate.expiresAtMs <= now + 180_000L) {
           remainingBackups.remove(candidate)
           continue
         }
@@ -790,7 +827,7 @@ object InnerTubeClient {
       }
     }
 
-    if (excludedUrls.isEmpty()) {
+    if (effectiveExcludedUrls.isEmpty()) {
       val existingFuture = inFlightResolves[cacheKey]
       if (existingFuture != null) {
         return runCatching { existingFuture.get(9_000L, TimeUnit.MILLISECONDS) }.getOrNull()
@@ -824,7 +861,7 @@ object InnerTubeClient {
       videoId = videoId,
       quality = quality,
       cacheKey = cacheKey,
-      excludedUrls = excludedUrls,
+      excludedUrls = effectiveExcludedUrls,
       verifyPlayback = verifyPlayback,
       fallbackTitle = fallbackTitle,
       fallbackArtist = fallbackArtist
@@ -860,7 +897,7 @@ object InnerTubeClient {
   ): ProfileAttemptOutcome {
     val startNs = System.nanoTime()
     val pKey = profileKey(profile)
-    if (profile.supportsCookieAuth || profile.needsSignatureTimestamp) {
+    if (cachedVisitorData.isBlank() || profile.supportsCookieAuth || profile.needsSignatureTimestamp) {
       ensureYouTubeConfig(videoId)
     }
     val body = buildPlayerContext(profile).apply {
@@ -869,7 +906,7 @@ object InnerTubeClient {
       put("contentCheckOk", true)
     }
     val res = postJsonWithStatus(
-      url = buildPlayerUrl(profile.supportsCookieAuth),
+      url = buildPlayerUrl(includeWebApiKey = true),
       body = body,
       userAgent = profile.userAgent,
       origin = if (profile.sendOriginReferer) profile.requestOrigin else null,
@@ -1009,103 +1046,87 @@ object InnerTubeClient {
       return winner
     }
 
-    // Tier 1: Parallel fast race across top 3 adaptive-ranked profiles + top fast Piped/Invidious mirrors.
-    val tier1Profiles = rankedProfiles.take(3)
-    val pipedTop = OnlineMusicFallbackResolver.pipedMirrorBases.take(2)
-    val invidiousTop = OnlineMusicFallbackResolver.getHealthyInvidiousHosts().take(1)
-    val tier1Total = tier1Profiles.size + pipedTop.size + invidiousTop.size
-    val tier1Pool = Executors.newFixedThreadPool(tier1Total.coerceAtMost(6))
-    val tier1Winner = AtomicReference<YouTubeResolvedAudioStream?>(null)
-    val tier1Latch = CountDownLatch(tier1Total)
-    try {
-      for (profile in tier1Profiles) {
-        tier1Pool.execute {
-          try {
-            if (tier1Winner.get() == null) {
-              val outcome = attemptPlayerProfile(profile, videoId, quality, excludedUrls, verifyPlayback)
-              if (outcome.backups.isNotEmpty()) collectedBackups.addAll(outcome.backups)
-              val st = outcome.stream
-              if (st != null) {
-                if (!tier1Winner.compareAndSet(null, st)) {
+    val skipTier1FastProfiles = excludedUrls.isNotEmpty()
+    if (!skipTier1FastProfiles) {
+      // Tier 1: Parallel fast race across top 3 adaptive-ranked profiles + top fast Piped/Invidious mirrors.
+      val tier1Profiles = rankedProfiles.take(3)
+      val pipedTop = OnlineMusicFallbackResolver.pipedMirrorBases.take(2)
+      val invidiousTop = OnlineMusicFallbackResolver.getHealthyInvidiousHosts().take(1)
+      val tier1Total = tier1Profiles.size + pipedTop.size + invidiousTop.size
+      val tier1Pool = Executors.newFixedThreadPool(tier1Total.coerceAtMost(6))
+      val tier1Winner = AtomicReference<YouTubeResolvedAudioStream?>(null)
+      val tier1Latch = CountDownLatch(tier1Total)
+      try {
+        for (profile in tier1Profiles) {
+          tier1Pool.execute {
+            try {
+              if (tier1Winner.get() == null) {
+                val outcome = attemptPlayerProfile(profile, videoId, quality, excludedUrls, verifyPlayback)
+                if (outcome.backups.isNotEmpty()) collectedBackups.addAll(outcome.backups)
+                val st = outcome.stream
+                if (st != null) {
+                  if (!tier1Winner.compareAndSet(null, st)) {
+                    collectedBackups.add(st)
+                  }
+                } else if (!outcome.failureReason.isNullOrBlank()) {
+                  failureRef.compareAndSet(null, outcome.failureReason)
+                }
+              }
+            } finally {
+              tier1Latch.countDown()
+            }
+          }
+        }
+        for (host in pipedTop) {
+          tier1Pool.execute {
+            try {
+              if (tier1Winner.get() == null) {
+                val st = OnlineMusicFallbackResolver.resolveFromPipedHost(host, videoId, quality, excludedUrls) {
+                  probeStreamUrl(it).first
+                }
+                if (st != null && !tier1Winner.compareAndSet(null, st)) {
                   collectedBackups.add(st)
                 }
-              } else if (!outcome.failureReason.isNullOrBlank()) {
-                failureRef.compareAndSet(null, outcome.failureReason)
               }
+            } finally {
+              tier1Latch.countDown()
             }
-          } finally {
-            tier1Latch.countDown()
           }
         }
-      }
-      for (host in pipedTop) {
-        tier1Pool.execute {
-          try {
-            if (tier1Winner.get() == null) {
-              val st = OnlineMusicFallbackResolver.resolveFromPipedHost(host, videoId, quality, excludedUrls) {
-                probeStreamUrl(it).first
+        for (host in invidiousTop) {
+          tier1Pool.execute {
+            try {
+              if (tier1Winner.get() == null) {
+                val st = OnlineMusicFallbackResolver.resolveFromInvidiousHost(host, videoId, quality, excludedUrls) {
+                  probeStreamUrl(it).first
+                }
+                if (st != null && !tier1Winner.compareAndSet(null, st)) {
+                  collectedBackups.add(st)
+                }
               }
-              if (st != null && !tier1Winner.compareAndSet(null, st)) {
-                collectedBackups.add(st)
-              }
+            } finally {
+              tier1Latch.countDown()
             }
-          } finally {
-            tier1Latch.countDown()
           }
         }
-      }
-      for (host in invidiousTop) {
-        tier1Pool.execute {
-          try {
-            if (tier1Winner.get() == null) {
-              val st = OnlineMusicFallbackResolver.resolveFromInvidiousHost(host, videoId, quality, excludedUrls) {
-                probeStreamUrl(it).first
-              }
-              if (st != null && !tier1Winner.compareAndSet(null, st)) {
-                collectedBackups.add(st)
-              }
-            }
-          } finally {
-            tier1Latch.countDown()
-          }
+        val tier1Deadline = System.currentTimeMillis() + 3_600L
+        while (tier1Winner.get() == null && tier1Latch.count > 0 && System.currentTimeMillis() < tier1Deadline) {
+          tier1Latch.await(80L, TimeUnit.MILLISECONDS)
         }
+      } finally {
+        tier1Pool.shutdownNow()
       }
-      val tier1Deadline = System.currentTimeMillis() + 3_600L
-      while (tier1Winner.get() == null && tier1Latch.count > 0 && System.currentTimeMillis() < tier1Deadline) {
-        tier1Latch.await(80L, TimeUnit.MILLISECONDS)
-      }
-    } finally {
-      tier1Pool.shutdownNow()
+
+      tier1Winner.get()?.let { return saveWin(it) }
     }
 
-    tier1Winner.get()?.let { return saveWin(it) }
-
-    // Tier 2: Parallel resilient fallback race (remaining InnerTube profiles + mirrors + WebView + alternate song sources)
+    // Tier 2: Parallel resilient fallback race (remaining/all profiles + mirrors + WebView + alternate song sources)
     val hint = YouTubeStreamCache.getTrackHint(videoId)
     val effectiveTitle = fallbackTitle.ifBlank { hint?.title.orEmpty() }
     val effectiveArtist = fallbackArtist.ifBlank { hint?.artist.orEmpty() }
-    val remainingProfiles = rankedProfiles.drop(3)
+    val remainingProfiles = if (skipTier1FastProfiles) rankedProfiles else rankedProfiles.drop(3)
 
     val tier2Tasks = ArrayList<() -> YouTubeResolvedAudioStream?>()
-    for (profile in remainingProfiles) {
-      tier2Tasks.add {
-        val outcome = attemptPlayerProfile(profile, videoId, quality, excludedUrls, verifyPlayback = true)
-        if (outcome.backups.isNotEmpty()) collectedBackups.addAll(outcome.backups)
-        if (outcome.stream == null && !outcome.failureReason.isNullOrBlank()) {
-          failureRef.compareAndSet(null, outcome.failureReason)
-        }
-        outcome.stream
-      }
-    }
-    tier2Tasks.add {
-      OnlineMusicFallbackResolver.resolveViaPublicMirrors(
-        videoId = videoId,
-        quality = quality,
-        excludedUrls = excludedUrls,
-        maxHostsPerType = 4,
-        timeoutMs = 3_800L
-      ) { probeStreamUrl(it).first }?.copy(sourceProfileKey = "MIRROR")
-    }
     appContext?.let { ctx ->
       tier2Tasks.add {
         val (wvStream, wvBotCheck) = YouTubeWebViewExtractor.extractStreamBlocking(
@@ -1126,15 +1147,6 @@ object InnerTubeClient {
     }
     if (effectiveTitle.isNotBlank()) {
       tier2Tasks.add {
-        resolveAlternateYouTubeSongStream(
-          originalVideoId = videoId,
-          title = effectiveTitle,
-          artist = effectiveArtist,
-          quality = quality,
-          excludedUrls = excludedUrls
-        )
-      }
-      tier2Tasks.add {
         OnlineMusicFallbackResolver.resolveOpenSongFallback(
           videoId = videoId,
           title = effectiveTitle,
@@ -1143,9 +1155,37 @@ object InnerTubeClient {
           excludedUrls = excludedUrls
         ) { probeStreamUrl(it).first }?.copy(sourceProfileKey = "OPEN_FALLBACK")
       }
+      tier2Tasks.add {
+        resolveAlternateYouTubeSongStream(
+          originalVideoId = videoId,
+          title = effectiveTitle,
+          artist = effectiveArtist,
+          quality = quality,
+          excludedUrls = excludedUrls
+        )
+      }
+    }
+    tier2Tasks.add {
+      OnlineMusicFallbackResolver.resolveViaPublicMirrors(
+        videoId = videoId,
+        quality = quality,
+        excludedUrls = excludedUrls,
+        maxHostsPerType = 4,
+        timeoutMs = 3_800L
+      ) { probeStreamUrl(it).first }?.copy(sourceProfileKey = "MIRROR")
+    }
+    for (profile in remainingProfiles) {
+      tier2Tasks.add {
+        val outcome = attemptPlayerProfile(profile, videoId, quality, excludedUrls, verifyPlayback = true)
+        if (outcome.backups.isNotEmpty()) collectedBackups.addAll(outcome.backups)
+        if (outcome.stream == null && !outcome.failureReason.isNullOrBlank()) {
+          failureRef.compareAndSet(null, outcome.failureReason)
+        }
+        outcome.stream
+      }
     }
 
-    val tier2Pool = Executors.newFixedThreadPool(tier2Tasks.size.coerceAtMost(6))
+    val tier2Pool = Executors.newFixedThreadPool(tier2Tasks.size.coerceAtMost(10))
     val tier2Winner = AtomicReference<YouTubeResolvedAudioStream?>(null)
     val tier2Latch = CountDownLatch(tier2Tasks.size)
     try {
@@ -1165,7 +1205,7 @@ object InnerTubeClient {
       }
       val tier2Deadline = System.currentTimeMillis() + 7_200L
       while (tier2Winner.get() == null && tier2Latch.count > 0 && System.currentTimeMillis() < tier2Deadline) {
-        tier2Latch.await(100L, TimeUnit.MILLISECONDS)
+        tier2Latch.await(90L, TimeUnit.MILLISECONDS)
       }
     } finally {
       tier2Pool.shutdownNow()
@@ -1317,11 +1357,20 @@ object InnerTubeClient {
   }
 
   private fun probeStreamUrl(stream: YouTubeResolvedAudioStream): Pair<Boolean, Int> {
+    // Probe with ExoPlayer's exact un-ranged open pattern first so googlevideo 403s are caught immediately.
+    val unRanged = probeSingleAttempt(
+      url = stream.url,
+      userAgent = stream.userAgent,
+      headers = stream.headers,
+      rangeHeader = null
+    )
+    if (unRanged.first) return unRanged
+    if (unRanged.second in setOf(401, 403, 404, 410)) return unRanged
     return probeSingleAttempt(
       url = stream.url,
       userAgent = stream.userAgent,
       headers = stream.headers,
-      rangeHeader = "bytes=0-1023"
+      rangeHeader = "bytes=0-4095"
     )
   }
 
@@ -1335,8 +1384,8 @@ object InnerTubeClient {
     return try {
       conn = (URL(url).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
-        connectTimeout = 1_800
-        readTimeout = 2_000
+        connectTimeout = 2_000
+        readTimeout = 2_400
         instanceFollowRedirects = true
         setRequestProperty("User-Agent", userAgent)
         for ((k, v) in headers) {
@@ -1351,7 +1400,7 @@ object InnerTubeClient {
       if (code !in 200..299 || contentType.startsWith("text/html")) {
         return false to code
       }
-      val buf = ByteArray(1024)
+      val buf = ByteArray(2048)
       val read = conn.inputStream.use { input -> input.read(buf) }
       if (read <= 0) {
         return false to code
@@ -1430,7 +1479,7 @@ object InnerTubeClient {
               put("userAgent", profile.userAgent)
               put("hl", hl)
               put("gl", gl)
-              if (profile.supportsCookieAuth && vd.isNotBlank()) put("visitorData", vd)
+              if (vd.isNotBlank()) put("visitorData", vd)
               profile.androidSdkVersion?.let { put("androidSdkVersion", it) }
               profile.osName?.let { put("osName", it) }
               profile.osVersion?.let { put("osVersion", it) }
@@ -1510,11 +1559,11 @@ object InnerTubeClient {
         setRequestProperty("X-YouTube-Client-Name", clientHeaderId)
         setRequestProperty("X-YouTube-Client-Version", clientVersion)
         val vd = cachedVisitorData
-        if (useCookieAuth && vd.isNotBlank()) {
+        if (vd.isNotBlank()) {
           setRequestProperty("X-Goog-Visitor-Id", vd)
         }
         val apiKey = cachedApiKey
-        if (useCookieAuth && apiKey.isNotBlank()) {
+        if (apiKey.isNotBlank()) {
           setRequestProperty("X-Goog-Api-Key", apiKey)
         }
         if (origin != null) {

@@ -317,7 +317,7 @@ fun SplashScreenOverlay(
         Spacer(modifier = Modifier.height(6.dp))
 
         Text(
-          text = "Hi-Res Audio • Karaoke • Glass Visualizer",
+          text = "Hi-Res Audio • Karaoke • Vinyl Stage",
           fontSize = 12.sp,
           fontWeight = FontWeight.Medium,
           color = Color.White.copy(alpha = 0.68f),

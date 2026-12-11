@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -105,6 +106,19 @@ object LocalBitmapCache {
 
   fun get(key: String): ImageBitmap? = cache.get(key)
 
+  fun findAnyForSourcePrefix(sourcePrefix: String): ImageBitmap? {
+    val snap = cache.snapshot()
+    var best: ImageBitmap? = null
+    for ((k, bmp) in snap) {
+      if (k.startsWith("$sourcePrefix|")) {
+        if (best == null || bmp.width > best.width) {
+          best = bmp
+        }
+      }
+    }
+    return best
+  }
+
   fun put(key: String, bitmap: ImageBitmap) {
     missingThumbCache.remove(key)
     cache.put(key, bitmap)
@@ -145,6 +159,7 @@ fun LocalAsyncImage(
   targetSizePx: Int = 640,
   allowRgb565: Boolean = true,
   crossfade: Boolean = false,
+  cacheOnly: Boolean = false,
   @DrawableRes fallbackResId: Int? = null
 ) {
   val context = LocalContext.current
@@ -164,19 +179,26 @@ fun LocalAsyncImage(
   val cacheKey = remember(model, targetSizePx, allowRgb565) {
     fastUiImageCacheKey(model, targetSizePx, allowRgb565)
   }
-  val cachedImmediate = remember(cacheKey) { LocalBitmapCache.get(cacheKey) }
-  val knownMissing = remember(cacheKey) { LocalBitmapCache.isKnownMissing(cacheKey) }
+  val sourcePrefix = remember(cacheKey) { cacheKey.substringBefore("|px=") }
+  val cachedImmediate = remember(cacheKey, sourcePrefix) {
+    LocalBitmapCache.get(cacheKey) ?: LocalBitmapCache.findAnyForSourcePrefix(sourcePrefix)
+  }
+  val knownMissing = remember(cacheKey) {
+    model is File && LocalBitmapCache.isKnownMissing(cacheKey)
+  }
 
   val decodedState by produceState<Pair<ImageBitmap?, Boolean>>(
-    initialValue = (cachedImmediate to knownMissing),
-    key1 = cacheKey
+    initialValue = (cachedImmediate to false),
+    key1 = cacheKey,
+    key2 = cacheOnly
   ) {
-    if (cachedImmediate != null) {
-      value = cachedImmediate to false
+    val exactImmediate = LocalBitmapCache.get(cacheKey)
+    if (exactImmediate != null) {
+      value = exactImmediate to false
       return@produceState
     }
-    if (LocalBitmapCache.isKnownMissing(cacheKey)) {
-      value = null to true
+    if (model is File && LocalBitmapCache.isKnownMissing(cacheKey)) {
+      value = null to false
       return@produceState
     }
     val bmp = withContext(localImageDecodeDispatcher) {
@@ -190,13 +212,16 @@ fun LocalAsyncImage(
         context = context,
         source = model,
         targetPx = targetSizePx,
-        allowRgb565 = allowRgb565
+        allowRgb565 = allowRgb565,
+        allowNetworkFetch = !cacheOnly
       )?.also { decoded ->
         LocalBitmapCache.put(cacheKey, decoded)
         if (exactKey != cacheKey) LocalBitmapCache.put(exactKey, decoded)
       } ?: run {
-        LocalBitmapCache.markMissing(cacheKey)
-        null
+        if (model is File && !model.exists()) {
+          LocalBitmapCache.markMissing(cacheKey)
+        }
+        LocalBitmapCache.findAnyForSourcePrefix(sourcePrefix)
       }
     }
     value = bmp to (bmp != null)
@@ -261,13 +286,14 @@ private fun decodeSampledImageBitmap(
   context: Context,
   source: Any,
   targetPx: Int,
-  allowRgb565: Boolean
+  allowRgb565: Boolean,
+  allowNetworkFetch: Boolean = true
 ): ImageBitmap? = decodeSampledAndroidBitmap(
   context = context,
   source = source,
   targetPx = targetPx,
   allowRgb565 = allowRgb565,
-  allowNetworkFetch = true
+  allowNetworkFetch = allowNetworkFetch
 )?.asImageBitmap()
 
 private fun decodeSampledAndroidBitmap(
@@ -382,10 +408,11 @@ private fun decodeMediaStoreThumbnailBitmap(
   val mediaId = parts.getOrNull(0)?.toLongOrNull() ?: return null
   val albumId = parts.getOrNull(1)?.toLongOrNull() ?: 0L
   val clampedPx = targetPx.coerceIn(36, 512)
+  val audioUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId)
 
-  return runCatching {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      val audioUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId)
+  // Step 1: Android Q+ MediaStore content thumbnail
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    val qThumb = runCatching {
       var bmp = context.contentResolver.loadThumbnail(audioUri, Size(clampedPx, clampedPx), null)
       if (allowRgb565 && bmp.config != Bitmap.Config.RGB_565) {
         val converted = bmp.copy(Bitmap.Config.RGB_565, false)
@@ -395,7 +422,13 @@ private fun decodeMediaStoreThumbnailBitmap(
         }
       }
       bmp
-    } else if (albumId > 0L) {
+    }.getOrNull()
+    if (qThumb != null) return qThumb
+  }
+
+  // Step 2: Legacy/OEM albumart URI fallback (works on devices where loadThumbnail throws on large sizes)
+  if (albumId > 0L) {
+    val albumArtBmp = runCatching {
       val artUri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
       val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
       context.contentResolver.openInputStream(artUri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
@@ -407,8 +440,27 @@ private fun decodeMediaStoreThumbnailBitmap(
       context.contentResolver.openInputStream(artUri)?.use {
         BitmapFactory.decodeStream(it, null, decodeOpts)
       }
-    } else {
-      null
+    }.getOrNull()
+    if (albumArtBmp != null) return albumArtBmp
+  }
+
+  // Step 3: Direct ID3 / container embeddedPicture via MediaMetadataRetriever
+  return runCatching {
+    val retriever = MediaMetadataRetriever()
+    try {
+      retriever.setDataSource(context, audioUri)
+      val picBytes = retriever.embeddedPicture
+      if (picBytes == null || picBytes.isEmpty()) return@runCatching null
+      val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeByteArray(picBytes, 0, picBytes.size, boundsOpts)
+      if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return@runCatching null
+      val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = calculatePowerOfTwoSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, clampedPx)
+        inPreferredConfig = if (allowRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+      }
+      BitmapFactory.decodeByteArray(picBytes, 0, picBytes.size, decodeOpts)
+    } finally {
+      runCatching { retriever.release() }
     }
   }.getOrNull()
 }

@@ -30,7 +30,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,18 +38,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -154,14 +159,14 @@ import com.example.model.ThemeConfig
 import com.example.model.Track
 import com.example.player.PlaybackUiState
 import com.example.player.SpectrumFrame
-import com.example.ui.components.AudioVisualizerCanvas
 import com.example.ui.components.BackgroundVideoPlayer
 import com.example.ui.components.CoverArtImage
 import com.example.ui.components.LocalAsyncImage
 import com.example.ui.components.LocalSharedArtworkTransition
+import com.example.ui.components.NowPlayingKaraokeRibbon
+import com.example.ui.components.VinylTurntableStage
 import com.example.ui.components.computePagerTabSelectionWeight
 import com.example.ui.components.drawPagerSlidingPill
-import com.example.ui.components.formatMillis
 import com.example.ui.components.interactiveTap
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.ArtworkAmbientPalette
@@ -183,6 +188,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -190,6 +197,8 @@ import kotlin.math.sin
 @Composable
 fun FullScreenPlayerSheet(
   track: Track?,
+  prevTrack: Track? = null,
+  nextTrack: Track? = null,
   allTracks: List<Track>,
   upNextTracks: List<Track>,
   playbackState: PlaybackUiState,
@@ -212,6 +221,7 @@ fun FullScreenPlayerSheet(
   onOpenSleepTimer: () -> Unit,
   onTogglePlayPause: () -> Unit,
   onPrev: () -> Unit,
+  onSwipePrev: () -> Unit = onPrev,
   onNext: () -> Unit,
   onSeekBy: (Long) -> Unit,
   onSeekTo: (Long) -> Unit,
@@ -262,9 +272,6 @@ fun FullScreenPlayerSheet(
 
   var showMoreMenu by remember { mutableStateOf(false) }
   var landscapePlayerControlsHidden by remember { mutableStateOf(true) }
-  var canvasOriginInRoot by remember { mutableStateOf(Offset.Zero) }
-  var discCenterInRoot by remember { mutableStateOf<Offset?>(null) }
-  var discRadiusPx by remember { mutableFloatStateOf(0f) }
   var kineticSpotCenterInRoot by remember { mutableStateOf<Offset?>(null) }
   var kineticLyricsSizePx by remember { mutableStateOf(IntSize.Zero) }
   var veilOriginInRoot by remember { mutableStateOf(Offset.Zero) }
@@ -306,15 +313,16 @@ fun FullScreenPlayerSheet(
     }
   }
 
-  // Respect background image (with bundled default wallpaper fallback) / video BGV settings
+  // Always show local/cached artwork on the vinyl immediately; defer uncached remote artwork fetches until audio starts
   val isRemoteCoverArt = track?.artworkPath?.let {
     it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
   } == true
-  val canLoadTrackArtwork = playbackState.hasAudioStarted ||
-    playbackState.isPlaying ||
-    playbackState.currentPositionMs > 0L ||
-    (!playbackState.isBuffering && !isRemoteCoverArt)
-  val effectiveArtworkPath = if (canLoadTrackArtwork) track?.artworkPath else null
+  val deferUncachedRemoteArtwork = isRemoteCoverArt &&
+    playbackState.isBuffering &&
+    !playbackState.hasAudioStarted &&
+    !playbackState.isPlaying &&
+    playbackState.currentPositionMs == 0L
+  val effectiveArtworkPath = track?.artworkPath
 
   val backdropSuppressed = (isSplitPane || isLandscape) && !themeConfig.showBgInLandscape
   val bgImageModel by produceState<Any?>(
@@ -323,16 +331,23 @@ fun FullScreenPlayerSheet(
     themeConfig.customBgVideoPath,
     themeConfig.useCoverBg,
     backdropSuppressed,
-    effectiveArtworkPath
+    effectiveArtworkPath,
+    deferUncachedRemoteArtwork
   ) {
     value = if (backdropSuppressed) {
       null
     } else {
       withContext(Dispatchers.IO) {
-        val artPath = effectiveArtworkPath
+        val artPath = if (deferUncachedRemoteArtwork) null else effectiveArtworkPath
         when {
           themeConfig.useCoverBg && !artPath.isNullOrBlank() ->
-            if (artPath.startsWith("http://", ignoreCase = true) || artPath.startsWith("https://", ignoreCase = true)) {
+            if (artPath.startsWith("http://", ignoreCase = true) ||
+              artPath.startsWith("https://", ignoreCase = true) ||
+              artPath.startsWith("msthumb://", ignoreCase = true) ||
+              artPath.startsWith("content://", ignoreCase = true) ||
+              artPath.startsWith("file://", ignoreCase = true) ||
+              artPath.startsWith("android.resource://", ignoreCase = true)
+            ) {
               artPath
             } else {
               File(artPath).takeIf { it.exists() } ?: R.drawable.default_bg_wallpaper
@@ -368,7 +383,10 @@ fun FullScreenPlayerSheet(
 
   val lyricsClockSecState = rememberSmoothPlaybackSecState(
     positionMsProvider = positionMsProvider,
-    isPlaying = playbackState.isPlaying && activeTab == PlayerSheetTab.LYRICS,
+    isPlaying = playbackState.isPlaying && (
+      activeTab == PlayerSheetTab.LYRICS ||
+        (activeTab == PlayerSheetTab.NOW_PLAYING && lyrics.isNotEmpty())
+      ),
     playbackSpeed = playbackState.playbackSpeed
   )
   val isKineticSpotlightActive = activeTab == PlayerSheetTab.LYRICS &&
@@ -387,16 +405,6 @@ fun FullScreenPlayerSheet(
       kineticLyricsSizePx = IntSize.Zero
     }
   }
-
-  val visualizerAlpha by animateFloatAsState(
-    targetValue = when {
-      isKineticSpotlightActive -> 0.18f
-      activeTab == PlayerSheetTab.NOW_PLAYING -> 1f
-      else -> 0.34f
-    },
-    animationSpec = tween(260),
-    label = "visualizerAlpha"
-  )
 
   val ambientPalette = rememberNowPlayingAmbientPalette(
     artworkPath = effectiveArtworkPath ?: track?.artworkPath,
@@ -544,303 +552,714 @@ fun FullScreenPlayerSheet(
       )
     }
 
-    // Real-time Audio Visualizer Backdrop
-    AudioVisualizerCanvas(
-      settings = settings.visualizer,
-      isPlaying = playbackState.isPlaying,
-      isLyricsMode = activeTab != PlayerSheetTab.NOW_PLAYING,
-      discCenterOffset = discCenterInRoot?.let { it - canvasOriginInRoot },
-      discRadiusPx = discRadiusPx,
-      spectrumProvider = spectrumProvider,
-      modifier = Modifier
-        .fillMaxSize()
-        .alpha(visualizerAlpha * backdropRevealAlpha)
-        .onGloballyPositioned { coords ->
-          val origin = coords.positionInRoot()
-          if (abs(origin.x - canvasOriginInRoot.x) > 0.5f || abs(origin.y - canvasOriginInRoot.y) > 0.5f) {
-            canvasOriginInRoot = origin
-          }
-        }
-    )
-
     val cutoutSides = if (isSplitPane) WindowInsetsSides.End else WindowInsetsSides.Horizontal
-    BoxWithConstraints(
-      modifier = Modifier
-        .fillMaxSize()
-        .statusBarsPadding()
-        .navigationBarsPadding()
-        .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
-    ) {
+    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
       val landscapeMode = isLandscape || maxWidth > maxHeight
-      val isCompactHeight = maxHeight < 560.dp || isSplitPane && maxHeight < 640.dp
+      val isCompactHeight = maxHeight < 560.dp || (isSplitPane && maxHeight < 640.dp)
+      val isPortraitRechord = !landscapeMode && !isSplitPane
+      val sidePadDp = if (isCompactHeight) 14.dp else 18.dp
+      var topBarHeightPx by remember { mutableIntStateOf(0) }
+      val topBarHeightDp = with(density) { topBarHeightPx.toDp() }
 
       LaunchedEffect(landscapeMode) {
         landscapePlayerControlsHidden = landscapeMode
       }
 
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .padding(
-            start = if (isCompactHeight) 14.dp else 18.dp,
-            end = if (isCompactHeight) 14.dp else 18.dp,
-            top = if (landscapeMode) 0.dp else if (isCompactHeight) 4.dp else 8.dp,
-            bottom = if (isCompactHeight) 4.dp else 8.dp
-          ),
-        verticalArrangement = Arrangement.SpaceBetween
-      ) {
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-              alpha = topBarRevealProgress
-              translationY = -(1f - topBarRevealProgress) * 24.dp.toPx()
-            }
-        ) {
-          FullScreenTopBar(
-            track = track,
-            activeTab = activeTab,
-            isSplitPane = isSplitPane,
-            isLandscape = landscapeMode,
-            compact = isCompactHeight,
-            activeSource = playbackState.activeSource,
-            hasMidiAttachment = playbackState.hasMidiAttachment,
-            attachedMidiName = playbackState.attachedMidiName,
-            bitPerfectStatus = bitPerfectStatus,
-            voiceState = voiceState,
-            onMicTap = onMicTap,
-            onSwitchSource = onSwitchPlaybackSource,
-            showMoreMenu = showMoreMenu,
-            onShowMoreMenuChange = { showMoreMenu = it },
-            onClose = onClose,
-            onOpenSleepTimer = onOpenSleepTimer,
-            onEditTrack = onEditTrack,
-            onEditLyrics = onEditLyrics,
-            onOpenLyricsProvider = onOpenLyricsProvider,
-            onImportLrc = onImportLrc,
-            onAddToPlaylist = onAddToPlaylist,
-            onOpenSettings = onOpenSettings,
-            onOpenAudioSettings = onOpenAudioSettings
-          )
-        }
-
-        // Infinite-swiping Stage Pager: Now playing <-> Lyrics <-> Shuffle
-        Box(
-          modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth()
-            .padding(
-              top = if (landscapeMode) 0.dp else if (isCompactHeight) 2.dp else 6.dp,
-              bottom = if (isCompactHeight) 2.dp else 6.dp
-            )
-        ) {
-          HorizontalPager(
-            state = playerPagerState,
-            beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize()
-          ) { virtualPage ->
-            val pageTab = tabs[((virtualPage % tabCount) + tabCount) % tabCount]
-
+      if (isPortraitRechord) {
+        Box(modifier = Modifier.fillMaxSize()) {
+          Column(modifier = Modifier.fillMaxSize()) {
+            // Full-bleed stage starting at y = 0 (behind the status bar)
             Box(
               modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
+            ) {
+              HorizontalPager(
+                state = playerPagerState,
+                beyondViewportPageCount = 1,
+                userScrollEnabled = activeTab != PlayerSheetTab.NOW_PLAYING,
+                modifier = Modifier.fillMaxSize()
+              ) { virtualPage ->
+                val pageTab = tabs[((virtualPage % tabCount) + tabCount) % tabCount]
+
+                Box(
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                      val pageOffset = (playerPagerState.currentPage - virtualPage) + playerPagerState.currentPageOffsetFraction
+                      val absOff = abs(pageOffset).coerceIn(0f, 1f)
+                      alpha = (1f - absOff * 0.35f).coerceIn(0f, 1f)
+                    }
+                ) {
+                  when (pageTab) {
+                    PlayerSheetTab.NOW_PLAYING -> {
+                      val isTargetPage = playerPagerState.currentPage == virtualPage
+                      val handoffLabelAlpha = when {
+                        !sharedTransitionActive -> vinylRevealProgress
+                        !isTargetPage -> 1f
+                        expandP >= 0.992f -> 1f
+                        expandP <= 0.90f -> 0f
+                        else -> ((expandP - 0.90f) / 0.092f).coerceIn(0f, 1f)
+                      }
+                      VinylTurntableStage(
+                        track = track,
+                        prevTrack = prevTrack,
+                        nextTrack = nextTrack ?: upNextTracks.firstOrNull(),
+                        durationMs = playbackState.durationMs.takeIf { it > 0L } ?: track?.durationMs ?: 0L,
+                        positionMsProvider = positionMsProvider,
+                        hasAudioStarted = playbackState.hasAudioStarted,
+                        canLoadArtwork = true,
+                        artworkCacheOnly = deferUncachedRemoteArtwork,
+                        isPlaying = playbackState.isPlaying,
+                        bassEnergyProvider = { spectrumProvider().bassEnergy },
+                        isCompactHeight = isCompactHeight,
+                        fullBleedPortrait = true,
+                        statusBarTopDp = statusBarTopDp,
+                        settings = settings,
+                        ambientPalette = ambientPalette,
+                        platterRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
+                        centerLabelAlpha = handoffLabelAlpha,
+                        reportSharedLabelBounds = isTargetPage,
+                        isStageVisible = isTargetPage,
+                        onSwipeNext = onNext,
+                        onSwipePrev = onSwipePrev
+                      )
+                    }
+
+                    PlayerSheetTab.LYRICS -> {
+                      Box(
+                        modifier = Modifier
+                          .fillMaxSize()
+                          .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
+                          .padding(
+                            top = statusBarTopDp + topBarHeightDp + if (isCompactHeight) 6.dp else 10.dp,
+                            start = sidePadDp,
+                            end = sidePadDp,
+                            bottom = if (isCompactHeight) 2.dp else 6.dp
+                          ),
+                        contentAlignment = Alignment.Center
+                      ) {
+                        KaraokeLyricsStage(
+                          lyrics = lyrics,
+                          curSecState = lyricsClockSecState,
+                          activeSource = playbackState.activeSource,
+                          hasMidiAttachment = playbackState.hasMidiAttachment,
+                          attachedMidiName = playbackState.attachedMidiName,
+                          showSourceToggle = true,
+                          isLandscape = false,
+                          isSplitPane = false,
+                          settings = settings,
+                          precomputedKineticBeats = kineticBeats,
+                          onKineticBoundsPositioned = { centerInRoot, sizePx ->
+                            if (playerPagerState.currentPage == virtualPage) {
+                              val prevC = kineticSpotCenterInRoot
+                              if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
+                                kineticSpotCenterInRoot = centerInRoot
+                              }
+                              if (sizePx != kineticLyricsSizePx) {
+                                kineticLyricsSizePx = sizePx
+                              }
+                            }
+                          },
+                          onSwitchSource = onSwitchPlaybackSource,
+                          onSeekToMs = onSeekTo,
+                          lyricsMeta = lyricsMeta,
+                          onOpenLyricsProvider = onOpenLyricsProvider
+                        )
+                      }
+                    }
+
+                    PlayerSheetTab.SHUFFLE -> {
+                      Box(
+                        modifier = Modifier
+                          .fillMaxSize()
+                          .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
+                          .padding(
+                            top = statusBarTopDp + topBarHeightDp + if (isCompactHeight) 6.dp else 10.dp,
+                            start = sidePadDp,
+                            end = sidePadDp,
+                            bottom = if (isCompactHeight) 2.dp else 6.dp
+                          ),
+                        contentAlignment = Alignment.Center
+                      ) {
+                        NowPlayingShuffleTabContent(
+                          allTracks = allTracks,
+                          upNextTracks = upNextTracks,
+                          shuffleEnabled = playbackState.shuffleEnabled,
+                          favoriteCount = favoriteCount,
+                          compact = isCompactHeight,
+                          onToggleShuffle = onToggleShuffle,
+                          onShuffleAll = onShuffleAll,
+                          onShuffleFavorites = onShuffleFavorites,
+                          onReshuffleUpNext = onReshuffleUpNext,
+                          onAddRandomToQueue = onAddRandomToQueue,
+                          onSaveQueueAsPlaylist = onSaveQueueAsPlaylist,
+                          onClearUpNext = onClearUpNext,
+                          onSkipToTrack = onSkipToQueueTrack,
+                          onPlayTrackNext = onPlayTrackNextInQueue,
+                          onReorderQueue = onReorderUpNextQueue,
+                          onRemoveFromQueue = onRemoveFromQueue,
+                          onPickAudioFiles = onPickAudioFiles
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+
+              // Bottom-left voice mic button above controls
+              Box(
+                modifier = Modifier
+                  .align(Alignment.BottomCenter)
+                  .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
+                  .padding(horizontal = sidePadDp)
+                  .widthIn(max = 500.dp)
+                  .fillMaxWidth()
+                  .padding(bottom = if (isCompactHeight) 4.dp else 8.dp)
+                  .graphicsLayer {
+                    alpha = controlsRevealProgress
+                    translationY = (1f - controlsRevealProgress) * 20.dp.toPx()
+                  },
+                contentAlignment = Alignment.BottomStart
+              ) {
+                val isVoiceActive = voiceState.mode == VoiceListeningMode.ONE_SHOT
+                IconButton(
+                  onClick = onMicTap,
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(if (isCompactHeight) 36.dp else 42.dp)
+                    .clip(CircleShape)
+                    .background(if (isVoiceActive) palette.accent else Color.White.copy(alpha = 0.14f))
+                    .then(
+                      if (isVoiceActive) Modifier.border(1.5.dp, Color.White, CircleShape) else Modifier
+                    )
+                    .testTag("fs_voice_mic_button")
+                ) {
+                  Icon(
+                    imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
+                    contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (isCompactHeight) 18.dp else 20.dp)
+                  )
+                }
+              }
+
+              // Bottom-right More menu on Now Playing (keeping top-right tonearm unobstructed)
+              if (activeTab == PlayerSheetTab.NOW_PLAYING) {
+                Box(
+                  modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
+                    .padding(end = sidePadDp, bottom = if (isCompactHeight) 4.dp else 8.dp)
+                    .graphicsLayer {
+                      alpha = controlsRevealProgress
+                      translationY = (1f - controlsRevealProgress) * 20.dp.toPx()
+                    },
+                  contentAlignment = Alignment.BottomEnd
+                ) {
+                  FullScreenMoreMenuButton(
+                    track = track,
+                    compact = isCompactHeight,
+                    showMoreMenu = showMoreMenu,
+                    onShowMoreMenuChange = { showMoreMenu = it },
+                    onEditTrack = onEditTrack,
+                    onEditLyrics = onEditLyrics,
+                    onOpenLyricsProvider = onOpenLyricsProvider,
+                    onImportLrc = onImportLrc,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onOpenSleepTimer = onOpenSleepTimer,
+                    onOpenSettings = onOpenSettings
+                  )
+                }
+              }
+            }
+
+            // Bottom metadata, volume slider, and transport controls
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
+                .padding(
+                  start = sidePadDp,
+                  end = sidePadDp,
+                  bottom = if (isCompactHeight) 4.dp else 8.dp
+                )
                 .graphicsLayer {
-                  val pageOffset = (playerPagerState.currentPage - virtualPage) + playerPagerState.currentPageOffsetFraction
-                  val absOff = abs(pageOffset).coerceIn(0f, 1f)
-                  alpha = (1f - absOff * 0.35f).coerceIn(0f, 1f)
+                  alpha = controlsRevealProgress
+                  translationY = (1f - controlsRevealProgress) * 34.dp.toPx()
                 },
               contentAlignment = Alignment.Center
             ) {
-              when (pageTab) {
-                PlayerSheetTab.NOW_PLAYING -> {
-                  val isTargetPage = playerPagerState.currentPage == virtualPage
-                  val handoffLabelAlpha = when {
-                    isSplitPane || !sharedTransitionActive -> vinylRevealProgress
-                    !isTargetPage -> 1f
-                    expandP >= 0.992f -> 1f
-                    expandP <= 0.90f -> 0f
-                    else -> ((expandP - 0.90f) / 0.092f).coerceIn(0f, 1f)
-                  }
-                  DiscCoverStage(
-                    track = track,
-                    canLoadArtwork = canLoadTrackArtwork,
-                    isPlaying = playbackState.isPlaying,
-                    bassEnergyProvider = { spectrumProvider().bassEnergy },
-                    isCompactHeight = isCompactHeight,
-                    settings = settings,
-                    ambientPalette = ambientPalette,
-                    platterRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
-                    centerLabelAlpha = handoffLabelAlpha,
-                    reportSharedLabelBounds = isTargetPage && !isSplitPane,
-                    onPositioned = { centerInRoot, radius ->
-                      if (playerPagerState.currentPage == virtualPage) {
-                        val prevC = discCenterInRoot
-                        if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
-                          discCenterInRoot = centerInRoot
-                        }
-                        if (abs(radius - discRadiusPx) > 0.5f) {
-                          discRadiusPx = radius
-                        }
-                      }
+              CompactPlayerControlsDeck(
+                track = track,
+                playbackState = playbackState,
+                lyrics = lyrics,
+                lyricsClockSecState = lyricsClockSecState,
+                lyricsMeta = lyricsMeta,
+                lyricsSettings = settings.lyrics,
+                bassEnergyProvider = { spectrumProvider().bassEnergy },
+                isFavorite = isFavorite,
+                activeTab = activeTab,
+                playerPagerState = playerPagerState,
+                compact = isCompactHeight,
+                isLandscape = false,
+                playerControlsHidden = false,
+                isVolumeLocked = bitPerfectStatus.isBitPerfectActive && playbackState.activeSource == PlaybackSource.AUDIO,
+                onAddToPlaylist = onAddToPlaylist,
+                onToggleFavorite = onToggleFavorite,
+                onSetVolume = onSetVolume,
+                onLockedVolumeAttempt = onLockedVolumeAttempt,
+                onSeekBy = onSeekBy,
+                onTogglePlayPause = onTogglePlayPause,
+                onPrev = onPrev,
+                onNext = onNext,
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeat = onCycleRepeat,
+                onSelectTab = { tab ->
+                  if (tab == activeTab) {
+                    val currTargetMod = ((playerPagerState.targetPage % tabCount) + tabCount) % tabCount
+                    val wantedMod = tabs.indexOf(tab).coerceAtLeast(0)
+                    if (currTargetMod != wantedMod) {
+                      scope.launch { playerPagerState.animateScrollToPage(shortestTargetPage(tab)) }
                     }
-                  )
-                }
-
-                PlayerSheetTab.LYRICS -> {
-                  KaraokeLyricsStage(
-                    lyrics = lyrics,
-                    curSecState = lyricsClockSecState,
-                    activeSource = playbackState.activeSource,
-                    hasMidiAttachment = playbackState.hasMidiAttachment,
-                    attachedMidiName = playbackState.attachedMidiName,
-                    showSourceToggle = !landscapeMode,
-                    isLandscape = landscapeMode,
-                    isSplitPane = isSplitPane,
-                    settings = settings,
-                    precomputedKineticBeats = kineticBeats,
-                    onKineticBoundsPositioned = { centerInRoot, sizePx ->
-                      if (playerPagerState.currentPage == virtualPage) {
-                        val prevC = kineticSpotCenterInRoot
-                        if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
-                          kineticSpotCenterInRoot = centerInRoot
-                        }
-                        if (sizePx != kineticLyricsSizePx) {
-                          kineticLyricsSizePx = sizePx
-                        }
-                      }
-                    },
-                    onSwitchSource = onSwitchPlaybackSource,
-                    onSeekToMs = onSeekTo,
-                    lyricsMeta = lyricsMeta,
-                    onOpenLyricsProvider = onOpenLyricsProvider
-                  )
-                }
-
-                PlayerSheetTab.SHUFFLE -> {
-                  NowPlayingShuffleTabContent(
-                    allTracks = allTracks,
-                    upNextTracks = upNextTracks,
-                    shuffleEnabled = playbackState.shuffleEnabled,
-                    favoriteCount = favoriteCount,
-                    compact = isCompactHeight,
-                    onToggleShuffle = onToggleShuffle,
-                    onShuffleAll = onShuffleAll,
-                    onShuffleFavorites = onShuffleFavorites,
-                    onReshuffleUpNext = onReshuffleUpNext,
-                    onAddRandomToQueue = onAddRandomToQueue,
-                    onSaveQueueAsPlaylist = onSaveQueueAsPlaylist,
-                    onClearUpNext = onClearUpNext,
-                    onSkipToTrack = onSkipToQueueTrack,
-                    onPlayTrackNext = onPlayTrackNextInQueue,
-                    onReorderQueue = onReorderUpNextQueue,
-                    onRemoveFromQueue = onRemoveFromQueue,
-                    onPickAudioFiles = onPickAudioFiles
-                  )
-                }
-              }
-            }
-          }
-
-          if (!landscapeMode) {
-            Box(
-              modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .widthIn(max = 500.dp)
-                .fillMaxWidth()
-                .padding(bottom = if (isCompactHeight) 2.dp else 4.dp)
-                .graphicsLayer {
-                  alpha = controlsRevealProgress
-                  translationY = (1f - controlsRevealProgress) * 20.dp.toPx()
+                  } else {
+                    onSelectTab(tab)
+                  }
                 },
-              contentAlignment = Alignment.BottomStart
-            ) {
-              val isVoiceActive = voiceState.mode == VoiceListeningMode.ONE_SHOT
-              IconButton(
-                onClick = onMicTap,
-                modifier = Modifier
-                  .minimumInteractiveComponentSize()
-                  .size(if (isCompactHeight) 36.dp else 42.dp)
-                  .clip(CircleShape)
-                  .background(if (isVoiceActive) palette.accent else Color.White.copy(alpha = 0.14f))
-                  .then(
-                    if (isVoiceActive) Modifier.border(1.5.dp, Color.White, CircleShape) else Modifier
-                  )
-                  .testTag("fs_voice_mic_button")
-              ) {
-                Icon(
-                  imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
-                  contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
-                  tint = Color.White,
-                  modifier = Modifier.size(if (isCompactHeight) 18.dp else 20.dp)
-                )
-              }
+                modifier = Modifier.widthIn(max = 500.dp)
+              )
             }
           }
 
-          StageVolumeOverlay(
-            visible = activeTab == PlayerSheetTab.NOW_PLAYING || activeTab == PlayerSheetTab.LYRICS,
-            volume = playbackState.volume,
-            isVolumeLocked = bitPerfectStatus.isBitPerfectActive && playbackState.activeSource == PlaybackSource.AUDIO,
-            onVolumeChange = onSetVolume,
-            onLockedVolumeAttempt = onLockedVolumeAttempt,
-            compact = isCompactHeight,
-            accent = palette.accent,
-            teal = palette.teal,
+          // Floating Top Bar inside status bar insets (omits top-right More icon on NOW_PLAYING so tonearm & counterweight shine cleanly)
+          Box(
             modifier = Modifier
-              .align(Alignment.BottomEnd)
-              .padding(bottom = if (isCompactHeight) 2.dp else 4.dp)
+              .align(Alignment.TopCenter)
+              .fillMaxWidth()
+              .statusBarsPadding()
+              .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
+              .padding(
+                start = sidePadDp,
+                end = sidePadDp,
+                top = if (isCompactHeight) 2.dp else 4.dp
+              )
+              .onSizeChanged { if (it.height != topBarHeightPx) topBarHeightPx = it.height }
+              .graphicsLayer {
+                alpha = topBarRevealProgress
+                translationY = -(1f - topBarRevealProgress) * 24.dp.toPx()
+              }
+          ) {
+            FullScreenTopBar(
+              track = track,
+              activeTab = activeTab,
+              isSplitPane = false,
+              isLandscape = false,
+              compact = isCompactHeight,
+              showMoreButtonInTopBar = activeTab != PlayerSheetTab.NOW_PLAYING,
+              reserveTopRightTonearmSpace = activeTab == PlayerSheetTab.NOW_PLAYING,
+              activeSource = playbackState.activeSource,
+              hasMidiAttachment = playbackState.hasMidiAttachment,
+              attachedMidiName = playbackState.attachedMidiName,
+              bitPerfectStatus = bitPerfectStatus,
+              voiceState = voiceState,
+              onMicTap = onMicTap,
+              onSwitchSource = onSwitchPlaybackSource,
+              showMoreMenu = showMoreMenu,
+              onShowMoreMenuChange = { showMoreMenu = it },
+              onClose = onClose,
+              onOpenSleepTimer = onOpenSleepTimer,
+              onEditTrack = onEditTrack,
+              onEditLyrics = onEditLyrics,
+              onOpenLyricsProvider = onOpenLyricsProvider,
+              onImportLrc = onImportLrc,
+              onAddToPlaylist = onAddToPlaylist,
+              onOpenSettings = onOpenSettings,
+              onOpenAudioSettings = onOpenAudioSettings
+            )
+          }
+        }
+      } else {
+        Column(
+          modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
+            .padding(
+              start = sidePadDp,
+              end = sidePadDp,
+              top = if (landscapeMode) 0.dp else if (isCompactHeight) 4.dp else 8.dp,
+              bottom = if (isCompactHeight) 4.dp else 8.dp
+            ),
+          verticalArrangement = Arrangement.SpaceBetween
+        ) {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .graphicsLayer {
+                alpha = topBarRevealProgress
+                translationY = -(1f - topBarRevealProgress) * 24.dp.toPx()
+              }
+          ) {
+            FullScreenTopBar(
+              track = track,
+              activeTab = activeTab,
+              isSplitPane = isSplitPane,
+              isLandscape = landscapeMode,
+              compact = isCompactHeight,
+              showMoreButtonInTopBar = true,
+              reserveTopRightTonearmSpace = false,
+              activeSource = playbackState.activeSource,
+              hasMidiAttachment = playbackState.hasMidiAttachment,
+              attachedMidiName = playbackState.attachedMidiName,
+              bitPerfectStatus = bitPerfectStatus,
+              voiceState = voiceState,
+              onMicTap = onMicTap,
+              onSwitchSource = onSwitchPlaybackSource,
+              showMoreMenu = showMoreMenu,
+              onShowMoreMenuChange = { showMoreMenu = it },
+              onClose = onClose,
+              onOpenSleepTimer = onOpenSleepTimer,
+              onEditTrack = onEditTrack,
+              onEditLyrics = onEditLyrics,
+              onOpenLyricsProvider = onOpenLyricsProvider,
+              onImportLrc = onImportLrc,
+              onAddToPlaylist = onAddToPlaylist,
+              onOpenSettings = onOpenSettings,
+              onOpenAudioSettings = onOpenAudioSettings
+            )
+          }
+
+          // Infinite-swiping Stage Pager: Now playing <-> Lyrics <-> Shuffle
+          Box(
+            modifier = Modifier
+              .weight(1f)
+              .fillMaxWidth()
+              .padding(
+                top = if (landscapeMode) 0.dp else if (isCompactHeight) 2.dp else 6.dp,
+                bottom = if (isCompactHeight) 2.dp else 6.dp
+              )
+          ) {
+            HorizontalPager(
+              state = playerPagerState,
+              beyondViewportPageCount = 1,
+              userScrollEnabled = activeTab != PlayerSheetTab.NOW_PLAYING,
+              modifier = Modifier.fillMaxSize()
+            ) { virtualPage ->
+              val pageTab = tabs[((virtualPage % tabCount) + tabCount) % tabCount]
+
+              Box(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .graphicsLayer {
+                    val pageOffset = (playerPagerState.currentPage - virtualPage) + playerPagerState.currentPageOffsetFraction
+                    val absOff = abs(pageOffset).coerceIn(0f, 1f)
+                    alpha = (1f - absOff * 0.35f).coerceIn(0f, 1f)
+                  },
+                contentAlignment = Alignment.Center
+              ) {
+                when (pageTab) {
+                  PlayerSheetTab.NOW_PLAYING -> {
+                    val isTargetPage = playerPagerState.currentPage == virtualPage
+                    val handoffLabelAlpha = when {
+                      isSplitPane || !sharedTransitionActive -> vinylRevealProgress
+                      !isTargetPage -> 1f
+                      expandP >= 0.992f -> 1f
+                      expandP <= 0.90f -> 0f
+                      else -> ((expandP - 0.90f) / 0.092f).coerceIn(0f, 1f)
+                    }
+                    VinylTurntableStage(
+                      track = track,
+                      prevTrack = prevTrack,
+                      nextTrack = nextTrack ?: upNextTracks.firstOrNull(),
+                      durationMs = playbackState.durationMs.takeIf { it > 0L } ?: track?.durationMs ?: 0L,
+                      positionMsProvider = positionMsProvider,
+                      hasAudioStarted = playbackState.hasAudioStarted,
+                      canLoadArtwork = true,
+                      artworkCacheOnly = deferUncachedRemoteArtwork,
+                      isPlaying = playbackState.isPlaying,
+                      bassEnergyProvider = { spectrumProvider().bassEnergy },
+                      isCompactHeight = isCompactHeight,
+                      fullBleedPortrait = false,
+                      statusBarTopDp = 0.dp,
+                      settings = settings,
+                      ambientPalette = ambientPalette,
+                      platterRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
+                      centerLabelAlpha = handoffLabelAlpha,
+                      reportSharedLabelBounds = isTargetPage && !isSplitPane,
+                      isStageVisible = isTargetPage,
+                      onSwipeNext = onNext,
+                      onSwipePrev = onSwipePrev
+                    )
+                  }
+
+                  PlayerSheetTab.LYRICS -> {
+                    KaraokeLyricsStage(
+                      lyrics = lyrics,
+                      curSecState = lyricsClockSecState,
+                      activeSource = playbackState.activeSource,
+                      hasMidiAttachment = playbackState.hasMidiAttachment,
+                      attachedMidiName = playbackState.attachedMidiName,
+                      showSourceToggle = !landscapeMode,
+                      isLandscape = landscapeMode,
+                      isSplitPane = isSplitPane,
+                      settings = settings,
+                      precomputedKineticBeats = kineticBeats,
+                      onKineticBoundsPositioned = { centerInRoot, sizePx ->
+                        if (playerPagerState.currentPage == virtualPage) {
+                          val prevC = kineticSpotCenterInRoot
+                          if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
+                            kineticSpotCenterInRoot = centerInRoot
+                          }
+                          if (sizePx != kineticLyricsSizePx) {
+                            kineticLyricsSizePx = sizePx
+                          }
+                        }
+                      },
+                      onSwitchSource = onSwitchPlaybackSource,
+                      onSeekToMs = onSeekTo,
+                      lyricsMeta = lyricsMeta,
+                      onOpenLyricsProvider = onOpenLyricsProvider
+                    )
+                  }
+
+                  PlayerSheetTab.SHUFFLE -> {
+                    NowPlayingShuffleTabContent(
+                      allTracks = allTracks,
+                      upNextTracks = upNextTracks,
+                      shuffleEnabled = playbackState.shuffleEnabled,
+                      favoriteCount = favoriteCount,
+                      compact = isCompactHeight,
+                      onToggleShuffle = onToggleShuffle,
+                      onShuffleAll = onShuffleAll,
+                      onShuffleFavorites = onShuffleFavorites,
+                      onReshuffleUpNext = onReshuffleUpNext,
+                      onAddRandomToQueue = onAddRandomToQueue,
+                      onSaveQueueAsPlaylist = onSaveQueueAsPlaylist,
+                      onClearUpNext = onClearUpNext,
+                      onSkipToTrack = onSkipToQueueTrack,
+                      onPlayTrackNext = onPlayTrackNextInQueue,
+                      onReorderQueue = onReorderUpNextQueue,
+                      onRemoveFromQueue = onRemoveFromQueue,
+                      onPickAudioFiles = onPickAudioFiles
+                    )
+                  }
+                }
+              }
+            }
+
+            if (!landscapeMode) {
+              Box(
+                modifier = Modifier
+                  .align(Alignment.BottomCenter)
+                  .widthIn(max = 500.dp)
+                  .fillMaxWidth()
+                  .padding(bottom = if (isCompactHeight) 2.dp else 4.dp)
+                  .graphicsLayer {
+                    alpha = controlsRevealProgress
+                    translationY = (1f - controlsRevealProgress) * 20.dp.toPx()
+                  },
+                contentAlignment = Alignment.BottomStart
+              ) {
+                val isVoiceActive = voiceState.mode == VoiceListeningMode.ONE_SHOT
+                IconButton(
+                  onClick = onMicTap,
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(if (isCompactHeight) 36.dp else 42.dp)
+                    .clip(CircleShape)
+                    .background(if (isVoiceActive) palette.accent else Color.White.copy(alpha = 0.14f))
+                    .then(
+                      if (isVoiceActive) Modifier.border(1.5.dp, Color.White, CircleShape) else Modifier
+                    )
+                    .testTag("fs_voice_mic_button")
+                ) {
+                  Icon(
+                    imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
+                    contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (isCompactHeight) 18.dp else 20.dp)
+                  )
+                }
+              }
+            }
+
+          }
+
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
               .graphicsLayer {
                 alpha = controlsRevealProgress
-                translationY = (1f - controlsRevealProgress) * 20.dp.toPx()
-              }
-          )
-        }
-
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-              alpha = controlsRevealProgress
-              translationY = (1f - controlsRevealProgress) * 34.dp.toPx()
-            },
-          contentAlignment = Alignment.Center
-        ) {
-          CompactPlayerControlsDeck(
-            track = track,
-            playbackState = playbackState,
-            positionMsProvider = positionMsProvider,
-            isFavorite = isFavorite,
-            activeTab = activeTab,
-            playerPagerState = playerPagerState,
-            compact = isCompactHeight,
-            isLandscape = landscapeMode,
-            playerControlsHidden = landscapeMode && landscapePlayerControlsHidden,
-            onAddToPlaylist = onAddToPlaylist,
-            onToggleFavorite = onToggleFavorite,
-            onSeekTo = onSeekTo,
-            onSeekBy = onSeekBy,
-            onTogglePlayPause = onTogglePlayPause,
-            onPrev = onPrev,
-            onNext = onNext,
-            onToggleShuffle = onToggleShuffle,
-            onCycleRepeat = onCycleRepeat,
-            onSelectTab = { tab ->
-              if (landscapeMode && tab == activeTab) {
-                landscapePlayerControlsHidden = !landscapePlayerControlsHidden
-              } else if (tab == activeTab) {
-                val currTargetMod = ((playerPagerState.targetPage % tabCount) + tabCount) % tabCount
-                val wantedMod = tabs.indexOf(tab).coerceAtLeast(0)
-                if (currTargetMod != wantedMod) {
-                  scope.launch { playerPagerState.animateScrollToPage(shortestTargetPage(tab)) }
+                translationY = (1f - controlsRevealProgress) * 34.dp.toPx()
+              },
+            contentAlignment = Alignment.Center
+          ) {
+            CompactPlayerControlsDeck(
+              track = track,
+              playbackState = playbackState,
+              lyrics = lyrics,
+              lyricsClockSecState = lyricsClockSecState,
+              lyricsMeta = lyricsMeta,
+              lyricsSettings = settings.lyrics,
+              bassEnergyProvider = { spectrumProvider().bassEnergy },
+              isFavorite = isFavorite,
+              activeTab = activeTab,
+              playerPagerState = playerPagerState,
+              compact = isCompactHeight,
+              isLandscape = landscapeMode,
+              playerControlsHidden = landscapeMode && landscapePlayerControlsHidden,
+              isVolumeLocked = bitPerfectStatus.isBitPerfectActive && playbackState.activeSource == PlaybackSource.AUDIO,
+              onAddToPlaylist = onAddToPlaylist,
+              onToggleFavorite = onToggleFavorite,
+              onSetVolume = onSetVolume,
+              onLockedVolumeAttempt = onLockedVolumeAttempt,
+              onSeekBy = onSeekBy,
+              onTogglePlayPause = onTogglePlayPause,
+              onPrev = onPrev,
+              onNext = onNext,
+              onToggleShuffle = onToggleShuffle,
+              onCycleRepeat = onCycleRepeat,
+              onSelectTab = { tab ->
+                if (landscapeMode && tab == activeTab) {
+                  landscapePlayerControlsHidden = !landscapePlayerControlsHidden
+                } else if (tab == activeTab) {
+                  val currTargetMod = ((playerPagerState.targetPage % tabCount) + tabCount) % tabCount
+                  val wantedMod = tabs.indexOf(tab).coerceAtLeast(0)
+                  if (currTargetMod != wantedMod) {
+                    scope.launch { playerPagerState.animateScrollToPage(shortestTargetPage(tab)) }
+                  }
+                } else {
+                  onSelectTab(tab)
                 }
-              } else {
-                onSelectTab(tab)
-              }
-            },
-            modifier = Modifier.widthIn(max = 500.dp)
-          )
+              },
+              modifier = Modifier.widthIn(max = 500.dp)
+            )
+          }
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun FullScreenMoreMenuButton(
+  track: Track?,
+  compact: Boolean,
+  showMoreMenu: Boolean,
+  onShowMoreMenuChange: (Boolean) -> Unit,
+  onEditTrack: () -> Unit,
+  onEditLyrics: () -> Unit,
+  onOpenLyricsProvider: () -> Unit,
+  onImportLrc: () -> Unit,
+  onAddToPlaylist: () -> Unit,
+  onOpenSleepTimer: () -> Unit,
+  onOpenSettings: () -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val btnSize = if (compact) 34.dp else 40.dp
+  Box {
+    IconButton(
+      onClick = { onShowMoreMenuChange(true) },
+      modifier = Modifier
+        .minimumInteractiveComponentSize()
+        .size(btnSize)
+        .clip(CircleShape)
+        .background(Color.White.copy(alpha = 0.14f))
+        .testTag("fs_more_button")
+    ) {
+      Icon(
+        imageVector = AppIcons.MoreHoriz,
+        contentDescription = "More options",
+        tint = Color.White,
+        modifier = Modifier.size(if (compact) 19.dp else 21.dp)
+      )
+    }
+    val menuItemColors = MenuDefaults.itemColors(
+      textColor = palette.text,
+      leadingIconColor = palette.text
+    )
+    DropdownMenu(
+      expanded = showMoreMenu,
+      onDismissRequest = { onShowMoreMenuChange(false) },
+      containerColor = palette.card,
+      shape = RoundedCornerShape(14.dp),
+      border = BorderStroke(1.dp, palette.border)
+    ) {
+      if (track != null) {
+        DropdownMenuItem(
+          text = { Text("Edit Track Info") },
+          leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+          colors = menuItemColors,
+          onClick = {
+            onShowMoreMenuChange(false)
+            onEditTrack()
+          }
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        DropdownMenuItem(
+          text = { Text("Edit / Paste Lyrics") },
+          leadingIcon = { Icon(AppIcons.Lyrics, contentDescription = null) },
+          colors = menuItemColors,
+          onClick = {
+            onShowMoreMenuChange(false)
+            onEditLyrics()
+          }
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        DropdownMenuItem(
+          text = { Text("Choose Lyrics Provider") },
+          leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
+          colors = menuItemColors,
+          onClick = {
+            onShowMoreMenuChange(false)
+            onOpenLyricsProvider()
+          }
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        DropdownMenuItem(
+          text = { Text("Import .LRC File") },
+          leadingIcon = { Icon(AppIcons.UploadFile, contentDescription = null) },
+          colors = menuItemColors,
+          onClick = {
+            onShowMoreMenuChange(false)
+            onImportLrc()
+          }
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        DropdownMenuItem(
+          text = { Text("Add to Playlist") },
+          leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+          colors = menuItemColors,
+          onClick = {
+            onShowMoreMenuChange(false)
+            onAddToPlaylist()
+          }
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+      }
+      DropdownMenuItem(
+        text = { Text("Sleep Timer") },
+        leadingIcon = { Icon(AppIcons.Bedtime, contentDescription = null) },
+        colors = menuItemColors,
+        onClick = {
+          onShowMoreMenuChange(false)
+          onOpenSleepTimer()
+        }
+      )
+      HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+      DropdownMenuItem(
+        text = { Text("Audio & Lyrics Settings") },
+        leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+        colors = menuItemColors,
+        onClick = {
+          onShowMoreMenuChange(false)
+          onOpenSettings()
+        }
+      )
     }
   }
 }
@@ -852,6 +1271,8 @@ private fun FullScreenTopBar(
   isSplitPane: Boolean,
   isLandscape: Boolean,
   compact: Boolean,
+  showMoreButtonInTopBar: Boolean = true,
+  reserveTopRightTonearmSpace: Boolean = false,
   activeSource: PlaybackSource,
   hasMidiAttachment: Boolean,
   attachedMidiName: String,
@@ -919,108 +1340,20 @@ private fun FullScreenTopBar(
   }
 
   @Composable
-  fun MoreMenuButton() {
-    Box {
-      IconButton(
-        onClick = { onShowMoreMenuChange(true) },
-        modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .size(btnSize)
-          .clip(CircleShape)
-          .background(Color.White.copy(alpha = 0.14f))
-          .testTag("fs_more_button")
-      ) {
-        Icon(
-          imageVector = AppIcons.MoreHoriz,
-          contentDescription = "More options",
-          tint = Color.White,
-          modifier = Modifier.size(if (compact) 19.dp else 21.dp)
-        )
-      }
-      val menuItemColors = MenuDefaults.itemColors(
-        textColor = palette.text,
-        leadingIconColor = palette.text
-      )
-      DropdownMenu(
-        expanded = showMoreMenu,
-        onDismissRequest = { onShowMoreMenuChange(false) },
-        containerColor = palette.card,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, palette.border)
-      ) {
-        if (track != null) {
-          DropdownMenuItem(
-            text = { Text("Edit Track Info") },
-            leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-            colors = menuItemColors,
-            onClick = {
-              onShowMoreMenuChange(false)
-              onEditTrack()
-            }
-          )
-          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
-          DropdownMenuItem(
-            text = { Text("Edit / Paste Lyrics") },
-            leadingIcon = { Icon(AppIcons.Lyrics, contentDescription = null) },
-            colors = menuItemColors,
-            onClick = {
-              onShowMoreMenuChange(false)
-              onEditLyrics()
-            }
-          )
-          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
-          DropdownMenuItem(
-            text = { Text("Choose Lyrics Provider") },
-            leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
-            colors = menuItemColors,
-            onClick = {
-              onShowMoreMenuChange(false)
-              onOpenLyricsProvider()
-            }
-          )
-          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
-          DropdownMenuItem(
-            text = { Text("Import .LRC File") },
-            leadingIcon = { Icon(AppIcons.UploadFile, contentDescription = null) },
-            colors = menuItemColors,
-            onClick = {
-              onShowMoreMenuChange(false)
-              onImportLrc()
-            }
-          )
-          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
-          DropdownMenuItem(
-            text = { Text("Add to Playlist") },
-            leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-            colors = menuItemColors,
-            onClick = {
-              onShowMoreMenuChange(false)
-              onAddToPlaylist()
-            }
-          )
-          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
-        }
-        DropdownMenuItem(
-          text = { Text("Sleep Timer") },
-          leadingIcon = { Icon(AppIcons.Bedtime, contentDescription = null) },
-          colors = menuItemColors,
-          onClick = {
-            onShowMoreMenuChange(false)
-            onOpenSleepTimer()
-          }
-        )
-        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
-        DropdownMenuItem(
-          text = { Text("Audio & Lyrics Settings") },
-          leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-          colors = menuItemColors,
-          onClick = {
-            onShowMoreMenuChange(false)
-            onOpenSettings()
-          }
-        )
-      }
-    }
+  fun TopMoreButton() {
+    FullScreenMoreMenuButton(
+      track = track,
+      compact = compact,
+      showMoreMenu = showMoreMenu,
+      onShowMoreMenuChange = onShowMoreMenuChange,
+      onEditTrack = onEditTrack,
+      onEditLyrics = onEditLyrics,
+      onOpenLyricsProvider = onOpenLyricsProvider,
+      onImportLrc = onImportLrc,
+      onAddToPlaylist = onAddToPlaylist,
+      onOpenSleepTimer = onOpenSleepTimer,
+      onOpenSettings = onOpenSettings
+    )
   }
 
   if (isLandscape) {
@@ -1092,68 +1425,102 @@ private fun FullScreenTopBar(
         horizontalArrangement = Arrangement.spacedBy(5.dp)
       ) {
         VoiceMicTopButton()
-        MoreMenuButton()
+        if (showMoreButtonInTopBar) {
+          TopMoreButton()
+        }
       }
     }
   } else {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-      if (!isSplitPane) {
-        CollapseButton()
-      }
-
-      Column(
-        modifier = Modifier
-          .weight(1f)
-          .padding(horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    if (reserveTopRightTonearmSpace && !isSplitPane) {
+      Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.TopCenter
       ) {
-        Text(
-          text = when (activeTab) {
-            PlayerSheetTab.NOW_PLAYING -> "NOW PLAYING"
-            PlayerSheetTab.LYRICS -> "KARAOKE LYRICS"
-            PlayerSheetTab.SHUFFLE -> "NOW PLAYING SHUFFLE"
-          },
-          fontSize = if (compact) 9.5.sp else 10.5.sp,
-          fontWeight = FontWeight.Bold,
-          letterSpacing = 1.1.sp,
-          color = Color.White.copy(alpha = 0.7f),
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis
-        )
-        if (track != null && track.album.isNotBlank()) {
-          Text(
-            text = track.album,
-            fontSize = if (compact) 10.5.sp else 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = Color.White.copy(alpha = 0.9f),
-            maxLines = 1,
-            modifier = Modifier.basicMarquee(
-              iterations = Int.MAX_VALUE,
-              repeatDelayMillis = 1200,
-              initialDelayMillis = 900,
-              velocity = 36.dp
-            )
-          )
-        }
-        if (activeTab == PlayerSheetTab.NOW_PLAYING && bitPerfectStatus.nowPlayingBadgeText.isNotEmpty()) {
-          Spacer(modifier = Modifier.height(3.dp))
-          BitPerfectNowPlayingBadge(
-            status = bitPerfectStatus,
-            compact = compact,
-            onClick = onOpenAudioSettings
+        Box(
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .clickable(onClick = onClose)
+            .semantics { contentDescription = "Minimize player" }
+            .testTag("fs_collapse_button")
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+          contentAlignment = Alignment.Center
+        ) {
+          Box(
+            modifier = Modifier
+              .size(width = 36.dp, height = 3.5.dp)
+              .clip(CircleShape)
+              .background(Color.White.copy(alpha = 0.34f))
           )
         }
       }
-
+    } else {
       Row(
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
       ) {
-        MoreMenuButton()
+        if (!isSplitPane) {
+          CollapseButton()
+        }
+
+        Column(
+          modifier = Modifier
+            .weight(1f)
+            .padding(horizontal = 4.dp),
+          horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+          Text(
+            text = when (activeTab) {
+              PlayerSheetTab.NOW_PLAYING -> "NOW PLAYING"
+              PlayerSheetTab.LYRICS -> "KARAOKE LYRICS"
+              PlayerSheetTab.SHUFFLE -> "NOW PLAYING SHUFFLE"
+            },
+            fontSize = if (compact) 9.5.sp else 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.1.sp,
+            color = Color.White.copy(alpha = 0.72f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          if (track != null && track.album.isNotBlank()) {
+            Text(
+              text = track.album,
+              fontSize = if (compact) 10.5.sp else 11.5.sp,
+              fontWeight = FontWeight.Medium,
+              color = Color.White.copy(alpha = 0.9f),
+              maxLines = 1,
+              modifier = Modifier.basicMarquee(
+                iterations = Int.MAX_VALUE,
+                repeatDelayMillis = 1200,
+                initialDelayMillis = 900,
+                velocity = 36.dp
+              )
+            )
+          }
+          if (activeTab == PlayerSheetTab.NOW_PLAYING && bitPerfectStatus.nowPlayingBadgeText.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(3.dp))
+            BitPerfectNowPlayingBadge(
+              status = bitPerfectStatus,
+              compact = compact,
+              onClick = onOpenAudioSettings
+            )
+          }
+        }
+
+        when {
+          showMoreButtonInTopBar -> {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+              TopMoreButton()
+            }
+          }
+          reserveTopRightTonearmSpace -> {
+            Spacer(modifier = Modifier.width(68.dp))
+          }
+        }
       }
     }
   }
@@ -1213,16 +1580,22 @@ private fun BitPerfectNowPlayingBadge(
 private fun CompactPlayerControlsDeck(
   track: Track?,
   playbackState: PlaybackUiState,
-  positionMsProvider: () -> Long = { playbackState.currentPositionMs },
+  lyrics: List<LyricLine>,
+  lyricsClockSecState: State<Float>,
+  lyricsMeta: ActiveLyricsSourceMeta,
+  lyricsSettings: com.example.model.LyricsSettings,
+  bassEnergyProvider: () -> Float,
   isFavorite: Boolean,
   activeTab: PlayerSheetTab,
   playerPagerState: PagerState,
   compact: Boolean,
   isLandscape: Boolean = false,
   playerControlsHidden: Boolean = false,
+  isVolumeLocked: Boolean = false,
   onAddToPlaylist: () -> Unit,
   onToggleFavorite: () -> Unit,
-  onSeekTo: (Long) -> Unit,
+  onSetVolume: (Float) -> Unit,
+  onLockedVolumeAttempt: () -> Unit = {},
   onSeekBy: (Long) -> Unit,
   onTogglePlayPause: () -> Unit,
   onPrev: () -> Unit,
@@ -1233,11 +1606,10 @@ private fun CompactPlayerControlsDeck(
   modifier: Modifier = Modifier
 ) {
   val palette = LocalPlayerPalette.current
-  val durationMs = playbackState.durationMs.takeIf { it > 0 } ?: track?.durationMs ?: 0L
 
   Column(
     modifier = modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 7.dp)
+    verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp)
   ) {
     AnimatedVisibility(
       visible = !isLandscape || !playerControlsHidden,
@@ -1247,8 +1619,23 @@ private fun CompactPlayerControlsDeck(
     ) {
       Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 7.dp)
+        verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp)
       ) {
+        if (activeTab == PlayerSheetTab.NOW_PLAYING && track != null) {
+          NowPlayingKaraokeRibbon(
+            lyrics = lyrics,
+            curSecState = lyricsClockSecState,
+            lyricsMeta = lyricsMeta,
+            ls = lyricsSettings,
+            isPlaying = playbackState.isPlaying,
+            bassEnergyProvider = bassEnergyProvider,
+            accentColor = palette.accent,
+            tealColor = palette.teal,
+            compact = compact,
+            onClick = { onSelectTab(PlayerSheetTab.LYRICS) }
+          )
+        }
+
         // Meta Row: [Add to Playlist] — Centered Title / Artist — [Favorite]
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -1322,48 +1709,16 @@ private fun CompactPlayerControlsDeck(
       }
     }
 
-    // Inline Adaptive-Density Studio Waveform Row: [1:07] [||||||] [3:32]
-    val gatedPositionProvider: () -> Long = {
-      if (playbackState.hasAudioStarted || playbackState.currentPositionMs > 0L) positionMsProvider() else 0L
-    }
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-      PlaybackPositionLabel(
-        positionMsProvider = gatedPositionProvider,
-        compact = compact
-      )
-
-      WaveformScrubber(
-        progressProvider = {
-          if (durationMs > 0L && (playbackState.hasAudioStarted || playbackState.currentPositionMs > 0L)) {
-            (gatedPositionProvider().toFloat() / durationMs).coerceIn(0f, 1f)
-          } else 0f
-        },
-        trackKey = track?.signature ?: "default",
-        accent = palette.accent,
-        teal = palette.teal,
-        barHeight = if (compact) 32.dp else 44.dp,
-        onScrubFraction = { frac ->
-          if (durationMs > 0L) onSeekTo((frac * durationMs).toLong())
-        },
-        modifier = Modifier
-          .weight(1f)
-          .testTag("fs_waveform_scrubber")
-      )
-
-      Text(
-        text = formatMillis(durationMs),
-        style = TextStyle(
-          fontSize = if (compact) 11.sp else 12.sp,
-          color = Color.White.copy(alpha = 0.88f),
-          fontWeight = FontWeight.Medium,
-          fontFeatureSettings = "tnum"
-        )
-      )
-    }
+    // Inline Rechord-style Volume Slider Row across Now Playing / Lyrics / Shuffle tabs
+    InlineVolumeSliderRow(
+      volume = playbackState.volume,
+      isVolumeLocked = isVolumeLocked,
+      onVolumeChange = onSetVolume,
+      onLockedVolumeAttempt = onLockedVolumeAttempt,
+      compact = compact,
+      accent = palette.accent,
+      teal = palette.teal
+    )
 
     // Compact Transport Controls Row: [Shuffle]  [Prev] [-10] [Play] [+10] [Next]  [Repeat]
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -1664,24 +2019,6 @@ private fun PlayerSheetTabPillItem(
   }
 }
 
-@Composable
-private fun PlaybackPositionLabel(
-  positionMsProvider: () -> Long,
-  compact: Boolean
-) {
-  val formatted by remember(positionMsProvider) {
-    derivedStateOf { formatMillis(positionMsProvider()) }
-  }
-  Text(
-    text = formatted,
-    style = TextStyle(
-      fontSize = if (compact) 11.sp else 12.sp,
-      color = Color.White.copy(alpha = 0.88f),
-      fontWeight = FontWeight.Medium,
-      fontFeatureSettings = "tnum"
-    )
-  )
-}
 
 @Composable
 private fun DynamicAmbientBackdropLayer(
@@ -1799,460 +2136,7 @@ private fun DynamicAmbientBackdropLayer(
   }
 }
 
-@Composable
-private fun DiscCoverStage(
-  track: Track?,
-  canLoadArtwork: Boolean = true,
-  isPlaying: Boolean,
-  bassEnergy: Float = 0f,
-  bassEnergyProvider: () -> Float = { bassEnergy },
-  isCompactHeight: Boolean,
-  settings: AppSettings,
-  ambientPalette: ArtworkAmbientPalette,
-  platterRevealProgress: Float = 1f,
-  centerLabelAlpha: Float = 1f,
-  reportSharedLabelBounds: Boolean = true,
-  onPositioned: (Offset, Float) -> Unit
-) {
-  val sharedTransition = LocalSharedArtworkTransition.current
-  val speed = settings.coverAnimSpeed.coerceIn(0.4f, 2.5f)
-  val cycleMs = (14000f / speed).toInt().coerceAtLeast(2500)
 
-  val infinite = rememberInfiniteTransition(label = "discMotion")
-  val phase by infinite.animateFloat(
-    initialValue = 0f,
-    targetValue = 1f,
-    animationSpec = infiniteRepeatable(tween(cycleMs, easing = LinearEasing), AnimRepeatMode.Restart),
-    label = "discPhase"
-  )
-
-  // Tonearm smoothly drops onto the vinyl groove when playing and swings to rest when paused
-  val tonearmEngage by animateFloatAsState(
-    targetValue = if (isPlaying) 1f else 0f,
-    animationSpec = spring(dampingRatio = 0.78f, stiffness = 190f),
-    label = "vinylTonearmEngage"
-  )
-
-  val currentBassProvider by rememberUpdatedState(bassEnergyProvider)
-  val bounceStrength = if (settings.coverBeatBounce) settings.coverBounceIntensity.coerceIn(0f, 2f) else 0f
-  var smoothedBass by remember { mutableFloatStateOf(0f) }
-
-  LaunchedEffect(isPlaying, bounceStrength) {
-    if (!isPlaying || bounceStrength <= 0.01f) {
-      smoothedBass = 0f
-      return@LaunchedEffect
-    }
-    var prevMs = withInfiniteAnimationFrameMillis { it }
-    while (isActive) {
-      withInfiniteAnimationFrameMillis { nowMs ->
-        val dt = ((nowMs - prevMs).coerceIn(1L, 50L)) / 1000f
-        prevMs = nowMs
-        val target = currentBassProvider().coerceIn(0f, 1.5f)
-        val blend = (dt * 18f).coerceIn(0.12f, 0.65f)
-        smoothedBass += (target - smoothedBass) * blend
-      }
-    }
-  }
-
-  val c1 = if (settings.visualizer.matchThemeColors) ambientPalette.primary else Color(settings.visualizer.color1Hex)
-  val c2 = if (settings.visualizer.matchThemeColors) ambientPalette.secondary else Color(settings.visualizer.color2Hex)
-
-  BoxWithConstraints(
-    modifier = Modifier.fillMaxSize(),
-    contentAlignment = Alignment.Center
-  ) {
-    val availableMin = minOf(maxWidth, maxHeight)
-    val baseDiscDp = when {
-      isCompactHeight || availableMin < 240.dp -> (availableMin * 0.64f).coerceIn(112.dp, 228.dp)
-      else -> (availableMin * 0.73f).coerceIn(170.dp, 296.dp)
-    }
-    val sizeScale = (settings.coverDiscSizePercent / 100f).coerceIn(0.60f, 1.30f)
-    val discDp = (baseDiscDp * sizeScale).coerceIn(96.dp, (availableMin * 0.90f).coerceAtLeast(96.dp))
-    val labelDp = (discDp * 0.44f).coerceAtLeast(44.dp)
-
-    var lastCenter by remember { mutableStateOf(Offset.Unspecified) }
-    var lastRadius by remember { mutableFloatStateOf(-1f) }
-    val platterScale = 0.74f + 0.26f * platterRevealProgress.coerceIn(0f, 1f)
-
-    Box(
-      modifier = Modifier
-        .size(discDp)
-        .onGloballyPositioned { coords ->
-          val pos = coords.positionInRoot()
-          val w = coords.size.width.toFloat()
-          val h = coords.size.height.toFloat()
-          val nextCenter = Offset(pos.x + w / 2f, pos.y + h / 2f)
-          val nextRadius = minOf(w, h) / 2f
-          if (lastCenter == Offset.Unspecified ||
-            abs(nextCenter.x - lastCenter.x) > 0.5f ||
-            abs(nextCenter.y - lastCenter.y) > 0.5f ||
-            abs(nextRadius - lastRadius) > 0.5f
-          ) {
-            lastCenter = nextCenter
-            lastRadius = nextRadius
-            onPositioned(nextCenter, nextRadius)
-          }
-        },
-      contentAlignment = Alignment.Center
-    ) {
-      // Soft ambient bass-reactive glow behind the vinyl platter
-      if (platterRevealProgress > 0.05f) {
-        var cachedRadius by remember { mutableFloatStateOf(-1f) }
-        var cachedHaloBrush by remember(c1, c2) { mutableStateOf<Brush?>(null) }
-
-        Canvas(
-          modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-              val bass = if (isPlaying && bounceStrength > 0.01f) smoothedBass else 0.08f
-              val bounce = 1f + (Math.pow(bass.toDouble(), 1.25).toFloat() * 0.16f * bounceStrength).coerceIn(0f, 0.28f)
-              val haloScale = bounce * (1.16f + bass * 0.14f) * platterScale
-              scaleX = haloScale
-              scaleY = haloScale
-              alpha = platterRevealProgress
-            }
-        ) {
-          val bass = if (isPlaying && bounceStrength > 0.01f) smoothedBass else 0.08f
-          val glowAlpha = if (isPlaying && bounceStrength > 0.01f) {
-            ((0.28f + bass * 0.42f) * bounceStrength.coerceIn(0.35f, 1.35f)).coerceIn(0f, 0.85f)
-          } else {
-            0.22f
-          }
-          val radius = size.minDimension / 2f
-          val brush = if (cachedHaloBrush != null && abs(cachedRadius - radius) < 0.5f) {
-            cachedHaloBrush!!
-          } else {
-            Brush.radialGradient(
-              colorStops = arrayOf(
-                0.52f to c1.copy(alpha = 0.72f),
-                0.78f to c2.copy(alpha = 0.40f),
-                1.0f to Color.Transparent
-              ),
-              center = center,
-              radius = radius
-            ).also {
-              cachedRadius = radius
-              cachedHaloBrush = it
-            }
-          }
-          drawCircle(
-            brush = brush,
-            radius = radius,
-            center = center,
-            alpha = glowAlpha
-          )
-        }
-      }
-
-      // Outer black vinyl platter (grooves, drop shadow, specular reflections)
-      Box(
-        modifier = Modifier
-          .fillMaxSize()
-          .graphicsLayer {
-            val bounce = if (isPlaying && bounceStrength > 0.01f) {
-              1f + (Math.pow(smoothedBass.toDouble(), 1.25).toFloat() * 0.06f * bounceStrength).coerceIn(0f, 0.10f)
-            } else 1f
-            scaleX = platterScale * bounce
-            scaleY = platterScale * bounce
-            alpha = platterRevealProgress
-            if (isPlaying) {
-              when (settings.coverAnim) {
-                CoverAnimStyle.SPIN -> Unit
-                CoverAnimStyle.PULSE -> {
-                  val p = 1f + 0.03f * sin(phase * 2f * PI.toFloat() * 4f)
-                  scaleX *= p
-                  scaleY *= p
-                }
-                CoverAnimStyle.FLOAT -> translationY = sin(phase * 2f * PI.toFloat() * 2f) * 10f
-                CoverAnimStyle.SWING -> rotationZ = sin(phase * 2f * PI.toFloat() * 2f) * 6f
-                CoverAnimStyle.TILT_3D -> {
-                  rotationY = sin(phase * 2f * PI.toFloat() * 2f) * 10f
-                  rotationX = sin(phase * 2f * PI.toFloat() * 2f + 1.2f) * 6f
-                  cameraDistance = 14f * density
-                }
-                CoverAnimStyle.NONE -> Unit
-              }
-            }
-          },
-        contentAlignment = Alignment.Center
-      ) {
-        // Platter shadow + vinyl grooves + studio reflections (stationary lighting cones!)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-          val radius = size.minDimension / 2f
-          val grooveInnerR = radius * 0.47f
-          val grooveOuterR = radius * 0.965f
-
-          // Subtle drop shadow under vinyl edge
-          drawCircle(
-            brush = Brush.radialGradient(
-              colorStops = arrayOf(
-                0.86f to Color.Black.copy(alpha = 0.45f),
-                0.96f to Color.Black.copy(alpha = 0.18f),
-                1.0f to Color.Transparent
-              ),
-              center = Offset(center.x, center.y + 8.dp.toPx()),
-              radius = radius * 1.05f
-            ),
-            radius = radius * 1.05f,
-            center = Offset(center.x, center.y + 8.dp.toPx())
-          )
-
-          // Deep obsidian-black vinyl base
-          drawCircle(
-            brush = Brush.radialGradient(
-              colorStops = arrayOf(
-                0.0f to Color(0xFF1A1C23),
-                0.48f to Color(0xFF0D0E12),
-                0.88f to Color(0xFF14161D),
-                0.98f to Color(0xFF08090C),
-                1.0f to Color(0xFF232630)
-              ),
-              center = center,
-              radius = radius
-            ),
-            radius = radius,
-            center = center
-          )
-
-          // Concentric pressed micro-grooves
-          val grooveCount = 34
-          for (i in 0 until grooveCount) {
-            val t = i.toFloat() / (grooveCount - 1)
-            val r = grooveInnerR + (grooveOuterR - grooveInnerR) * t
-            val isTrackBreak = (i % 9 == 4)
-            val grooveAlpha = if (isTrackBreak) 0.16f else if (i % 2 == 0) 0.08f else 0.04f
-            drawCircle(
-              color = Color.White.copy(alpha = grooveAlpha),
-              radius = r,
-              center = center,
-              style = Stroke(width = if (isTrackBreak) 1.2.dp.toPx() else 0.7.dp.toPx())
-            )
-          }
-
-          // Stationary soft diagonal studio light reflections on the vinyl
-          drawArc(
-            brush = Brush.sweepGradient(
-              0.00f to Color.Transparent,
-              0.08f to Color.White.copy(alpha = 0.14f),
-              0.16f to Color.White.copy(alpha = 0.04f),
-              0.24f to Color.Transparent,
-              0.52f to Color.Transparent,
-              0.60f to Color.White.copy(alpha = 0.11f),
-              0.68f to Color.White.copy(alpha = 0.03f),
-              0.76f to Color.Transparent,
-              1.00f to Color.Transparent
-            ),
-            startAngle = -35f,
-            sweepAngle = 360f,
-            useCenter = true,
-            topLeft = Offset(center.x - radius, center.y - radius),
-            size = Size(radius * 2f, radius * 2f)
-          )
-
-          // Outer edge specular chamfer ring + inner lead-out ring
-          drawCircle(
-            color = Color.White.copy(alpha = 0.16f),
-            radius = radius - 1.dp.toPx(),
-            center = center,
-            style = Stroke(width = 1.1.dp.toPx())
-          )
-          drawCircle(
-            color = Color.White.copy(alpha = 0.12f),
-            radius = grooveInnerR * 0.985f,
-            center = center,
-            style = Stroke(width = 1.dp.toPx())
-          )
-        }
-
-        // Spinning center circular album art label (the shared-element morph target!)
-        Box(
-          modifier = Modifier
-            .size(labelDp)
-            .onGloballyPositioned { coords ->
-              if (reportSharedLabelBounds) {
-                sharedTransition?.updateVinylCenterLabelBounds(coords)
-              }
-            }
-            .graphicsLayer {
-              alpha = centerLabelAlpha
-              if (isPlaying) {
-                when (settings.coverAnim) {
-                  CoverAnimStyle.SPIN -> rotationZ = phase * 360f
-                  CoverAnimStyle.SWING -> rotationZ = sin(phase * 2f * PI.toFloat() * 2f) * 8f
-                  else -> Unit
-                }
-              }
-            }
-            .clip(CircleShape)
-            .border(1.5.dp, Color.Black.copy(alpha = 0.65f), CircleShape)
-            .testTag("vinyl_center_label"),
-          contentAlignment = Alignment.Center
-        ) {
-          CoverArtImage(
-            artworkPath = if (canLoadArtwork) track?.artworkPath else null,
-            contentDescription = track?.title ?: "Now playing artwork",
-            thumbnailSizeDp = labelDp,
-            modifier = Modifier
-              .fillMaxSize()
-              .clip(CircleShape)
-          )
-
-          // Subtle paper label vignette + brushed metal center spindle cap
-          Canvas(modifier = Modifier.fillMaxSize()) {
-            val r = size.minDimension / 2f
-            drawCircle(
-              color = Color.White.copy(alpha = 0.16f),
-              radius = r - 1.dp.toPx(),
-              center = center,
-              style = Stroke(width = 0.8.dp.toPx())
-            )
-            // Spindle collar
-            drawCircle(
-              brush = Brush.radialGradient(
-                colors = listOf(Color(0xFFE2E8F0), Color(0xFF94A3B8), Color(0xFF475569)),
-                center = center,
-                radius = 5.5.dp.toPx()
-              ),
-              radius = 5.5.dp.toPx(),
-              center = center
-            )
-            // Center spindle hole
-            drawCircle(
-              color = Color(0xFF0A0B0F),
-              radius = 2.6.dp.toPx(),
-              center = center
-            )
-          }
-        }
-      }
-
-      // Realistic Silver Tonearm on the top-right that rotates with play/pause
-      Canvas(
-        modifier = Modifier
-          .fillMaxSize()
-          .graphicsLayer {
-            alpha = platterRevealProgress
-            translationX = (1f - platterRevealProgress) * 18.dp.toPx()
-          }
-      ) {
-        val discSize = size.minDimension
-        val pivot = Offset(x = size.width * 0.93f, y = size.height * 0.13f)
-        // -24 deg = parked off the vinyl edge; 0 deg = needle seated cleanly on the vinyl groove
-        val armAngleDeg = -24f + 24f * tonearmEngage
-
-        rotate(degrees = armAngleDeg, pivot = pivot) {
-          val counterWeightEnd = Offset(pivot.x + discSize * 0.03f, pivot.y - discSize * 0.10f)
-          val elbow = Offset(pivot.x - discSize * 0.04f, pivot.y + discSize * 0.34f)
-          val headshellTip = Offset(pivot.x - discSize * 0.18f, pivot.y + discSize * 0.49f)
-
-          // Soft shadow cast onto the turntable
-          val shadowOffset = Offset(3.dp.toPx(), 6.dp.toPx())
-          val shadowPath = Path().apply {
-            moveTo(pivot.x + shadowOffset.x, pivot.y + shadowOffset.y)
-            lineTo(elbow.x + shadowOffset.x, elbow.y + shadowOffset.y)
-            lineTo(headshellTip.x + shadowOffset.x, headshellTip.y + shadowOffset.y)
-          }
-          drawPath(
-            path = shadowPath,
-            color = Color.Black.copy(alpha = 0.42f),
-            style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-          )
-
-          // Counterweight bar & cylinder behind pivot
-          drawLine(
-            color = Color(0xFF64748B),
-            start = pivot,
-            end = counterWeightEnd,
-            strokeWidth = 4.5.dp.toPx(),
-            cap = StrokeCap.Round
-          )
-          drawLine(
-            brush = Brush.linearGradient(
-              colors = listOf(Color(0xFFCBD5E1), Color(0xFF64748B), Color(0xFFE2E8F0)),
-              start = Offset(counterWeightEnd.x - 6.dp.toPx(), counterWeightEnd.y),
-              end = Offset(counterWeightEnd.x + 6.dp.toPx(), counterWeightEnd.y)
-            ),
-            start = Offset(pivot.x + discSize * 0.015f, pivot.y - discSize * 0.055f),
-            end = counterWeightEnd,
-            strokeWidth = 11.dp.toPx(),
-            cap = StrokeCap.Butt
-          )
-
-          // Curved brushed silver tonearm tube
-          val armPath = Path().apply {
-            moveTo(pivot.x, pivot.y)
-            quadraticTo(
-              pivot.x - discSize * 0.01f,
-              pivot.y + discSize * 0.22f,
-              elbow.x,
-              elbow.y
-            )
-            lineTo(headshellTip.x, headshellTip.y)
-          }
-          drawPath(
-            path = armPath,
-            brush = Brush.linearGradient(
-              colors = listOf(Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFFE2E8F0)),
-              start = pivot,
-              end = headshellTip
-            ),
-            style = Stroke(width = 4.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-          )
-
-          // Angled silver headshell & cartridge
-          val cartStart = Offset(
-            elbow.x + (headshellTip.x - elbow.x) * 0.56f,
-            elbow.y + (headshellTip.y - elbow.y) * 0.56f
-          )
-          drawLine(
-            brush = Brush.linearGradient(
-              colors = listOf(Color(0xFFCBD5E1), Color(0xFF475569)),
-              start = cartStart,
-              end = headshellTip
-            ),
-            start = cartStart,
-            end = headshellTip,
-            strokeWidth = 9.5.dp.toPx(),
-            cap = StrokeCap.Round
-          )
-          // Stylus tip highlight
-          drawCircle(
-            color = if (isPlaying) ambientPalette.primary else Color.White.copy(alpha = 0.65f),
-            radius = 2.3.dp.toPx(),
-            center = headshellTip
-          )
-        }
-
-        // Metallic circular gimbal pivot housing (drawn stationary over pivot)
-        val housingRadius = 15.dp.toPx()
-        drawCircle(
-          color = Color.Black.copy(alpha = 0.45f),
-          radius = housingRadius + 2.dp.toPx(),
-          center = Offset(pivot.x + 1.dp.toPx(), pivot.y + 3.dp.toPx())
-        )
-        drawCircle(
-          brush = Brush.radialGradient(
-            colors = listOf(Color(0xFFF1F5F9), Color(0xFF94A3B8), Color(0xFF334155)),
-            center = Offset(pivot.x - 3.dp.toPx(), pivot.y - 3.dp.toPx()),
-            radius = housingRadius * 1.4f
-          ),
-          radius = housingRadius,
-          center = pivot
-        )
-        drawCircle(
-          color = Color(0xFF1E293B),
-          radius = housingRadius * 0.42f,
-          center = pivot
-        )
-        drawCircle(
-          color = Color(0xFFE2E8F0),
-          radius = housingRadius * 0.20f,
-          center = pivot
-        )
-      }
-    }
-  }
-}
 
 @Composable
 private fun rememberSmoothPlaybackSecState(
@@ -3138,162 +3022,11 @@ private fun LyricsPlaybackSourceToggle(
 }
 
 @Composable
-private fun WaveformScrubber(
-  progress: Float = 0f,
-  progressProvider: () -> Float = { progress },
-  trackKey: String,
-  accent: Color,
-  teal: Color,
-  barHeight: Dp = 44.dp,
-  onScrubFraction: (Float) -> Unit,
-  modifier: Modifier = Modifier
-) {
-  val density = LocalDensity.current
-  val currentOnScrub by rememberUpdatedState(onScrubFraction)
-  val currentProgressProvider by rememberUpdatedState(progressProvider)
-  var dragFraction by remember { mutableStateOf<Float?>(null) }
-
-  val playedStartColor = if (teal == DefaultTeal) Color(0xFF343BFF) else teal
-  val playedMidColor = if (teal == DefaultTeal) Color(0xFF911EFF) else lerp(teal, accent, 0.5f)
-
-  BoxWithConstraints(
-    modifier = modifier
-      .fillMaxWidth()
-      .height(barHeight)
-      .pointerInput(Unit) {
-        detectTapGestures { offset ->
-          val frac = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-          dragFraction = null
-          currentOnScrub(frac)
-        }
-      }
-      .pointerInput(Unit) {
-        detectHorizontalDragGestures(
-          onDragStart = { offset ->
-            val frac = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-            dragFraction = frac
-            currentOnScrub(frac)
-          },
-          onDragEnd = { dragFraction = null },
-          onDragCancel = { dragFraction = null },
-          onHorizontalDrag = { change, _ ->
-            change.consume()
-            val frac = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-            dragFraction = frac
-            currentOnScrub(frac)
-          }
-        )
-      }
-  ) {
-    val barW = with(density) { 2.1.dp.toPx() }
-    val gap = with(density) { 2.25.dp.toPx() }
-    val pitch = barW + gap
-    val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(pitch * 16f)
-    val count = ((widthPx + gap) / pitch).toInt().coerceIn(16, 160)
-    val barHeights = remember(trackKey, count) { buildWaveformProfile(trackKey, count) }
-
-    Canvas(modifier = Modifier.fillMaxSize()) {
-      val displayProgress = (dragFraction ?: currentProgressProvider()).coerceIn(0f, 1f)
-      val totalW = count * barW + (count - 1) * gap
-      val startX = ((size.width - totalW) / 2f).coerceAtLeast(0f)
-      val midY = size.height / 2f
-      val maxBarH = (size.height * 0.92f).coerceAtLeast(barW)
-      val playheadX = startX + totalW * displayProgress
-      val playedSpan = (playheadX - startX).coerceAtLeast(barW)
-
-      for (i in 0 until count) {
-        val amp = barHeights[i]
-        val bh = max(barW, maxBarH * amp)
-        val x = startX + i * pitch
-        val barCenterX = x + barW / 2f
-        val y = midY - bh / 2f
-        val isPlayed = displayProgress > 0f && (barCenterX <= playheadX || displayProgress >= 0.999f)
-        val color = if (isPlayed) {
-          val localT = ((barCenterX - startX) / playedSpan).coerceIn(0f, 1f)
-          if (localT < 0.5f) {
-            lerp(playedStartColor, playedMidColor, localT * 2f)
-          } else {
-            lerp(playedMidColor, accent, (localT - 0.5f) * 2f)
-          }
-        } else {
-          Color.White.copy(alpha = 0.90f)
-        }
-        drawRoundRect(
-          color = color,
-          topLeft = Offset(x, y),
-          size = Size(barW, bh),
-          cornerRadius = CornerRadius(barW / 2f, barW / 2f)
-        )
-      }
-    }
-  }
-}
-
-private fun buildWaveformProfile(seedKey: String, count: Int): FloatArray {
-  val seed = seedKey.hashCode().toLong()
-  var state = (seed xor 0x5DEECE66DL) and ((1L shl 48) - 1L)
-  fun nextUnit(): Float {
-    state = (state * 0x5DEECE66DL + 0xBL) and ((1L shl 48) - 1L)
-    return ((state ushr 24).toInt() / 16777216f).coerceIn(0f, 1f)
-  }
-
-  val phaseA = nextUnit() * 6.28f
-  val phaseB = nextUnit() * 6.28f
-  val phaseC = nextUnit() * 6.28f
-
-  return FloatArray(count) { i ->
-    val p = i.toFloat() / (count - 1).coerceAtLeast(1)
-    // Multi-phrase dynamic envelope (quiet intros, choruses, dips)
-    val phrase = 0.34f + 0.66f * abs(sin(p * PI.toFloat() * 3.2f + phaseA))
-    val beat = 0.25f + 0.75f * abs(sin(p * PI.toFloat() * 11.5f + phaseB))
-    val micro = 0.30f + 0.70f * abs(sin(p * PI.toFloat() * 27f + phaseC))
-    val rand = nextUnit()
-    val raw = when {
-      rand < 0.14f -> 0.03f // crisp center dot rest
-      rand < 0.32f -> 0.14f + nextUnit() * 0.18f
-      rand > 0.87f -> (0.76f + nextUnit() * 0.24f) * (0.65f + 0.35f * phrase)
-      else -> (0.28f + 0.56f * phrase * beat * (0.55f + 0.45f * micro))
-    }
-    raw.coerceIn(0.03f, 1.0f)
-  }
-}
-
-@Composable
-private fun StageVolumeOverlay(
-  visible: Boolean,
+private fun InlineVolumeSliderRow(
   volume: Float,
   isVolumeLocked: Boolean = false,
   onVolumeChange: (Float) -> Unit,
   onLockedVolumeAttempt: () -> Unit = {},
-  compact: Boolean,
-  accent: Color,
-  teal: Color,
-  modifier: Modifier = Modifier
-) {
-  AnimatedVisibility(
-    visible = visible,
-    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)),
-    exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.92f, animationSpec = tween(140)),
-    modifier = modifier
-  ) {
-    VerticalVolumeSlider(
-      volume = volume,
-      isVolumeLocked = isVolumeLocked,
-      onVolumeChange = onVolumeChange,
-      onLockedVolumeAttempt = onLockedVolumeAttempt,
-      compact = compact,
-      accent = accent,
-      teal = teal
-    )
-  }
-}
-
-@Composable
-private fun VerticalVolumeSlider(
-  volume: Float,
-  isVolumeLocked: Boolean,
-  onVolumeChange: (Float) -> Unit,
-  onLockedVolumeAttempt: () -> Unit,
   compact: Boolean,
   accent: Color,
   teal: Color,
@@ -3312,183 +3045,202 @@ private fun VerticalVolumeSlider(
   val animatedVol by animateFloatAsState(
     targetValue = clampedVolume,
     animationSpec = spring(stiffness = 600f, dampingRatio = 0.85f),
-    label = "verticalVolume"
+    label = "inlineHorizontalVolume"
   )
   val displayVol = if (isVolumeLocked) 1.0f else if (isDragging) clampedVolume else animatedVol
   val percentInt = (displayVol * 100).roundToInt().coerceIn(0, 100)
   val volumeLabel = stringResource(R.string.volume_slider_label)
   val muteToggleLabel = stringResource(R.string.volume_mute_toggle)
+  val iconSize = if (compact) 17.dp else 19.dp
 
-  val sliderHeight = if (compact) 118.dp else 150.dp
-
-  Row(
-    modifier = modifier,
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp)
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    horizontalAlignment = Alignment.CenterHorizontally
   ) {
     AnimatedVisibility(
       visible = isDragging,
-      enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.88f, animationSpec = tween(120)),
-      exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.88f, animationSpec = tween(160))
+      enter = fadeIn(tween(110)) + scaleIn(initialScale = 0.9f, animationSpec = tween(110)),
+      exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.9f, animationSpec = tween(150))
     ) {
       Surface(
         shape = RoundedCornerShape(12.dp),
         color = Color.Black.copy(alpha = 0.68f),
-        border = BorderStroke(1.dp, if (isVolumeLocked) teal.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.24f))
+        border = BorderStroke(1.dp, if (isVolumeLocked) teal.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.24f)),
+        modifier = Modifier.padding(bottom = 2.dp)
       ) {
         Text(
           text = if (isVolumeLocked) "100% DAC" else "$percentInt%",
-          fontSize = 11.5.sp,
+          fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
           color = if (isVolumeLocked) teal else Color.White,
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+          modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
         )
       }
     }
 
-    Box(
+    Row(
       modifier = Modifier
-        .width(48.dp)
-        .height(sliderHeight)
-        .semantics {
-          contentDescription = volumeLabel
-          stateDescription = if (isVolumeLocked) "100% DAC locked" else "$percentInt%"
-        }
-        .testTag("fs_vertical_volume_slider"),
-      contentAlignment = Alignment.Center
+        .fillMaxWidth()
+        .heightIn(min = if (compact) 40.dp else 46.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-      Column(
+      Box(
         modifier = Modifier
-          .fillMaxSize()
-          .padding(top = 6.dp, bottom = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-      ) {
-        Box(
-          modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth()
-            .pointerInput(Unit) {
-              detectTapGestures { offset ->
-                if (currentIsLocked) {
-                  currentOnLockedAttempt()
-                  return@detectTapGestures
-                }
-                val padPx = 6.dp.toPx()
-                val usableH = (size.height.toFloat() - padPx * 2f).coerceAtLeast(1f)
-                val next = (1f - ((offset.y - padPx) / usableH)).coerceIn(0f, 1f)
-                currentOnVolumeChange(next)
-              }
+          .minimumInteractiveComponentSize()
+          .size(if (compact) 34.dp else 38.dp)
+          .clip(CircleShape)
+          .clickable {
+            if (currentIsLocked) {
+              currentOnLockedAttempt()
+            } else if (clampedVolume > 0.01f) {
+              currentOnVolumeChange(0f)
+            } else {
+              currentOnVolumeChange(lastNonZeroVolume.coerceIn(0.2f, 1f))
             }
-            .pointerInput(Unit) {
-              detectVerticalDragGestures(
-                onDragStart = { offset ->
-                  isDragging = true
-                  if (currentIsLocked) {
-                    currentOnLockedAttempt()
-                    return@detectVerticalDragGestures
-                  }
-                  val padPx = 6.dp.toPx()
-                  val usableH = (size.height.toFloat() - padPx * 2f).coerceAtLeast(1f)
-                  val next = (1f - ((offset.y - padPx) / usableH)).coerceIn(0f, 1f)
-                  currentOnVolumeChange(next)
-                },
-                onDragEnd = { isDragging = false },
-                onDragCancel = { isDragging = false },
-                onVerticalDrag = { change, _ ->
-                  change.consume()
-                  if (currentIsLocked) return@detectVerticalDragGestures
-                  val padPx = 6.dp.toPx()
-                  val usableH = (size.height.toFloat() - padPx * 2f).coerceAtLeast(1f)
-                  val next = (1f - ((change.position.y - padPx) / usableH)).coerceIn(0f, 1f)
-                  currentOnVolumeChange(next)
-                }
-              )
-            },
-          contentAlignment = Alignment.Center
-        ) {
-          Canvas(
-            modifier = Modifier
-              .fillMaxSize()
-              .padding(vertical = 6.dp)
-          ) {
-            val trackW = 6.dp.toPx()
-            val trackH = size.height.coerceAtLeast(1f)
-            val left = (size.width - trackW) / 2f
-            val radius = trackW / 2f
-
-            // Inactive vertical rail
-            drawRoundRect(
-              color = Color.White.copy(alpha = 0.28f),
-              topLeft = Offset(left, 0f),
-              size = Size(trackW, trackH),
-              cornerRadius = CornerRadius(radius, radius)
-            )
-
-            // Active gradient fill from bottom up
-            val fillH = (trackH * displayVol).coerceIn(0f, trackH)
-            val thumbY = (trackH - fillH).coerceIn(0f, trackH)
-            if (fillH > 0.5f) {
-              drawRoundRect(
-                brush = Brush.verticalGradient(
-                  colors = listOf(teal, accent),
-                  startY = thumbY,
-                  endY = trackH
-                ),
-                topLeft = Offset(left, thumbY),
-                size = Size(trackW, fillH),
-                cornerRadius = CornerRadius(radius, radius)
-              )
-            }
-
-            // Thumb indicator
-            val thumbCenter = Offset(size.width / 2f, thumbY)
-            val glowRadius = (if (isDragging) 11.dp else 8.dp).toPx()
-            val thumbRadius = (if (isDragging) 6.5.dp else 5.dp).toPx()
-            drawCircle(
-              color = accent.copy(alpha = if (isDragging) 0.45f else 0.28f),
-              radius = glowRadius,
-              center = thumbCenter
-            )
-            drawCircle(
-              color = Color.White,
-              radius = thumbRadius,
-              center = thumbCenter
-            )
           }
-        }
+          .testTag("fs_volume_mute_button"),
+        contentAlignment = Alignment.Center
+      ) {
+        Icon(
+          imageVector = when {
+            isVolumeLocked -> AppIcons.Usb
+            displayVol <= 0.01f -> AppIcons.VolumeOff
+            else -> AppIcons.VolumeDown
+          },
+          contentDescription = if (isVolumeLocked) "Volume locked at 100% for Bit-Perfect USB DAC" else muteToggleLabel,
+          tint = when {
+            isVolumeLocked -> teal
+            displayVol <= 0.01f -> Color.White.copy(alpha = 0.48f)
+            else -> Color.White.copy(alpha = 0.80f)
+          },
+          modifier = Modifier.size(iconSize)
+        )
+      }
 
-        Box(
-          modifier = Modifier
-            .size(width = 48.dp, height = if (compact) 30.dp else 34.dp)
-            .clip(CircleShape)
-            .clickable {
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .height(if (compact) 34.dp else 38.dp)
+          .semantics {
+            contentDescription = volumeLabel
+            stateDescription = if (isVolumeLocked) "100% DAC locked" else "$percentInt%"
+          }
+          .pointerInput(Unit) {
+            detectTapGestures { offset ->
               if (currentIsLocked) {
                 currentOnLockedAttempt()
-              } else if (clampedVolume > 0.01f) {
-                currentOnVolumeChange(0f)
-              } else {
-                currentOnVolumeChange(lastNonZeroVolume.coerceIn(0.2f, 1f))
+                return@detectTapGestures
               }
+              val padPx = 8.dp.toPx()
+              val usableW = (size.width.toFloat() - padPx * 2f).coerceAtLeast(1f)
+              val next = ((offset.x - padPx) / usableW).coerceIn(0f, 1f)
+              currentOnVolumeChange(next)
             }
-            .testTag("fs_volume_mute_button"),
-          contentAlignment = Alignment.Center
+          }
+          .pointerInput(Unit) {
+            detectHorizontalDragGestures(
+              onDragStart = { offset ->
+                isDragging = true
+                if (currentIsLocked) {
+                  currentOnLockedAttempt()
+                  return@detectHorizontalDragGestures
+                }
+                val padPx = 8.dp.toPx()
+                val usableW = (size.width.toFloat() - padPx * 2f).coerceAtLeast(1f)
+                val next = ((offset.x - padPx) / usableW).coerceIn(0f, 1f)
+                currentOnVolumeChange(next)
+              },
+              onDragEnd = { isDragging = false },
+              onDragCancel = { isDragging = false },
+              onHorizontalDrag = { change, _ ->
+                change.consume()
+                if (currentIsLocked) return@detectHorizontalDragGestures
+                val padPx = 8.dp.toPx()
+                val usableW = (size.width.toFloat() - padPx * 2f).coerceAtLeast(1f)
+                val next = ((change.position.x - padPx) / usableW).coerceIn(0f, 1f)
+                currentOnVolumeChange(next)
+              }
+            )
+          }
+          .testTag("fs_volume_slider"),
+        contentAlignment = Alignment.Center
+      ) {
+        Canvas(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 8.dp)
         ) {
-          Icon(
-            imageVector = when {
-              isVolumeLocked -> AppIcons.Usb
-              displayVol <= 0.01f -> AppIcons.VolumeOff
-              displayVol < 0.5f -> AppIcons.VolumeDown
-              else -> AppIcons.VolumeUp
-            },
-            contentDescription = if (isVolumeLocked) "Volume locked at 100% for Bit-Perfect USB DAC" else muteToggleLabel,
-            tint = when {
-              isVolumeLocked -> teal
-              displayVol <= 0.01f -> Color.White.copy(alpha = 0.55f)
-              else -> Color.White.copy(alpha = 0.92f)
-            },
-            modifier = Modifier.size(if (compact) 16.dp else 18.dp)
+          val trackH = (if (isDragging) 5.5.dp else 4.dp).toPx()
+          val trackW = size.width.coerceAtLeast(1f)
+          val top = (size.height - trackH) / 2f
+          val radius = trackH / 2f
+
+          // Inactive horizontal rail
+          drawRoundRect(
+            color = Color.White.copy(alpha = 0.24f),
+            topLeft = Offset(0f, top),
+            size = Size(trackW, trackH),
+            cornerRadius = CornerRadius(radius, radius)
+          )
+
+          // Active volume fill
+          val fillW = (trackW * displayVol).coerceIn(0f, trackW)
+          if (fillW > 0.5f) {
+            drawRoundRect(
+              brush = Brush.horizontalGradient(
+                colors = if (isVolumeLocked) {
+                  listOf(teal.copy(alpha = 0.85f), teal)
+                } else {
+                  listOf(Color.White.copy(alpha = 0.92f), lerp(Color.White, accent, 0.26f))
+                },
+                startX = 0f,
+                endX = fillW
+              ),
+              topLeft = Offset(0f, top),
+              size = Size(fillW, trackH),
+              cornerRadius = CornerRadius(radius, radius)
+            )
+          }
+
+          // Smooth circular volume thumb + soft glow
+          val thumbCenter = Offset(fillW, size.height / 2f)
+          val glowRadius = (if (isDragging) 12.dp else 8.dp).toPx()
+          val thumbRadius = (if (isDragging) 6.5.dp else 5.dp).toPx()
+          drawCircle(
+            color = (if (isVolumeLocked) teal else accent).copy(alpha = if (isDragging) 0.42f else 0.22f),
+            radius = glowRadius,
+            center = thumbCenter
+          )
+          drawCircle(
+            color = Color.White,
+            radius = thumbRadius,
+            center = thumbCenter
           )
         }
+      }
+
+      Box(
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .size(if (compact) 34.dp else 38.dp)
+          .clip(CircleShape)
+          .clickable {
+            if (currentIsLocked) {
+              currentOnLockedAttempt()
+            } else {
+              currentOnVolumeChange((clampedVolume + 0.10f).coerceIn(0f, 1f))
+            }
+          }
+          .testTag("fs_volume_max_button"),
+        contentAlignment = Alignment.Center
+      ) {
+        Icon(
+          imageVector = if (isVolumeLocked) AppIcons.Usb else AppIcons.VolumeUp,
+          contentDescription = if (isVolumeLocked) "Volume locked at 100% for Bit-Perfect USB DAC" else "Increase volume",
+          tint = if (isVolumeLocked) teal else Color.White.copy(alpha = 0.84f),
+          modifier = Modifier.size(iconSize)
+        )
       }
     }
   }

@@ -7,4 +7,7 @@
     <string name="donation_button_cd">Buy me a coffee donation QR</string>
     <string name="donation_modal_title">Buy Me a Coffee</string>
     <string name="donation_qr_cd">InstaPay QR code for voluntary developer support</string>
+    <string name="now_playing_lyrics_syncing">Syncing lyrics…</string>
+    <string name="now_playing_lyrics_cue">Tap to open karaoke lyrics</string>
+    <string name="now_playing_lyrics_open_cd">Open karaoke lyrics</string>
 </resources>

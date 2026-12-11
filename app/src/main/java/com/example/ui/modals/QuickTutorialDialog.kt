@@ -79,7 +79,7 @@ fun QuickTutorialDialog(
         tint = palette.accent,
         badge = "Library & Sync",
         title = "Local Library & Folder Sync",
-        description = "Your device audio scans automatically so Playlists, Songs, Artists, Folders, and Online stay organized.",
+        description = "Your device audio scans automatically so Online, Playlists, Songs, Artists, and Folders stay organized.",
         tips = listOf(
           "Swipe across library tabs or pull down to refresh—tap Sync in the header anytime to link folders or import files.",
           "Tracks downloaded from YT music beta save into Music/artSie/music and show up in Songs & Folders."
@@ -103,7 +103,7 @@ fun QuickTutorialDialog(
         title = "Mini Player & Clean Stage",
         description = "Tap or swipe up the Mini Player bar anytime to open the full-screen stage and synced lyrics.",
         tips = listOf(
-          "In landscape mode, player controls hide automatically for an unobstructed visualizer and artwork stage.",
+          "In landscape mode, player controls hide automatically for an unobstructed vinyl and artwork stage.",
           "Tap the active bottom tab (Playing, Lyrics, or Shuffle) anytime to show or hide playback controls."
         )
       ),
@@ -125,7 +125,7 @@ fun QuickTutorialDialog(
         title = "Hands-Free Voice & Glass UI",
         description = "Tap Voice in the header to play songs, shuffle favorites, skip tracks, or adjust volume using tap-to-speak commands.",
         tips = listOf(
-          "Open Theme or Settings for 5-band EQ, Bass Boost, visualizers, wallpapers, background videos, and custom fonts.",
+          "Open Theme or Settings for 5-band EQ, Bass Boost, wallpapers, background videos, and custom fonts.",
           "Supports offline .SF2 SoundFonts and .TTF / .OTF lyric fonts with privacy-first Scoped Storage."
         )
       )

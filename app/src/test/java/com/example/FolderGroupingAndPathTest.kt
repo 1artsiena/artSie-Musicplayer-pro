@@ -36,7 +36,7 @@ class FolderGroupingAndPathTest {
   @Test
   fun mainTabs_includeFoldersAndOnlineInPlaceOfAlbumsAndGenres() {
     assertEquals(
-      listOf("Playlists", "Songs", "Artists", "Folders", "Online"),
+      listOf("Online", "Playlists", "Songs", "Artists", "Folders"),
       MainTab.entries.map { it.title }
     )
     assertEquals(

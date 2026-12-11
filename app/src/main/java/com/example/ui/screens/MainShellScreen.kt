@@ -130,6 +130,7 @@ import com.example.ui.components.CoverArtImage
 import com.example.ui.components.LocalAsyncImage
 import com.example.ui.components.LocalSharedArtworkTransition
 import com.example.ui.components.PillButton
+import com.example.ui.components.cleanGradientCard
 import com.example.ui.components.computePagerTabSelectionWeight
 import com.example.ui.components.drawPagerSlidingPill
 import com.example.ui.components.isTvDevice
@@ -194,6 +195,8 @@ fun MainShellScreen(
   val themeConfig by viewModel.themeConfig.collectAsStateWithLifecycle()
   val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
   val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
+  val prevTrack by viewModel.prevTrackInQueue.collectAsStateWithLifecycle()
+  val nextTrack by viewModel.nextTrackInQueue.collectAsStateWithLifecycle()
   val upNextTracks by viewModel.upNextTracks.collectAsStateWithLifecycle()
   val activeTrackLyrics by viewModel.activeTrackLyrics.collectAsStateWithLifecycle()
 
@@ -522,6 +525,8 @@ fun MainShellScreen(
               FullScreenPlayerSheetSection(
                 viewModel = viewModel,
                 track = currentTrack,
+                prevTrack = prevTrack,
+                nextTrack = nextTrack,
                 allTracks = tracks,
                 upNextTracks = upNextTracks,
                 lyrics = activeTrackLyrics,
@@ -785,6 +790,8 @@ fun MainShellScreen(
               FullScreenPlayerSheetSection(
                 viewModel = viewModel,
                 track = currentTrack,
+                prevTrack = prevTrack,
+                nextTrack = nextTrack,
                 allTracks = tracks,
                 upNextTracks = upNextTracks,
                 lyrics = activeTrackLyrics,
@@ -851,7 +858,7 @@ fun MainShellScreen(
                   artworkPath = morphArtworkPath,
                   contentDescription = currentTrack?.title ?: "Morphing album artwork",
                   showTextInEmblem = false,
-                  thumbnailSizeDp = maxOf(morphedWidthDp, morphedHeightDp),
+                  thumbnailSizeDp = 160.dp,
                   modifier = Modifier.fillMaxSize()
                 )
               }
@@ -1179,7 +1186,7 @@ private fun AppHeaderSection(
           shape = CircleShape,
           color = palette.elevatedSurfaceTop,
           border = BorderStroke(1.dp, palette.glassBorder),
-          shadowElevation = if (palette.isDark) 0.dp else 2.dp,
+          shadowElevation = if (palette.isDark || palette.isGlassActive) 0.dp else 2.dp,
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
@@ -1207,7 +1214,7 @@ private fun AppHeaderSection(
           shape = CircleShape,
           color = palette.elevatedSurfaceTop,
           border = BorderStroke(1.dp, palette.glassBorder),
-          shadowElevation = if (palette.isDark) 0.dp else 2.dp,
+          shadowElevation = if (palette.isDark || palette.isGlassActive) 0.dp else 2.dp,
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
@@ -1240,7 +1247,7 @@ private fun AppHeaderSection(
         shape = CircleShape,
         color = palette.elevatedSurfaceTop,
         border = BorderStroke(1.dp, palette.glassBorder),
-        shadowElevation = if (palette.isDark) 0.dp else 1.5.dp
+        shadowElevation = if (palette.isDark || palette.isGlassActive) 0.dp else 1.5.dp
       ) {
         Row(
           modifier = Modifier.padding(
@@ -1414,15 +1421,18 @@ private fun MainTabPillBar(
     )
   }
 
-  Surface(
-    shape = CircleShape,
-    color = Color.Transparent,
-    border = BorderStroke(1.dp, palette.glassBorder),
-    shadowElevation = if (palette.isDark) 0.dp else 3.dp,
+  Box(
     modifier = Modifier
       .fillMaxWidth()
-      .clip(CircleShape)
-      .background(barBrush)
+      .cleanGradientCard(
+        shape = CircleShape,
+        brush = barBrush,
+        borderWidth = 1.dp,
+        borderColor = palette.glassBorder,
+        shadowElevation = if (palette.isDark) 0.dp else 3.dp,
+        allowShadow = !palette.isGlassActive,
+        shadowColor = palette.softShadowColor
+      )
   ) {
     Box(
       modifier = Modifier
@@ -1644,6 +1654,8 @@ private fun VoiceStatusBanner(
 private fun FullScreenPlayerSheetSection(
   viewModel: MusicPlayerViewModel,
   track: Track?,
+  prevTrack: Track? = null,
+  nextTrack: Track? = null,
   allTracks: List<Track>,
   upNextTracks: List<Track>,
   lyrics: List<LyricLine>,
@@ -1677,6 +1689,8 @@ private fun FullScreenPlayerSheetSection(
 
   FullScreenPlayerSheet(
     track = track,
+    prevTrack = prevTrack,
+    nextTrack = nextTrack,
     allTracks = allTracks,
     upNextTracks = upNextTracks,
     playbackState = playbackMeta,
@@ -1698,6 +1712,7 @@ private fun FullScreenPlayerSheetSection(
     onOpenSleepTimer = { viewModel.setShowSleepTimerModal(true) },
     onTogglePlayPause = { viewModel.togglePlayPause() },
     onPrev = { viewModel.playPrev() },
+    onSwipePrev = { viewModel.playPrev(forceSkip = true) },
     onNext = { viewModel.playNext() },
     onSeekBy = { viewModel.seekBy(it) },
     onSeekTo = { viewModel.seekTo(it) },
@@ -1760,7 +1775,7 @@ private fun LibraryPagerContent(
       .distinctUntilChanged()
   }.collectAsStateWithLifecycle(initialValue = null to false)
 
-  val cardShape = RoundedCornerShape(cornerRadiusDp.dp)
+  val cardShape = RoundedCornerShape(cornerRadiusDp.coerceAtLeast(14f).dp)
   val tabs = MainTab.entries
   val tabCount = tabs.size
 

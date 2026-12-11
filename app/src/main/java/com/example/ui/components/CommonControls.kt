@@ -55,10 +55,12 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
@@ -146,6 +148,36 @@ fun Modifier.interactiveTap(
     .then(clickableModifier)
 }
 
+/**
+ * Single-pass rounded gradient card modifier that applies outer shadow ONLY when opaque
+ * (so hardware shadow never bleeds behind translucent surfaces) and matches clip & border shape.
+ */
+fun Modifier.cleanGradientCard(
+  shape: Shape,
+  brush: Brush,
+  borderWidth: Dp = 1.dp,
+  borderColor: Color,
+  shadowElevation: Dp = 0.dp,
+  allowShadow: Boolean = true,
+  shadowColor: Color = Color(0x1A0F172A)
+): Modifier = this
+  .then(
+    if (allowShadow && shadowElevation > 0.dp) {
+      Modifier.shadow(
+        elevation = shadowElevation,
+        shape = shape,
+        clip = false,
+        ambientColor = shadowColor,
+        spotColor = shadowColor
+      )
+    } else {
+      Modifier
+    }
+  )
+  .clip(shape)
+  .background(brush)
+  .border(borderWidth, borderColor, shape)
+
 @Composable
 fun PillButton(
   onClick: () -> Unit,
@@ -163,7 +195,7 @@ fun PillButton(
   val topColor = when {
     danger -> dangerColor.copy(alpha = alphaFactor)
     primary -> palette.accent.copy(alpha = alphaFactor)
-    else -> palette.elevatedSurfaceTop.copy(alpha = alphaFactor)
+    else -> palette.elevatedSurfaceTop.copy(alpha = if (enabled) palette.elevatedSurfaceTop.alpha else alphaFactor * palette.elevatedSurfaceTop.alpha)
   }
   val bottomColor = when {
     danger -> Color(0xFFDC2626).copy(alpha = alphaFactor)
@@ -173,7 +205,7 @@ fun PillButton(
       blue = (palette.accent.blue * 0.88f).coerceIn(0f, 1f),
       alpha = alphaFactor
     )
-    else -> palette.elevatedSurfaceBottom.copy(alpha = alphaFactor)
+    else -> palette.elevatedSurfaceBottom.copy(alpha = if (enabled) palette.elevatedSurfaceBottom.alpha else alphaFactor * palette.elevatedSurfaceBottom.alpha)
   }
   val fg = when {
     danger -> Color.White.copy(alpha = alphaFactor)
@@ -186,35 +218,44 @@ fun PillButton(
     else -> palette.glassBorder
   }
   val pillBrush = remember(topColor, bottomColor) {
-    androidx.compose.ui.graphics.Brush.verticalGradient(listOf(topColor, bottomColor))
+    Brush.verticalGradient(listOf(topColor, bottomColor))
+  }
+  val canDrawShadow = enabled && (primary || danger || !palette.isGlassActive)
+  val shadowElev = when {
+    !canDrawShadow -> 0.dp
+    primary || danger -> 2.5.dp
+    !palette.isDark -> 1.5.dp
+    else -> 0.dp
   }
 
-  Surface(
-    shape = CircleShape,
-    color = Color.Transparent,
-    contentColor = fg,
-    border = BorderStroke(1.dp, borderColor),
-    shadowElevation = when {
-      !enabled -> 0.dp
-      primary || danger -> 3.dp
-      !palette.isDark -> 1.5.dp
-      else -> 0.dp
-    },
+  Box(
     modifier = modifier
       .defaultMinSize(minHeight = minHeight)
-      .clip(CircleShape)
-      .background(pillBrush)
+      .cleanGradientCard(
+        shape = CircleShape,
+        brush = pillBrush,
+        borderWidth = 1.dp,
+        borderColor = borderColor,
+        shadowElevation = shadowElev,
+        allowShadow = canDrawShadow,
+        shadowColor = palette.softShadowColor
+      )
       .then(
         if (enabled) Modifier.interactiveTap(focusShape = CircleShape, onClick = onClick)
         else Modifier
-      )
+      ),
+    contentAlignment = Alignment.Center
   ) {
-    Row(
-      modifier = Modifier.padding(contentPadding),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.Center,
-      content = content
-    )
+    androidx.compose.runtime.CompositionLocalProvider(
+      androidx.compose.material3.LocalContentColor provides fg
+    ) {
+      Row(
+        modifier = Modifier.padding(contentPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        content = content
+      )
+    }
   }
 }
 
@@ -229,19 +270,23 @@ fun CompactPillTextField(
 ) {
   val palette = LocalPlayerPalette.current
   val fieldBrush = remember(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom) {
-    androidx.compose.ui.graphics.Brush.verticalGradient(
+    Brush.verticalGradient(
       listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom)
     )
   }
-  Surface(
-    shape = CircleShape,
-    color = Color.Transparent,
-    border = BorderStroke(1.dp, palette.glassBorder),
-    shadowElevation = if (palette.isDark) 0.dp else 2.dp,
+  Box(
     modifier = modifier
       .height(36.dp)
-      .clip(CircleShape)
-      .background(fieldBrush)
+      .cleanGradientCard(
+        shape = CircleShape,
+        brush = fieldBrush,
+        borderWidth = 1.dp,
+        borderColor = palette.glassBorder,
+        shadowElevation = if (palette.isDark || palette.isGlassActive) 0.dp else 1.5.dp,
+        allowShadow = !palette.isGlassActive,
+        shadowColor = palette.softShadowColor
+      ),
+    contentAlignment = Alignment.CenterStart
   ) {
     Row(
       modifier = Modifier

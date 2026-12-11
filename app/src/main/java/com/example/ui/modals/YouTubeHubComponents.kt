@@ -76,6 +76,7 @@ import com.example.model.YouTubeTrackItem
 import com.example.ui.components.CoverArtImage
 import com.example.ui.components.LocalSharedArtworkTransition
 import com.example.ui.components.PillButton
+import com.example.ui.components.cleanGradientCard
 import com.example.ui.components.interactiveTap
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.icons.AppIcons
@@ -95,15 +96,18 @@ internal fun YouTubeSearchInputRow(
   val searchBrush = remember(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom) {
     Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
   }
-  Surface(
-    shape = CircleShape,
-    color = Color.Transparent,
-    border = BorderStroke(1.dp, palette.glassBorder),
-    shadowElevation = if (palette.isDark) 0.dp else 2.5.dp,
+  Box(
     modifier = Modifier
       .fillMaxWidth()
-      .clip(CircleShape)
-      .background(searchBrush)
+      .cleanGradientCard(
+        shape = CircleShape,
+        brush = searchBrush,
+        borderWidth = 1.dp,
+        borderColor = palette.glassBorder,
+        shadowElevation = if (palette.isDark) 0.dp else 2.5.dp,
+        allowShadow = !palette.isGlassActive,
+        shadowColor = palette.softShadowColor
+      )
   ) {
     Row(
       modifier = Modifier
@@ -273,18 +277,22 @@ internal fun YouTubePlaylistShelf(
           Brush.verticalGradient(listOf(top, bottom))
         }
 
-        Surface(
-          shape = RoundedCornerShape(18.dp),
-          color = Color.Transparent,
-          border = BorderStroke(if (isHighlighted) 1.3.dp else 1.dp, borderColor),
-          shadowElevation = shadowElev,
+        val plShape = RoundedCornerShape(18.dp)
+        Box(
           modifier = Modifier
             .width(152.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(cardBrush)
+            .cleanGradientCard(
+              shape = plShape,
+              brush = cardBrush,
+              borderWidth = if (isHighlighted) 1.3.dp else 1.dp,
+              borderColor = borderColor,
+              shadowElevation = shadowElev,
+              allowShadow = !palette.isGlassActive,
+              shadowColor = palette.softShadowColor
+            )
             .onFocusChanged { isFocused = it.isFocused }
             .interactiveTap(
-              focusShape = RoundedCornerShape(18.dp),
+              focusShape = plShape,
               onClick = { onOpenPlaylist(pl.playlistId) }
             )
             .testTag("youtube_playlist_card_${pl.playlistId}")
@@ -297,11 +305,6 @@ internal fun YouTubePlaylistShelf(
               modifier = Modifier
                 .fillMaxWidth()
                 .height(106.dp)
-                .shadow(
-                  elevation = if (palette.isDark) 0.dp else 3.dp,
-                  shape = RoundedCornerShape(13.dp),
-                  clip = false
-                )
                 .clip(RoundedCornerShape(13.dp))
                 .border(
                   width = 0.75.dp,
@@ -419,17 +422,21 @@ internal fun YouTubeTrackRow(
     }
   }
 
-  Surface(
-    shape = RoundedCornerShape(15.dp),
-    color = Color.Transparent,
-    border = BorderStroke(if (isHighlighted) 1.25.dp else 1.dp, borderColor),
-    shadowElevation = shadowElev,
+  val ytRowShape = RoundedCornerShape(15.dp)
+  Box(
     modifier = Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(15.dp))
-      .background(rowBrush)
+      .cleanGradientCard(
+        shape = ytRowShape,
+        brush = rowBrush,
+        borderWidth = if (isHighlighted) 1.25.dp else 1.dp,
+        borderColor = borderColor,
+        shadowElevation = shadowElev,
+        allowShadow = !palette.isGlassActive,
+        shadowColor = palette.softShadowColor
+      )
       .onFocusChanged { isFocused = it.isFocused }
-      .interactiveTap(focusShape = RoundedCornerShape(15.dp)) {
+      .interactiveTap(focusShape = ytRowShape) {
         sharedTransition?.captureTrackRowTap(
           boundsInRoot = artworkBoundsInRoot,
           cornerRadiusPx = artRadiusPx,
@@ -454,11 +461,6 @@ internal fun YouTubeTrackRow(
               artworkBoundsInRoot = coords.boundsInRoot()
             }
           }
-          .shadow(
-            elevation = if (palette.isDark) 0.dp else 2.5.dp,
-            shape = RoundedCornerShape(11.dp),
-            clip = false
-          )
           .clip(RoundedCornerShape(11.dp))
           .border(
             width = 0.75.dp,
@@ -738,15 +740,18 @@ internal fun YouTubeDownloadTaskRow(
   val rowBrush = remember(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom) {
     Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
   }
-  Surface(
-    shape = RoundedCornerShape(15.dp),
-    color = Color.Transparent,
-    border = BorderStroke(1.dp, palette.glassBorder),
-    shadowElevation = if (palette.isDark) 0.dp else 1.5.dp,
+  Box(
     modifier = Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(15.dp))
-      .background(rowBrush)
+      .cleanGradientCard(
+        shape = RoundedCornerShape(15.dp),
+        brush = rowBrush,
+        borderWidth = 1.dp,
+        borderColor = palette.glassBorder,
+        shadowElevation = if (palette.isDark) 0.dp else 1.5.dp,
+        allowShadow = !palette.isGlassActive,
+        shadowColor = palette.softShadowColor
+      )
       .testTag("youtube_download_task_${task.videoId}")
   ) {
     Column(

@@ -106,6 +106,7 @@ import com.example.ui.components.CompactPillTextField
 import com.example.ui.components.CoverArtImage
 import com.example.ui.components.LocalSharedArtworkTransition
 import com.example.ui.components.PillButton
+import com.example.ui.components.cleanGradientCard
 import com.example.ui.components.formatMillis
 import com.example.ui.components.interactiveTap
 import com.example.ui.components.tvFocusHighlight
@@ -184,7 +185,8 @@ fun LibraryTabHost(
 ) {
   val palette = LocalPlayerPalette.current
   val settings = LocalAppSettings.current
-  val cardRadius = (settings.cornerRadiusDp * 1.15f).coerceAtLeast(16f).dp
+  val cardRadius = settings.cornerRadiusDp.coerceAtLeast(14f).dp
+  val cardShape = RoundedCornerShape(cardRadius)
   val hostBrush = remember(palette.glassCardSurface, palette.elevatedSurfaceBottom) {
     Brush.verticalGradient(
       listOf(
@@ -194,15 +196,17 @@ fun LibraryTabHost(
     )
   }
 
-  Surface(
-    shape = RoundedCornerShape(cardRadius),
-    color = Color.Transparent,
-    border = BorderStroke(1.dp, palette.glassBorder),
-    shadowElevation = if (palette.isDark) 0.dp else 6.dp,
+  Box(
     modifier = modifier
       .fillMaxSize()
-      .clip(RoundedCornerShape(cardRadius))
-      .background(hostBrush)
+      .cleanGradientCard(
+        shape = cardShape,
+        brush = hostBrush,
+        borderWidth = 1.dp,
+        borderColor = palette.glassBorder,
+        shadowElevation = 0.dp,
+        allowShadow = false
+      )
   ) {
     PullToRefreshBox(
       isRefreshing = isRefreshing,
@@ -358,15 +362,18 @@ private fun PlaylistsTabContent(
     val subTabBarBrush = remember(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom) {
       Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
     }
-    Surface(
-      shape = CircleShape,
-      color = Color.Transparent,
-      border = BorderStroke(1.dp, palette.glassBorder),
-      shadowElevation = if (palette.isDark) 0.dp else 2.dp,
+    Box(
       modifier = Modifier
         .fillMaxWidth()
-        .clip(CircleShape)
-        .background(subTabBarBrush)
+        .cleanGradientCard(
+          shape = CircleShape,
+          brush = subTabBarBrush,
+          borderWidth = 1.dp,
+          borderColor = palette.glassBorder,
+          shadowElevation = if (palette.isDark) 0.dp else 2.dp,
+          allowShadow = !palette.isGlassActive,
+          shadowColor = palette.softShadowColor
+        )
     ) {
       BoxWithConstraints(
         modifier = Modifier
@@ -1154,18 +1161,22 @@ private fun FolderRowCard(
     Brush.verticalGradient(listOf(top, bottom))
   }
 
-  Surface(
-    shape = RoundedCornerShape(radius),
-    color = Color.Transparent,
-    border = BorderStroke(1.dp, borderColor),
-    shadowElevation = shadowElev,
+  val folderShape = RoundedCornerShape(radius)
+  Box(
     modifier = Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(radius))
-      .background(cardBrush)
+      .cleanGradientCard(
+        shape = folderShape,
+        brush = cardBrush,
+        borderWidth = 1.dp,
+        borderColor = borderColor,
+        shadowElevation = shadowElev,
+        allowShadow = !palette.isGlassActive,
+        shadowColor = palette.softShadowColor
+      )
       .onFocusChanged { isFocused = it.isFocused }
       .interactiveTap(
-        focusShape = RoundedCornerShape(radius),
+        focusShape = folderShape,
         onClick = onClick,
         onLongClick = {
           haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1184,11 +1195,6 @@ private fun FolderRowCard(
       Box(
         modifier = Modifier
           .size(46.dp)
-          .shadow(
-            elevation = if (palette.isDark) 0.dp else 2.dp,
-            shape = RoundedCornerShape(12.dp),
-            clip = false
-          )
           .clip(RoundedCornerShape(12.dp))
           .background(
             Brush.linearGradient(
@@ -1630,17 +1636,21 @@ private fun MediaGridCard(
     Brush.verticalGradient(listOf(top, bottom))
   }
 
-  Surface(
-    shape = RoundedCornerShape(radius),
-    color = Color.Transparent,
-    border = BorderStroke(if (isSelectedOrFocused) 1.3.dp else 1.dp, borderColor),
-    shadowElevation = shadowElev,
+  val gridShape = RoundedCornerShape(radius)
+  Box(
     modifier = modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(radius))
-      .background(cardBrush)
+      .cleanGradientCard(
+        shape = gridShape,
+        brush = cardBrush,
+        borderWidth = if (isSelectedOrFocused) 1.3.dp else 1.dp,
+        borderColor = borderColor,
+        shadowElevation = shadowElev,
+        allowShadow = !palette.isGlassActive,
+        shadowColor = palette.softShadowColor
+      )
       .onFocusChanged { isFocused = it.isFocused }
-      .interactiveTap(focusShape = RoundedCornerShape(radius), onClick = onClick)
+      .interactiveTap(focusShape = gridShape, onClick = onClick)
   ) {
     Column(
       modifier = Modifier.padding(10.dp),
@@ -1650,11 +1660,6 @@ private fun MediaGridCard(
         modifier = Modifier
           .fillMaxWidth()
           .aspectRatio(1f)
-          .shadow(
-            elevation = if (palette.isDark) 0.dp else 3.dp,
-            shape = RoundedCornerShape(artRadius),
-            clip = false
-          )
           .clip(RoundedCornerShape(artRadius))
           .border(
             width = 0.75.dp,
@@ -1755,17 +1760,21 @@ fun TrackRow(
     }
   }
 
-  Surface(
-    shape = RoundedCornerShape(radius),
-    color = Color.Transparent,
-    border = BorderStroke(if (isHighlighted) 1.25.dp else 1.dp, borderColor),
-    shadowElevation = shadowElev,
+  val rowShape = RoundedCornerShape(radius)
+  Box(
     modifier = Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(radius))
-      .background(rowBrush)
+      .cleanGradientCard(
+        shape = rowShape,
+        brush = rowBrush,
+        borderWidth = if (isHighlighted) 1.25.dp else 1.dp,
+        borderColor = borderColor,
+        shadowElevation = shadowElev,
+        allowShadow = !palette.isGlassActive,
+        shadowColor = palette.softShadowColor
+      )
       .onFocusChanged { isFocused = it.isFocused }
-      .interactiveTap(focusShape = RoundedCornerShape(radius)) {
+      .interactiveTap(focusShape = rowShape) {
         sharedTransition?.captureTrackRowTap(
           boundsInRoot = artworkBoundsInRoot,
           cornerRadiusPx = artRadiusPx,
@@ -1791,11 +1800,6 @@ fun TrackRow(
               artworkBoundsInRoot = coords.boundsInRoot()
             }
           }
-          .shadow(
-            elevation = if (palette.isDark) 0.dp else 2.5.dp,
-            shape = RoundedCornerShape(artRadius),
-            clip = false
-          )
           .clip(RoundedCornerShape(artRadius))
           .border(
             width = 0.75.dp,
@@ -2007,7 +2011,7 @@ internal fun DashedEmptyState(
         shape = RoundedCornerShape(16.dp),
         color = palette.elevatedSurfaceTop,
         border = BorderStroke(1.dp, palette.glassBorder),
-        shadowElevation = if (palette.isDark) 0.dp else 4.dp,
+        shadowElevation = if (palette.isDark || palette.isGlassActive) 0.dp else 4.dp,
         modifier = Modifier.size(52.dp)
       ) {
         Box(contentAlignment = Alignment.Center) {

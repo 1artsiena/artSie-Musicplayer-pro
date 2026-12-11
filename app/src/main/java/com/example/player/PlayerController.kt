@@ -721,7 +721,7 @@ class PlayerController(private val context: Context) {
             YouTubeStreamCache.registerTrackHint(videoId, track.title, track.artist)
             YouTubeStreamCache.evict(context, videoId)
             if (!isMidStreamFormatSwitch) {
-              InnerTubeClient.invalidateStream(videoId)
+              InnerTubeClient.reportStreamFailure(videoId, null, 403)
             }
             _playbackState.update { it.copy(isBuffering = true) }
             streamRecoveryJob?.cancel()
@@ -730,6 +730,7 @@ class PlayerController(private val context: Context) {
                 InnerTubeClient.resolveAudioStreamBlocking(
                   videoId = videoId,
                   quality = YouTubeStreamCache.getActiveQuality(),
+                  excludedUrls = if (isMidStreamFormatSwitch) emptySet() else setOf("__recover_tier2__"),
                   verifyPlayback = true,
                   fallbackTitle = track.title,
                   fallbackArtist = track.artist
@@ -1612,14 +1613,14 @@ class PlayerController(private val context: Context) {
     }
   }
 
-  fun previous() {
+  fun previous(forceSkip: Boolean = false) {
     streamRecoveryJob?.cancel()
     activeRecoveryAttemptedTrackId = null
     cancelSourceCrossfade()
     val controller = mediaController ?: return
     val stayInMidi = _playbackState.value.activeSource == PlaybackSource.MIDI
     val currentPos = if (stayInMidi) midiSynth.currentPositionMs() else controller.currentPosition
-    if (currentPos > 3500L) {
+    if (!forceSkip && currentPos > 3500L) {
       seekTo(0L)
       return
     }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,8 +36,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -49,6 +52,7 @@ import com.example.model.MainTab
 import com.example.model.PlayerSheetTab
 import com.example.ui.components.isTvDevice
 import com.example.ui.screens.MainShellScreen
+import com.example.ui.theme.LocalPlayerPalette
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.MusicPlayerViewModel
 import com.example.voice.VoiceListeningMode
@@ -408,6 +412,18 @@ class MainActivity : ComponentActivity() {
         themeConfig = themeConfig,
         appSettings = appSettings
       ) {
+        val playerPalette = LocalPlayerPalette.current
+        val currentView = LocalView.current
+        val useLightStatusAndNavContent = uiState.isFullScreenOpen || playerPalette.isDark
+        if (!currentView.isInEditMode) {
+          SideEffect {
+            val window = (currentView.context as? Activity)?.window ?: this@MainActivity.window
+            val controller = WindowCompat.getInsetsController(window, currentView)
+            controller.isAppearanceLightStatusBars = !useLightStatusAndNavContent
+            controller.isAppearanceLightNavigationBars = !useLightStatusAndNavContent
+          }
+        }
+
         Box(
           modifier = Modifier
             .fillMaxSize()

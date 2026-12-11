@@ -140,7 +140,7 @@ class PlaybackService : MediaSessionService() {
           val failedUrls = HashSet<String>()
           var lastError: Throwable? = null
           var failedMidStreamSignature: String? = null
-          for (attempt in 0 until 3) {
+          for (attempt in 0 until 4) {
             val activeQuality = latestYtQuality
             val resolved = InnerTubeClient.resolveAudioStreamBlocking(
               videoId = videoId,
@@ -183,7 +183,7 @@ class PlaybackService : MediaSessionService() {
               val retryableCode = (e as? HttpDataSource.InvalidResponseCodeException)?.responseCode
               val shouldRetry = retryableCode == null || retryableCode in setOf(401, 403, 404, 410, 416, 429)
               InnerTubeClient.reportStreamFailure(videoId, resolved, retryableCode)
-              if (shouldRetry && attempt < 2) {
+              if (shouldRetry && attempt < 3) {
                 failedUrls.add(resolved.url)
                 if (dataSpec.position > 0L) {
                   if (failedMidStreamSignature == null) {

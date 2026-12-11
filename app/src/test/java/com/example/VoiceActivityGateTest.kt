@@ -20,7 +20,6 @@ class VoiceActivityGateTest {
     assertEquals(VoiceListeningMode.OFF, ui.mode)
     assertFalse(settings.talkBackEnabled)
     assertFalse(settings.talkBackAnnounceTracks)
-    assertFalse(settings.visualizer.enabled)
     assertFalse(theme.glassEnabled)
     assertEquals(setOf(VoiceListeningMode.OFF, VoiceListeningMode.ONE_SHOT), VoiceListeningMode.entries.toSet())
   }

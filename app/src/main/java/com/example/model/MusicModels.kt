@@ -3,11 +3,11 @@ package com.example.model
 import androidx.compose.runtime.Immutable
 
 enum class MainTab(val title: String) {
+  ONLINE("Online"),
   PLAYLISTS("Playlists"),
   SONGS("Songs"),
   ARTISTS("Artists"),
-  FOLDERS("Folders"),
-  ONLINE("Online")
+  FOLDERS("Folders")
 }
 
 enum class PlaylistSubTab(val title: String) {
@@ -80,13 +80,6 @@ enum class LyricsFontOption(val label: String) {
   INSTRUMENT_SERIF("Instrument Serif (Tall)"),
   SERIF("Georgia (Classic Serif)"),
   MONO("JetBrains Mono")
-}
-
-enum class VisualizerStyle(val label: String) {
-  NEBULA_WAVE("Nebula Wave (Bass Reactive)"),
-  AURORA("Aurora Bloom"),
-  BARS("Bottom Frequency Bars"),
-  MIRROR("Center Mirror Wave")
 }
 
 enum class CoverAnimStyle(val label: String) {
@@ -347,17 +340,6 @@ enum class KineticWordSizeTier {
 }
 
 @Immutable
-data class VisualizerSettings(
-  val enabled: Boolean = false,
-  val style: VisualizerStyle = VisualizerStyle.NEBULA_WAVE,
-  val widthPercent: Float = 100f,
-  val heightPercent: Float = 100f,
-  val color1Hex: Long = 0xFFF500D6,
-  val color2Hex: Long = 0xFF00D8FF,
-  val matchThemeColors: Boolean = false
-)
-
-@Immutable
 data class BitPerfectStatus(
   val preferenceEnabled: Boolean = false,
   val isOsSupported: Boolean = false,
@@ -404,7 +386,6 @@ data class AppSettings(
   val bitPerfectUsbEnabled: Boolean = false,
   val eq: EqSettings = EqSettings(),
   val lyrics: LyricsSettings = LyricsSettings(),
-  val visualizer: VisualizerSettings = VisualizerSettings(),
   val coverAnim: CoverAnimStyle = CoverAnimStyle.SPIN,
   val coverAnimSpeed: Float = 1.0f,
   val coverBeatBounce: Boolean = true,

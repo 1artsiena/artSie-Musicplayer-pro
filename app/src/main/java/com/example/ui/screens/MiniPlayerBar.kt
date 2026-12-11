@@ -76,6 +76,7 @@ import com.example.model.Track
 import com.example.player.PlaybackUiState
 import com.example.ui.components.CoverArtImage
 import com.example.ui.components.LocalSharedArtworkTransition
+import com.example.ui.components.cleanGradientCard
 import com.example.ui.components.interactiveTap
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.LocalPlayerPalette
@@ -164,15 +165,18 @@ fun MiniPlayerBar(
   }
   val resolvedShadow = if (shadowElevation > 0.dp) shadowElevation else if (palette.isDark) 4.dp else 10.dp
 
-  Surface(
-    shape = shape,
-    color = Color.Transparent,
-    border = BorderStroke(1.dp, animatedBorderColor),
-    shadowElevation = resolvedShadow,
+  Box(
     modifier = modifier
       .fillMaxWidth()
-      .clip(shape)
-      .background(surfaceBrush)
+      .cleanGradientCard(
+        shape = shape,
+        brush = surfaceBrush,
+        borderWidth = 1.dp,
+        borderColor = animatedBorderColor,
+        shadowElevation = resolvedShadow,
+        allowShadow = !palette.isGlassActive,
+        shadowColor = palette.softShadowColor
+      )
       .pointerInput(Unit) {
         val velocityTracker = VelocityTracker()
         awaitEachGesture {
@@ -332,18 +336,14 @@ fun MiniPlayerBar(
               .onGloballyPositioned { coords ->
                 sharedTransition?.updateMiniPlayerBounds(coords, miniCornerPx)
               }
-              .shadow(
-                elevation = if (palette.isDark) 0.dp else 3.dp,
-                shape = RoundedCornerShape(11.dp),
-                clip = false
-              )
               .clip(RoundedCornerShape(11.dp))
           ) {
             CoverArtImage(
-              artworkPath = if (allowArtworkLoad) currentTrack?.artworkPath else null,
+              artworkPath = currentTrack?.artworkPath,
               contentDescription = currentTrack?.title ?: "Default cover",
               showTextInEmblem = false,
               thumbnailSizeDp = 46.dp,
+              cacheOnly = !allowArtworkLoad,
               modifier = Modifier.matchParentSize()
             )
           }

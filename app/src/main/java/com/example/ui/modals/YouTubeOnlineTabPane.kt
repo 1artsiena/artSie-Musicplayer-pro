@@ -61,6 +61,7 @@ import com.example.model.YouTubePlaylistDetail
 import com.example.model.YouTubeSearchFilter
 import com.example.model.YouTubeTrackItem
 import com.example.ui.components.PillButton
+import com.example.ui.components.cleanGradientCard
 import com.example.ui.components.interactiveTap
 import com.example.ui.icons.AppIcons
 import com.example.ui.theme.LocalPlayerPalette
@@ -683,7 +684,7 @@ private fun YouTubeHomeFeedPane(
         shape = CircleShape,
         color = palette.elevatedSurfaceTop,
         border = BorderStroke(1.dp, palette.glassBorder),
-        shadowElevation = if (palette.isDark) 0.dp else 2.dp
+        shadowElevation = if (palette.isDark || palette.isGlassActive) 0.dp else 2.dp
       ) {
         IconButton(
           onClick = { onSelectMood(state.selectedMood, true) },
@@ -815,19 +816,22 @@ private fun YouTubeCategoryPill(
     label = "catPillBorder"
   )
 
-  Surface(
-    shape = CircleShape,
-    color = Color.Transparent,
-    border = BorderStroke(1.dp, borderColor),
-    shadowElevation = when {
-      selected -> 4.dp
-      !palette.isDark -> 1.5.dp
-      else -> 0.dp
-    },
+  Box(
     modifier = modifier
       .defaultMinSize(minHeight = 33.dp)
-      .clip(CircleShape)
-      .background(Brush.verticalGradient(listOf(bgTop, bgBottom)))
+      .cleanGradientCard(
+        shape = CircleShape,
+        brush = Brush.verticalGradient(listOf(bgTop, bgBottom)),
+        borderWidth = 1.dp,
+        borderColor = borderColor,
+        shadowElevation = when {
+          selected -> 4.dp
+          !palette.isDark -> 1.5.dp
+          else -> 0.dp
+        },
+        allowShadow = selected || !palette.isGlassActive,
+        shadowColor = palette.softShadowColor
+      )
       .interactiveTap(focusShape = CircleShape, onClick = onClick)
   ) {
     Row(
