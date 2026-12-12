@@ -172,7 +172,12 @@ class SettingsDataStore(private val context: Context) {
     val LIBRARY_PANE_HIDDEN = booleanPreferencesKey("session_library_pane_hidden")
     val LAST_TRACK_ID = stringPreferencesKey("session_last_track_id")
     val LAST_POSITION_MS = longPreferencesKey("session_last_position_ms")
+    val LYRICS_OFFSETS_JSON = stringPreferencesKey("lyrics_offsets_json")
   }
+
+  val lyricsOffsetsFlow: Flow<Map<String, Long>> = context.musicDataStore.data.map { p ->
+    decodeLyricsOffsets(p[Keys.LYRICS_OFFSETS_JSON])
+  }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
   val sessionStateFlow: Flow<PersistedSessionState> = context.musicDataStore.data.map { p ->
     val d = PersistedSessionState()
@@ -537,9 +542,61 @@ class SettingsDataStore(private val context: Context) {
     }
   }
 
+  suspend fun saveTrackLyricsOffset(trackSignature: String, offsetMs: Long) {
+    if (trackSignature.isBlank()) return
+    val clamped = offsetMs.coerceIn(-10_000L, 10_000L)
+    context.musicDataStore.edit { p ->
+      val mutable = decodeLyricsOffsets(p[Keys.LYRICS_OFFSETS_JSON]).toMutableMap()
+      if (clamped == 0L) {
+        mutable.remove(trackSignature)
+      } else {
+        mutable[trackSignature] = clamped
+      }
+      p[Keys.LYRICS_OFFSETS_JSON] = encodeLyricsOffsets(mutable)
+    }
+  }
+
+  suspend fun removeTrackLyricsOffset(trackSignature: String) {
+    if (trackSignature.isBlank()) return
+    context.musicDataStore.edit { p ->
+      val mutable = decodeLyricsOffsets(p[Keys.LYRICS_OFFSETS_JSON]).toMutableMap()
+      if (mutable.remove(trackSignature) != null) {
+        p[Keys.LYRICS_OFFSETS_JSON] = encodeLyricsOffsets(mutable)
+      }
+    }
+  }
+
   private inline fun <reified T : Enum<T>> safeEnum(name: String?, fallback: T): T {
     if (name.isNullOrBlank()) return fallback
     return runCatching { enumValueOf<T>(name) }.getOrDefault(fallback)
+  }
+
+  private fun encodeLyricsOffsets(map: Map<String, Long>): String {
+    if (map.isEmpty()) return ""
+    val obj = JSONObject()
+    map.forEach { (sig, offset) ->
+      if (sig.isNotBlank() && offset != 0L) {
+        obj.put(sig, offset)
+      }
+    }
+    return obj.toString()
+  }
+
+  private fun decodeLyricsOffsets(raw: String?): Map<String, Long> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return runCatching {
+      val obj = JSONObject(raw)
+      val out = LinkedHashMap<String, Long>(obj.length())
+      val keys = obj.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        if (k.isNotBlank()) {
+          val v = obj.optLong(k, 0L).coerceIn(-10_000L, 10_000L)
+          if (v != 0L) out[k] = v
+        }
+      }
+      out
+    }.getOrDefault(emptyMap())
   }
 
   private fun encodeCustomFonts(list: List<CustomLyricsFont>): String {

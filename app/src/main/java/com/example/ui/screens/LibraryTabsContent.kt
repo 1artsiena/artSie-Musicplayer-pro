@@ -246,6 +246,8 @@ fun LibraryTabHost(
         MainTab.SONGS -> SongsTabContent(
           totalTrackCount = totalTrackCount,
           filteredTracks = filteredSongs,
+          subFilter = subFilter,
+          subFilterTracks = subFilterTracks,
           favorites = favorites,
           currentTrackId = currentTrackId,
           isPlaying = isPlaying,
@@ -254,11 +256,13 @@ fun LibraryTabHost(
           listState = scrollStates.songsListState,
           onSearchQueryChange = onSearchQueryChange,
           onSortOrderChange = onSortOrderChange,
+          onClearSubFilter = onClearSubFilter,
           onPlayTrack = onPlayTrack,
           onToggleFavorite = onToggleFavorite,
           onEditTrack = onEditTrack,
           onPickPlaylistForTrack = onPickPlaylistForTrack,
           onShuffleAll = onShuffleAll,
+          onShuffleTracks = onShuffleTracks,
           onPickAudioFiles = onPickAudioFiles
         )
 
@@ -1250,6 +1254,8 @@ private fun FolderRowCard(
 private fun SongsTabContent(
   totalTrackCount: Int,
   filteredTracks: List<Track>,
+  subFilter: SubFilter? = null,
+  subFilterTracks: List<Track> = emptyList(),
   favorites: Set<String>,
   currentTrackId: String?,
   isPlaying: Boolean,
@@ -1258,15 +1264,41 @@ private fun SongsTabContent(
   listState: LazyListState,
   onSearchQueryChange: (String) -> Unit,
   onSortOrderChange: (SortOrder) -> Unit,
+  onClearSubFilter: () -> Unit = {},
   onPlayTrack: (Track, List<Track>) -> Unit,
   onToggleFavorite: (Track) -> Unit,
   onEditTrack: (Track) -> Unit,
   onPickPlaylistForTrack: (Track) -> Unit,
   onShuffleAll: () -> Unit,
+  onShuffleTracks: (List<Track>) -> Unit = {},
   onPickAudioFiles: () -> Unit
 ) {
   val palette = LocalPlayerPalette.current
   var showSortMenu by remember { mutableStateOf(false) }
+  val isAlbumFilter = subFilter?.type == "album"
+  val displayedTracks = remember(isAlbumFilter, subFilterTracks, filteredTracks, searchQuery, sortOrder) {
+    if (!isAlbumFilter) {
+      filteredTracks
+    } else {
+      val q = searchQuery.trim()
+      val searched = if (q.isEmpty()) {
+        subFilterTracks
+      } else {
+        subFilterTracks.filter {
+          it.title.contains(q, ignoreCase = true) ||
+            it.artist.contains(q, ignoreCase = true) ||
+            it.album.contains(q, ignoreCase = true)
+        }
+      }
+      when (sortOrder) {
+        SortOrder.ADDED_DESC -> searched.sortedByDescending { it.addedAt }
+        SortOrder.ADDED_ASC -> searched.sortedBy { it.addedAt }
+        SortOrder.TITLE -> searched.sortedBy { it.title.lowercase() }
+        SortOrder.ARTIST -> searched.sortedBy { it.artist.lowercase() }
+        SortOrder.DURATION -> searched.sortedByDescending { it.durationMs }
+      }
+    }
+  }
 
   Column(
     modifier = Modifier
@@ -1346,37 +1378,103 @@ private fun SongsTabContent(
       }
     }
 
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-      ) {
-        Text(
-          text = "All Songs",
-          fontFamily = PlusJakartaFontFamily,
-          fontSize = 17.sp,
-          fontWeight = FontWeight.ExtraBold,
-          letterSpacing = (-0.3).sp,
-          color = palette.text
-        )
-        CountBadgePill("${filteredTracks.size} songs")
+    if (isAlbumFilter) {
+      val albumArtPath = remember(subFilterTracks) {
+        subFilterTracks.firstOrNull { !it.artworkPath.isNullOrBlank() }?.artworkPath
       }
-      PillButton(
-        onClick = onShuffleAll,
-        primary = true,
-        modifier = Modifier.testTag("songs_shuffle_all_button")
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("album_subfilter_header"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
       ) {
-        Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(4.dp))
-        Text("Shuffle all", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.weight(1f)
+        ) {
+          PillButton(
+            onClick = onClearSubFilter,
+            modifier = Modifier.testTag("album_back_button")
+          ) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Back", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+          }
+          if (!albumArtPath.isNullOrBlank()) {
+            CoverArtImage(
+              artworkPath = albumArtPath,
+              contentDescription = subFilter?.value ?: "Album",
+              modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(8.dp))
+            )
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = subFilter?.value.orEmpty(),
+              fontFamily = PlusJakartaFontFamily,
+              fontSize = 15.5.sp,
+              fontWeight = FontWeight.ExtraBold,
+              color = palette.text,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+            Text(
+              text = "Album • ${displayedTracks.size} song${if (displayedTracks.size == 1) "" else "s"}",
+              fontSize = 11.sp,
+              color = palette.muted,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
+        if (displayedTracks.isNotEmpty()) {
+          PillButton(
+            onClick = { onShuffleTracks(displayedTracks) },
+            primary = true,
+            modifier = Modifier.testTag("album_shuffle_all_button")
+          ) {
+            Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Shuffle all", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+    } else {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Text(
+            text = "All Songs",
+            fontFamily = PlusJakartaFontFamily,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.3).sp,
+            color = palette.text
+          )
+          CountBadgePill("${displayedTracks.size} songs")
+        }
+        PillButton(
+          onClick = onShuffleAll,
+          primary = true,
+          modifier = Modifier.testTag("songs_shuffle_all_button")
+        ) {
+          Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("Shuffle all", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
       }
     }
 
-    if (filteredTracks.isEmpty()) {
+    if (displayedTracks.isEmpty()) {
       DashedEmptyState(
         icon = AppIcons.MusicNote,
         title = if (totalTrackCount == 0) "Your Library is Empty" else "No Matching Songs",
@@ -1397,7 +1495,7 @@ private fun SongsTabContent(
         contentPadding = PaddingValues(bottom = 12.dp)
       ) {
         items(
-          items = filteredTracks,
+          items = displayedTracks,
           key = { t -> "song_${t.id}" },
           contentType = { _ -> "track_row" }
         ) { track ->
@@ -1406,7 +1504,7 @@ private fun SongsTabContent(
             isActive = track.id == currentTrackId,
             isPlaying = isPlaying && track.id == currentTrackId,
             isFavorite = favorites.contains(track.signature),
-            onClick = { onPlayTrack(track, filteredTracks) },
+            onClick = { onPlayTrack(track, displayedTracks) },
             onToggleFavorite = { onToggleFavorite(track) },
             onEdit = { onEditTrack(track) },
             onAddToPlaylist = { onPickPlaylistForTrack(track) }

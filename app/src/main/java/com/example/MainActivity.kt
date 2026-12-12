@@ -16,9 +16,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import com.example.model.Track
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
@@ -117,9 +119,23 @@ class MainActivity : ComponentActivity() {
       var pendingLrcCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
       var pendingMidiCallback by remember { mutableStateOf<((AttachedMidi) -> Unit)?>(null) }
       var pendingExportDraft by remember { mutableStateOf<TrackExportDraft?>(null) }
+      var pendingDeleteDeviceTrack by remember { mutableStateOf<Track?>(null) }
       var audioDeniedInSession by remember { mutableStateOf(false) }
       var micDeniedInSession by remember { mutableStateOf(false) }
       var pendingOneShotMic by remember { mutableStateOf(false) }
+
+      val deleteDeviceTrackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+      ) { result ->
+        val targetTrack = pendingDeleteDeviceTrack
+        pendingDeleteDeviceTrack = null
+        if (targetTrack != null) {
+          viewModel.completeDeleteTrackFromDevice(
+            track = targetTrack,
+            deleted = result.resultCode == Activity.RESULT_OK
+          )
+        }
+      }
 
       val searchIntent = pendingSearchIntentState.value
       LaunchedEffect(searchIntent) {
@@ -512,6 +528,16 @@ class MainActivity : ComponentActivity() {
               val suggestion = viewModel.buildExportSuggestion(draft)
               safeLaunch("Save dialog unavailable on this device") {
                 exportCopyLauncher.launch(suggestion.mimeType to suggestion.suggestedFileName)
+              }
+            },
+            onRequestDeleteTrackFromDevice = { track ->
+              viewModel.requestDeleteTrackFromDevice(track) { intentSender ->
+                pendingDeleteDeviceTrack = track
+                safeLaunch("Device delete confirmation unavailable") {
+                  deleteDeviceTrackLauncher.launch(
+                    IntentSenderRequest.Builder(intentSender).build()
+                  )
+                }
               }
             },
             onPickWallpaperImage = {

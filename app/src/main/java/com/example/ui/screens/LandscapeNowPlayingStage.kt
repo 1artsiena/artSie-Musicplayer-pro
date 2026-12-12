@@ -120,7 +120,15 @@ internal fun LandscapeNowPlayingRechordStage(
   onOpenSettings: () -> Unit,
   onOpenAudioSettings: () -> Unit,
   onSwitchLayout: () -> Unit = {},
-  onSelectTab: (PlayerSheetTab) -> Unit
+  onSelectTab: (PlayerSheetTab) -> Unit,
+  lyricsOffsetMs: Long = 0L,
+  onOpenAlbum: () -> Unit = {},
+  onOpenArtist: () -> Unit = {},
+  onOpenSongInfo: () -> Unit = {},
+  onOpenLyricsOffset: () -> Unit = {},
+  onCopyLog: () -> Unit = {},
+  onRequestRemoveFromLibrary: () -> Unit = {},
+  onRequestDeleteFromDevice: () -> Unit = {}
 ) {
   val palette = LocalPlayerPalette.current
 
@@ -426,6 +434,14 @@ internal fun LandscapeNowPlayingRechordStage(
               onAddToPlaylist = onAddToPlaylist,
               onOpenSleepTimer = onOpenSleepTimer,
               onOpenSettings = onOpenSettings,
+              lyricsOffsetMs = lyricsOffsetMs,
+              onOpenAlbum = onOpenAlbum,
+              onOpenArtist = onOpenArtist,
+              onOpenSongInfo = onOpenSongInfo,
+              onOpenLyricsOffset = onOpenLyricsOffset,
+              onCopyLog = onCopyLog,
+              onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+              onRequestDeleteFromDevice = onRequestDeleteFromDevice,
               currentLayout = settings.nowPlayingLayout,
               onSwitchNowPlayingLayout = onSwitchLayout,
               buttonSizeDp = btnSize,

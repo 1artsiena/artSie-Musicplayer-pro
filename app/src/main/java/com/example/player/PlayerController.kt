@@ -24,6 +24,7 @@ import com.example.model.Track
 import com.example.model.VoiceDuckingBehavior
 import com.example.model.youTubeVideoId
 import com.example.player.midi.MidiSynthEngine
+import com.example.util.DiagnosticLogBuffer
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -658,6 +659,9 @@ class PlayerController(private val context: Context) {
         }
         refreshCurrentTrackMidiMeta(id ?: _playbackState.value.currentTrackId)
         syncQueueFromController(controller)
+        findTrackById(id)?.let { transitioned ->
+          DiagnosticLogBuffer.log("Player", "Track transition: ${transitioned.title} — ${transitioned.artist} (reason=$reason)")
+        }
       }
 
       override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -773,6 +777,8 @@ class PlayerController(private val context: Context) {
           return
         }
 
+        val errDetail = extractPlaybackErrorDetail(error).ifBlank { error.errorCodeName }
+        DiagnosticLogBuffer.log("PlayerError", "Track=${track?.title ?: "unknown"} ($errDetail)")
         _playbackState.update { it.copy(isBuffering = false) }
         onPlaybackError?.invoke("Playback error for \"${track?.title ?: "track"}\"")
       }
@@ -813,6 +819,7 @@ class PlayerController(private val context: Context) {
           else ->
             "Unable to stream \"${track?.title ?: "track"}\". Check connection or retry."
         }
+        DiagnosticLogBuffer.log("YouTubeError", "${track?.title ?: "track"}: $detail")
         _playbackState.update { it.copy(isBuffering = false) }
         onPlaybackError?.invoke(msg)
       }

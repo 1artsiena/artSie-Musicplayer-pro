@@ -63,6 +63,13 @@ object AppIcons {
     buildVector("ClearAll", "M5,13h14v-2H5V13zM3,17h14v-2H3V17zM7,7v2h14V7H7z")
   }
 
+  val ContentCopy: ImageVector by lazy {
+    buildVector(
+      "ContentCopy",
+      "M16,1H4c-1.1,0 -2,0.9 -2,2v14h2V3h12V1zm3,4H8c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h11c1.1,0 2,-0.9 2,-2V7c0,-1.1 -0.9,-2 -2,-2zm0,16H8V7h11v14z"
+    )
+  }
+
   val DeleteOutline: ImageVector by lazy {
     buildVector(
       "DeleteOutline",
@@ -130,6 +137,13 @@ object AppIcons {
     )
   }
 
+  val InfoOutline: ImageVector by lazy {
+    buildVector(
+      "InfoOutline",
+      "M11,7h2v2h-2V7zM11,11h2v6h-2V11zM12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8z"
+    )
+  }
+
   val LibraryMusic: ImageVector by lazy {
     buildVector(
       "LibraryMusic",
@@ -190,6 +204,13 @@ object AppIcons {
     buildVector("Pause", "M6,19h4V5H6v14zM14,5v14h4V5h-4z")
   }
 
+  val PersonOutline: ImageVector by lazy {
+    buildVector(
+      "PersonOutline",
+      "M12,5.9c1.16,0 2.1,0.94 2.1,2.1s-0.94,2.1 -2.1,2.1S9.9,9.16 9.9,8s0.94,-2.1 2.1,-2.1zM12,14.9c2.97,0 6.1,1.46 6.1,2.1v1.1H5.9V17c0,-0.64 3.13,-2.1 6.1,-2.1zM12,4C9.79,4 8,5.79 8,8s1.79,4 4,4 4,-1.79 4,-4 -1.79,-4 -4,-4zM12,13c-2.67,0 -8,1.34 -8,4v3h16v-3c0,-2.66 -5.33,-4 -8,-4z"
+    )
+  }
+
   val Piano: ImageVector by lazy {
     buildVector(
       "Piano",
@@ -201,6 +222,14 @@ object AppIcons {
     buildVector(
       "PlaylistAdd",
       "M14,10H3v2h11V10zM14,6H3v2h11V6zM18,14v-4h-2v4h-4v2h4v4h2v-4h4v-2H18zM3,16h7v-2H3V16z",
+      autoMirror = true
+    )
+  }
+
+  val PlaylistRemove: ImageVector by lazy {
+    buildVector(
+      "PlaylistRemove",
+      "M14,10H3v2h11V10zM14,6H3v2h11V6zM3,16h7v-2H3V16zM14.41,22L17,19.41L19.59,22L21,20.59L18.41,18L21,15.41L19.59,14L17,16.59L14.41,14L13,15.41L15.59,18L13,20.59L14.41,22z",
       autoMirror = true
     )
   }
@@ -317,6 +346,13 @@ object AppIcons {
     buildVector(
       "Timer",
       "M15,1H9v2h6V1zM11,14h2V8h-2V14zM19.03,7.39l1.42,-1.42c-0.43,-0.51 -0.9,-0.99 -1.41,-1.41l-1.42,1.42C16.07,4.74 14.12,4 12,4c-4.97,0 -9,4.03 -9,9s4.02,9 9,9 9,-4.03 9,-9C21,10.88 20.26,8.93 19.03,7.39zM12,20c-3.87,0 -7,-3.13 -7,-7s3.13,-7 7,-7 7,3.13 7,7 -3.13,7 -7,7z"
+    )
+  }
+
+  val Tune: ImageVector by lazy {
+    buildVector(
+      "Tune",
+      "M3,17v2h6v-2H3zM3,5v2h10V5H3zM13,21v-2h8v-2h-8v-2h-2v6h2zM7,9v2H3v2h4v2h2V9H7zM21,13v-2H11v2h10zM15,9h2V7h4V5h-4V3h-2v6z"
     )
   }
 

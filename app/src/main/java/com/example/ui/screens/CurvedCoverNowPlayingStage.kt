@@ -123,6 +123,7 @@ import com.example.ui.theme.ArtworkAmbientPalette
 import com.example.ui.theme.FavoritePink
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.ui.theme.resolveLyricsFontFamily
+import com.example.util.LyricsOffsetMath
 import com.example.viewmodel.ActiveLyricsSourceMeta
 import com.example.voice.VoiceListeningMode
 import com.example.voice.VoiceUiState
@@ -324,7 +325,15 @@ internal fun CurvedCoverPortraitStage(
   onOpenSettings: () -> Unit,
   onOpenAudioSettings: () -> Unit,
   onSwitchLayout: () -> Unit,
-  onSelectTab: (PlayerSheetTab) -> Unit
+  onSelectTab: (PlayerSheetTab) -> Unit,
+  lyricsOffsetMs: Long = 0L,
+  onOpenAlbum: () -> Unit = {},
+  onOpenArtist: () -> Unit = {},
+  onOpenSongInfo: () -> Unit = {},
+  onOpenLyricsOffset: () -> Unit = {},
+  onCopyLog: () -> Unit = {},
+  onRequestRemoveFromLibrary: () -> Unit = {},
+  onRequestDeleteFromDevice: () -> Unit = {}
 ) {
   val palette = LocalPlayerPalette.current
   val density = LocalDensity.current
@@ -593,7 +602,9 @@ internal fun CurvedCoverPortraitStage(
             fontSizeSp = if (compact || stageH < 680.dp) 13.5f else 14.5f,
             accentColor = palette.accent,
             tealColor = palette.teal,
-            onSeekToMs = onSeekTo,
+            onSeekToMs = { lineMs ->
+              onSeekTo(LyricsOffsetMath.computeLineSeekTargetMs(lineMs / 1000f, lyricsOffsetMs))
+            },
             onOpenFullLyrics = { onSelectTab(PlayerSheetTab.LYRICS) },
             modifier = Modifier
               .weight(1f)
@@ -688,6 +699,14 @@ internal fun CurvedCoverPortraitStage(
             onAddToPlaylist = onAddToPlaylist,
             onOpenSleepTimer = onOpenSleepTimer,
             onOpenSettings = onOpenSettings,
+            lyricsOffsetMs = lyricsOffsetMs,
+            onOpenAlbum = onOpenAlbum,
+            onOpenArtist = onOpenArtist,
+            onOpenSongInfo = onOpenSongInfo,
+            onOpenLyricsOffset = onOpenLyricsOffset,
+            onCopyLog = onCopyLog,
+            onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+            onRequestDeleteFromDevice = onRequestDeleteFromDevice,
             currentLayout = settings.nowPlayingLayout,
             onSwitchNowPlayingLayout = onSwitchLayout,
             buttonSizeDp = actionBtnSize,
@@ -844,7 +863,15 @@ internal fun CurvedCoverLandscapeStage(
   onOpenSettings: () -> Unit,
   onOpenAudioSettings: () -> Unit,
   onSwitchLayout: () -> Unit,
-  onSelectTab: (PlayerSheetTab) -> Unit
+  onSelectTab: (PlayerSheetTab) -> Unit,
+  lyricsOffsetMs: Long = 0L,
+  onOpenAlbum: () -> Unit = {},
+  onOpenArtist: () -> Unit = {},
+  onOpenSongInfo: () -> Unit = {},
+  onOpenLyricsOffset: () -> Unit = {},
+  onCopyLog: () -> Unit = {},
+  onRequestRemoveFromLibrary: () -> Unit = {},
+  onRequestDeleteFromDevice: () -> Unit = {}
 ) {
   val palette = LocalPlayerPalette.current
   val density = LocalDensity.current
@@ -1133,7 +1160,9 @@ internal fun CurvedCoverLandscapeStage(
           fontSizeSp = if (compact) 13.5f else 15f,
           accentColor = palette.accent,
           tealColor = palette.teal,
-          onSeekToMs = onSeekTo,
+          onSeekToMs = { lineMs ->
+            onSeekTo(LyricsOffsetMath.computeLineSeekTargetMs(lineMs / 1000f, lyricsOffsetMs))
+          },
           onOpenFullLyrics = { onSelectTab(PlayerSheetTab.LYRICS) },
           modifier = Modifier
             .weight(1f, fill = false)
@@ -1229,6 +1258,14 @@ internal fun CurvedCoverLandscapeStage(
               onAddToPlaylist = onAddToPlaylist,
               onOpenSleepTimer = onOpenSleepTimer,
               onOpenSettings = onOpenSettings,
+              lyricsOffsetMs = lyricsOffsetMs,
+              onOpenAlbum = onOpenAlbum,
+              onOpenArtist = onOpenArtist,
+              onOpenSongInfo = onOpenSongInfo,
+              onOpenLyricsOffset = onOpenLyricsOffset,
+              onCopyLog = onCopyLog,
+              onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+              onRequestDeleteFromDevice = onRequestDeleteFromDevice,
               currentLayout = settings.nowPlayingLayout,
               onSwitchNowPlayingLayout = onSwitchLayout,
               buttonSizeDp = btnSize,

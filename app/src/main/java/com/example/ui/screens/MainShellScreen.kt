@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
@@ -137,16 +140,19 @@ import com.example.ui.components.drawPagerSlidingPill
 import com.example.ui.components.isTvDevice
 import com.example.ui.components.rememberSharedArtworkTransitionState
 import com.example.ui.components.tvFocusHighlight
+import com.example.ui.modals.ConfirmTrackActionDialog
 import com.example.ui.modals.DonationDialog
 import com.example.ui.modals.EditTrackDialog
 import com.example.ui.modals.LocalSyncDialog
 import com.example.ui.modals.LyricsEditorDialog
+import com.example.ui.modals.LyricsOffsetDialog
 import com.example.ui.modals.LyricsProviderDialog
 import com.example.ui.modals.PlaylistPickerDialog
 import com.example.ui.modals.PolicyLegalDialog
 import com.example.ui.modals.QuickTutorialDialog
 import com.example.ui.modals.SettingsDialog
 import com.example.ui.modals.SleepTimerDialog
+import com.example.ui.modals.SongInfoDialog
 import com.example.ui.modals.ThemeVisualsDialog
 import com.example.ui.modals.WelcomeSyncDialog
 import com.example.ui.modals.YouTubeOnlineTabPane
@@ -183,7 +189,8 @@ fun MainShellScreen(
   onPickWallpaperImage: () -> Unit,
   onPickFallbackCoverImage: () -> Unit,
   onPickBgVideo: () -> Unit,
-  onMicTap: () -> Unit
+  onMicTap: () -> Unit,
+  onRequestDeleteTrackFromDevice: (Track) -> Unit = {}
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
@@ -200,10 +207,18 @@ fun MainShellScreen(
   val nextTrack by viewModel.nextTrackInQueue.collectAsStateWithLifecycle()
   val upNextTracks by viewModel.upNextTracks.collectAsStateWithLifecycle()
   val activeTrackLyrics by viewModel.activeTrackLyrics.collectAsStateWithLifecycle()
+  val activeTrackLyricsMeta by viewModel.activeTrackLyricsMeta.collectAsStateWithLifecycle()
+  val lyricsOffsetsMs by viewModel.lyricsOffsetsMs.collectAsStateWithLifecycle()
 
   val palette = LocalPlayerPalette.current
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+
+  fun copyTextToClipboard(label: String, text: String, toastMessage: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+    viewModel.showToast(toastMessage)
+  }
 
   LaunchedEffect(uiState.toastMessage) {
     if (uiState.toastMessage != null) {
@@ -1081,6 +1096,74 @@ fun MainShellScreen(
       )
     }
 
+    uiState.songInfoTrack?.let { infoTrack ->
+      val infoMeta = if (infoTrack.id == currentTrack?.id) {
+        activeTrackLyricsMeta
+      } else {
+        com.example.viewmodel.ActiveLyricsSourceMeta()
+      }
+      SongInfoDialog(
+        track = infoTrack,
+        attachedMidi = customMidiMap[infoTrack.signature],
+        lyricsMeta = infoMeta,
+        lyricsOffsetMs = lyricsOffsetsMs[infoTrack.signature] ?: 0L,
+        onCopyInfo = { summary ->
+          copyTextToClipboard("Song Info", summary, "Song info copied to clipboard")
+        },
+        onDismiss = { viewModel.openSongInfoModal(null) }
+      )
+    }
+
+    uiState.lyricsOffsetTrack?.let { offsetTrack ->
+      val playbackStateSnapshot by viewModel.playbackState.collectAsStateWithLifecycle()
+      val offsetLyrics = remember(offsetTrack.id, currentTrack?.id, activeTrackLyrics) {
+        if (offsetTrack.id == currentTrack?.id) activeTrackLyrics else emptyList()
+      }
+      LyricsOffsetDialog(
+        track = offsetTrack,
+        currentOffsetMs = lyricsOffsetsMs[offsetTrack.signature] ?: 0L,
+        lyrics = offsetLyrics,
+        playbackState = playbackStateSnapshot,
+        positionMsProvider = { playbackStateSnapshot.currentPositionMs },
+        onOffsetChange = { newOffset -> viewModel.setLyricsOffsetMs(offsetTrack, newOffset) },
+        onReset = { viewModel.setLyricsOffsetMs(offsetTrack, 0L) },
+        onDismiss = { viewModel.openLyricsOffsetModal(null) }
+      )
+    }
+
+    uiState.confirmRemoveLibraryTrack?.let { remTrack ->
+      ConfirmTrackActionDialog(
+        title = "Remove from Library?",
+        track = remTrack,
+        message = "This removes the song from your app library and playlists. Your audio file stays untouched on your device.",
+        confirmLabel = "Remove",
+        isDanger = false,
+        testTagPrefix = "confirm_remove_library",
+        onConfirm = {
+          viewModel.removeTrackFromLibrary(remTrack)
+          viewModel.openConfirmRemoveLibraryModal(null)
+        },
+        onDismiss = { viewModel.openConfirmRemoveLibraryModal(null) }
+      )
+    }
+
+    uiState.confirmDeleteMobileTrack?.let { delTrack ->
+      ConfirmTrackActionDialog(
+        title = "Delete from Mobile?",
+        track = delTrack,
+        message = "This permanently deletes the audio file from your phone storage and removes it from your library. This cannot be undone.",
+        confirmLabel = "Delete File",
+        isDanger = true,
+        testTagPrefix = "confirm_delete_mobile",
+        onConfirm = {
+          val target = delTrack
+          viewModel.openConfirmDeleteMobileModal(null)
+          onRequestDeleteTrackFromDevice(target)
+        },
+        onDismiss = { viewModel.openConfirmDeleteMobileModal(null) }
+      )
+    }
+
     // Launch Splash Overlay (1.2s animated emblem + equalizer wave)
     SplashScreenOverlay(
       visible = uiState.isSplashVisible,
@@ -1687,6 +1770,8 @@ private fun FullScreenPlayerSheetSection(
   val spectrumState = viewModel.spectrumFrame.collectAsStateWithLifecycle()
   val bitPerfectStatus by viewModel.bitPerfectStatus.collectAsStateWithLifecycle()
   val lyricsMeta by viewModel.activeTrackLyricsMeta.collectAsStateWithLifecycle()
+  val lyricsOffsetMs by viewModel.activeTrackLyricsOffsetMs.collectAsStateWithLifecycle()
+  val context = LocalContext.current
 
   FullScreenPlayerSheet(
     track = track,
@@ -1755,6 +1840,19 @@ private fun FullScreenPlayerSheetSection(
         current.copy(nowPlayingLayout = nextLayout)
       }
     },
+    lyricsOffsetMs = lyricsOffsetMs,
+    onOpenAlbum = { track?.let { viewModel.openAlbumForTrack(it) } },
+    onOpenArtist = { track?.let { viewModel.openArtistForTrack(it) } },
+    onOpenSongInfo = { track?.let { viewModel.openSongInfoModal(it) } },
+    onOpenLyricsOffset = { track?.let { viewModel.openLyricsOffsetModal(it) } },
+    onCopyLog = {
+      val report = viewModel.buildDiagnosticLogReport()
+      val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+      cm?.setPrimaryClip(ClipData.newPlainText("artSie Diagnostic Log", report))
+      viewModel.showToast("Diagnostic log copied to clipboard")
+    },
+    onRequestRemoveFromLibrary = { track?.let { viewModel.openConfirmRemoveLibraryModal(it) } },
+    onRequestDeleteFromDevice = { track?.let { viewModel.openConfirmDeleteMobileModal(it) } },
     sheetExpandProgress = sheetExpandProgress,
     sharedTransitionActive = sharedTransitionActive
   )
@@ -1882,7 +1980,11 @@ private fun LibraryPagerContent(
           val songsState by remember(viewModel) {
             viewModel.uiState.map { it.searchQuery to it.sortOrder }.distinctUntilChanged()
           }.collectAsStateWithLifecycle(initialValue = "" to SortOrder.ADDED_DESC)
+          val subFilter by remember(viewModel) {
+            viewModel.uiState.map { it.subFilter }.distinctUntilChanged()
+          }.collectAsStateWithLifecycle(initialValue = null)
           val filteredSongs by viewModel.filteredSongs.collectAsStateWithLifecycle()
+          val subFilterTracks by viewModel.subFilterTracks.collectAsStateWithLifecycle()
 
           LibraryTabHost(
             tab = tab,
@@ -1894,12 +1996,12 @@ private fun LibraryPagerContent(
             playlistCards = emptyList(),
             filteredSongs = filteredSongs,
             artistGroups = emptyList(),
-            subFilterTracks = emptyList(),
+            subFilterTracks = subFilterTracks,
             favorites = favorites,
             currentTrackId = activeTrackPlayback.first,
             isPlaying = activeTrackPlayback.second,
             playlistSubTab = PlaylistSubTab.LAST_ADDED,
-            subFilter = null,
+            subFilter = subFilter,
             searchQuery = songsState.first,
             sortOrder = songsState.second,
             isRefreshing = isRefreshing,

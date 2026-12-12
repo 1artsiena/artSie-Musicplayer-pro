@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.IntentSender
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,11 @@ import com.example.data.local.MusicDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.local.SyncResult
 import com.example.data.local.TrackExportDraft
+import com.example.data.local.TrackStorageDeleteResult
+import com.example.data.local.TrackStorageDeleter
+import com.example.util.DiagnosticLogBuffer
+import com.example.util.DiagnosticLogFormatter
+import com.example.util.LyricsOffsetMath
 import com.example.data.lyrics.LyricsProvider
 import com.example.data.lyrics.OnlineLyricsRepository
 import com.example.data.lyrics.TrackOnlineLyricsState
@@ -126,6 +132,10 @@ data class MusicUiState(
   val editingTrack: Track? = null,
   val lyricsEditorTrack: Track? = null,
   val playlistPickerTrack: Track? = null,
+  val songInfoTrack: Track? = null,
+  val lyricsOffsetTrack: Track? = null,
+  val confirmRemoveLibraryTrack: Track? = null,
+  val confirmDeleteMobileTrack: Track? = null,
   val isImporting: Boolean = false,
   val importDone: Int = 0,
   val importTotal: Int = 0,
@@ -211,6 +221,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
   private val _appSettings = MutableStateFlow(AppSettings())
   val appSettings: StateFlow<AppSettings> = _appSettings.asStateFlow()
+
+  val lyricsOffsetsMs: StateFlow<Map<String, Long>> = settingsStore.lyricsOffsetsFlow
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
   val playbackState: StateFlow<PlaybackUiState> = playerController.playbackState
   val spectrumFrame: StateFlow<SpectrumFrame> = SpectrumAudioSink.spectrumFlow
@@ -385,7 +398,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         val folderNamesById = folders.associate { it.id to it.name }
         list.filter { resolveTrackFolderKey(it, folderNamesById) == sub.value }
       }
-      "artist" -> list.filter { it.artist.ifBlank { "Unknown Artist" }.equals(sub.value, ignoreCase = true) }
+      "artist", "album" -> LyricsOffsetMath.filterTracksForSubFilter(list, sub.type, sub.value)
       else -> emptyList()
     }
   }.flowOn(Dispatchers.Default)
@@ -504,6 +517,13 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       )
     }
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ActiveLyricsSourceMeta())
+
+  val activeTrackLyricsOffsetMs: StateFlow<Long> = combine(
+    currentTrack,
+    lyricsOffsetsMs
+  ) { track, offsets ->
+    if (track == null) 0L else offsets[track.signature] ?: 0L
+  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
   private var isAppInForeground = false
   private var latestAutoScanEnabled = AppSettings().mediaStoreAutoScanEnabled
@@ -1139,10 +1159,74 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   fun openEditTrackModal(track: Track?) { _uiState.update { it.copy(editingTrack = track) } }
   fun openLyricsEditor(track: Track?) { _uiState.update { it.copy(lyricsEditorTrack = track) } }
   fun openPlaylistPicker(track: Track?) { _uiState.update { it.copy(playlistPickerTrack = track) } }
+  fun openSongInfoModal(track: Track?) { _uiState.update { it.copy(songInfoTrack = track) } }
+  fun openLyricsOffsetModal(track: Track?) { _uiState.update { it.copy(lyricsOffsetTrack = track) } }
+  fun openConfirmRemoveLibraryModal(track: Track?) { _uiState.update { it.copy(confirmRemoveLibraryTrack = track) } }
+  fun openConfirmDeleteMobileModal(track: Track?) { _uiState.update { it.copy(confirmDeleteMobileTrack = track) } }
   fun setShowLyricsProviderModal(show: Boolean) { _uiState.update { it.copy(showLyricsProviderModal = show) } }
+
+  fun openAlbumForTrack(track: Track) {
+    val albumName = track.album.ifBlank { "Unknown Album" }
+    DiagnosticLogBuffer.log("Navigation", "Open album: $albumName")
+    _uiState.update {
+      it.copy(
+        isFullScreenOpen = false,
+        isLibraryPaneHidden = false,
+        activeTab = MainTab.SONGS,
+        searchQuery = "",
+        subFilter = SubFilter("album", albumName)
+      )
+    }
+    persistNavigationState()
+  }
+
+  fun openArtistForTrack(track: Track) {
+    val artistName = track.artist.ifBlank { "Unknown Artist" }
+    DiagnosticLogBuffer.log("Navigation", "Open artist: $artistName")
+    _uiState.update {
+      it.copy(
+        isFullScreenOpen = false,
+        isLibraryPaneHidden = false,
+        activeTab = MainTab.ARTISTS,
+        subFilter = SubFilter("artist", artistName)
+      )
+    }
+    persistNavigationState()
+  }
+
+  fun setLyricsOffsetMs(track: Track, offsetMs: Long) {
+    val clamped = LyricsOffsetMath.clampOffsetMs(offsetMs)
+    DiagnosticLogBuffer.log("LyricsOffset", "${track.title}: ${LyricsOffsetMath.formatOffsetShort(clamped)}")
+    viewModelScope.launch {
+      settingsStore.saveTrackLyricsOffset(track.signature, clamped)
+    }
+  }
+
+  fun shiftLyricsOffsetMs(track: Track, deltaMs: Long) {
+    val current = lyricsOffsetsMs.value[track.signature] ?: 0L
+    setLyricsOffsetMs(track, current + deltaMs)
+  }
+
+  fun buildDiagnosticLogReport(): String {
+    val track = currentTrack.value
+    val offsetMs = track?.let { lyricsOffsetsMs.value[it.signature] ?: 0L } ?: 0L
+    val snapshot = DiagnosticLogFormatter.buildDefaultSnapshot(
+      libraryTrackCount = tracks.value.size,
+      playlistCount = playlists.value.size,
+      favoriteCount = favorites.value.size,
+      track = track,
+      playbackState = playbackState.value,
+      bitPerfectStatus = bitPerfectStatus.value,
+      lyricsMeta = activeTrackLyricsMeta.value,
+      lyricsOffsetMs = offsetMs,
+      lyricsLineCount = activeTrackLyrics.value.size
+    )
+    return DiagnosticLogFormatter.buildReport(snapshot)
+  }
 
   fun selectOrFetchLyricsProvider(provider: LyricsProvider) {
     val track = currentTrack.value ?: return
+    DiagnosticLogBuffer.log("Lyrics", "Selected provider ${provider.displayName} for ${track.title}")
     onlineLyricsRepository.selectOrFetchProvider(track, provider)
   }
 
@@ -2296,15 +2380,90 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   }
 
   fun deleteTrack(track: Track) {
+    removeTrackFromLibrary(track)
+  }
+
+  fun removeTrackFromLibrary(track: Track) {
     viewModelScope.launch {
-      if (playbackState.value.currentTrackId == track.id) {
+      detachTrackFromPlaybackAndLibrary(track)
+      DiagnosticLogBuffer.log("Library", "Removed from library: ${track.title} (${track.id})")
+      _uiState.update {
+        it.copy(
+          editingTrack = if (it.editingTrack?.id == track.id) null else it.editingTrack,
+          confirmRemoveLibraryTrack = null,
+          songInfoTrack = if (it.songInfoTrack?.id == track.id) null else it.songInfoTrack,
+          lyricsOffsetTrack = if (it.lyricsOffsetTrack?.id == track.id) null else it.lyricsOffsetTrack
+        )
+      }
+      showToast("Removed \"${track.title}\" from library")
+    }
+  }
+
+  fun requestDeleteTrackFromDevice(
+    track: Track,
+    onNeedUserConfirmation: (IntentSender) -> Unit
+  ) {
+    viewModelScope.launch {
+      when (val res = TrackStorageDeleter.deleteFromDevice(getApplication(), track)) {
+        TrackStorageDeleteResult.Deleted -> {
+          completeDeleteTrackFromDevice(track, deleted = true)
+        }
+        is TrackStorageDeleteResult.NeedsUserConfirmation -> {
+          _uiState.update { it.copy(confirmDeleteMobileTrack = null) }
+          onNeedUserConfirmation(res.intentSender)
+        }
+        TrackStorageDeleteResult.OnlineStreamNotLocal -> {
+          _uiState.update { it.copy(confirmDeleteMobileTrack = null) }
+          showToast("Online streams are not stored on your device")
+        }
+        is TrackStorageDeleteResult.Failed -> {
+          _uiState.update { it.copy(confirmDeleteMobileTrack = null) }
+          showToast(res.reason)
+        }
+      }
+    }
+  }
+
+  fun completeDeleteTrackFromDevice(track: Track, deleted: Boolean) {
+    viewModelScope.launch {
+      if (!deleted) {
+        DiagnosticLogBuffer.log("StorageDelete", "User cancelled file delete: ${track.title}")
+        _uiState.update { it.copy(confirmDeleteMobileTrack = null) }
+        showToast("Cancelled deleting \"${track.title}\"")
+        return@launch
+      }
+      detachTrackFromPlaybackAndLibrary(track)
+      DiagnosticLogBuffer.log("StorageDelete", "Deleted from device & library: ${track.title} (${track.uriString})")
+      _uiState.update {
+        it.copy(
+          editingTrack = if (it.editingTrack?.id == track.id) null else it.editingTrack,
+          confirmDeleteMobileTrack = null,
+          confirmRemoveLibraryTrack = null,
+          songInfoTrack = if (it.songInfoTrack?.id == track.id) null else it.songInfoTrack,
+          lyricsOffsetTrack = if (it.lyricsOffsetTrack?.id == track.id) null else it.lyricsOffsetTrack
+        )
+      }
+      showToast("Deleted \"${track.title}\" from device")
+    }
+  }
+
+  private suspend fun detachTrackFromPlaybackAndLibrary(track: Track) {
+    val pb = playbackState.value
+    if (pb.currentTrackId == track.id) {
+      val nextId = pb.upNextTrackIds.firstOrNull { it != track.id }
+      if (nextId != null) {
+        playerController.skipToQueueTrack(nextId)
+        playerController.removeFromQueue(track.id)
+      } else {
         playerController.clearPlayback()
         settingsStore.saveLastPlaybackPosition("", 0L)
       }
-      repository.deleteTrack(track)
-      _uiState.update { it.copy(editingTrack = null) }
-      showToast("Deleted \"${track.title}\"")
+    } else {
+      playerController.removeFromQueue(track.id)
     }
+    youtubeStreamTracksFlow.update { it - track.id }
+    settingsStore.removeTrackLyricsOffset(track.signature)
+    repository.deleteTrack(track)
   }
 
   fun clearLibrary() {

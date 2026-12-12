@@ -179,6 +179,7 @@ import com.example.ui.theme.FavoritePink
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.ui.theme.rememberNowPlayingAmbientPalette
 import com.example.ui.theme.resolveLyricsFontFamily
+import com.example.util.LyricsOffsetMath
 import com.example.voice.VoiceListeningMode
 import com.example.voice.VoiceUiState
 import kotlinx.coroutines.Dispatchers
@@ -255,6 +256,14 @@ fun FullScreenPlayerSheet(
   lyricsMeta: ActiveLyricsSourceMeta = ActiveLyricsSourceMeta(),
   onOpenLyricsProvider: () -> Unit = {},
   onSwitchNowPlayingLayout: () -> Unit = {},
+  lyricsOffsetMs: Long = 0L,
+  onOpenAlbum: () -> Unit = {},
+  onOpenArtist: () -> Unit = {},
+  onOpenSongInfo: () -> Unit = {},
+  onOpenLyricsOffset: () -> Unit = {},
+  onCopyLog: () -> Unit = {},
+  onRequestRemoveFromLibrary: () -> Unit = {},
+  onRequestDeleteFromDevice: () -> Unit = {},
   sheetExpandProgress: Float = 1f,
   sharedTransitionActive: Boolean = false,
   modifier: Modifier = Modifier
@@ -312,6 +321,16 @@ fun FullScreenPlayerSheet(
     val targetTab = tabs[targetMod]
     if (targetTab != activeTab) {
       onSelectTab(targetTab)
+    }
+  }
+
+  LaunchedEffect(activeTab, settings.nowPlayingLayout, isLandscape, isSplitPane) {
+    showMoreMenu = false
+  }
+
+  LaunchedEffect(playerPagerState.isScrollInProgress) {
+    if (playerPagerState.isScrollInProgress) {
+      showMoreMenu = false
     }
   }
 
@@ -383,7 +402,7 @@ fun FullScreenPlayerSheet(
   }
   val hasAnyBackdrop = bgImageModel != null || bgVideoFile != null
 
-  val lyricsClockSecState = rememberSmoothPlaybackSecState(
+  val rawLyricsClockSecState = rememberSmoothPlaybackSecState(
     positionMsProvider = positionMsProvider,
     isPlaying = playbackState.isPlaying && (
       activeTab == PlayerSheetTab.LYRICS ||
@@ -391,6 +410,16 @@ fun FullScreenPlayerSheet(
       ),
     playbackSpeed = playbackState.playbackSpeed
   )
+  val lyricsClockSecState = remember(rawLyricsClockSecState, lyricsOffsetMs) {
+    derivedStateOf {
+      LyricsOffsetMath.applyOffsetSec(rawLyricsClockSecState.value, lyricsOffsetMs)
+    }
+  }
+  val onSeekFromLyricsLineMs: (Long) -> Unit = remember(onSeekTo, lyricsOffsetMs) {
+    { lineMs ->
+      onSeekTo(LyricsOffsetMath.computeLineSeekTargetMs(lineMs / 1000f, lyricsOffsetMs))
+    }
+  }
   val isKineticSpotlightActive = activeTab == PlayerSheetTab.LYRICS &&
     settings.lyrics.style == LyricsAnimStyle.KINETIC_SPOTLIGHT &&
     lyrics.isNotEmpty()
@@ -611,7 +640,7 @@ fun FullScreenPlayerSheet(
                   topBarRevealProgress = topBarRevealProgress,
                   reportSharedLabelBounds = isTargetPage,
                   isStageVisible = isTargetPage,
-                  showMoreMenu = showMoreMenu,
+                  showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && isTargetPage && !playerPagerState.isScrollInProgress,
                   onShowMoreMenuChange = { showMoreMenu = it },
                   onClose = onClose,
                   onMicTap = onMicTap,
@@ -633,7 +662,15 @@ fun FullScreenPlayerSheet(
                   onOpenSettings = onOpenSettings,
                   onOpenAudioSettings = onOpenAudioSettings,
                   onSwitchLayout = onSwitchNowPlayingLayout,
-                  onSelectTab = onSelectTab
+                  onSelectTab = onSelectTab,
+                  lyricsOffsetMs = lyricsOffsetMs,
+                  onOpenAlbum = onOpenAlbum,
+                  onOpenArtist = onOpenArtist,
+                  onOpenSongInfo = onOpenSongInfo,
+                  onOpenLyricsOffset = onOpenLyricsOffset,
+                  onCopyLog = onCopyLog,
+                  onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+                  onRequestDeleteFromDevice = onRequestDeleteFromDevice
                 )
               }
 
@@ -668,7 +705,7 @@ fun FullScreenPlayerSheet(
                     voiceState = voiceState,
                     onMicTap = onMicTap,
                     onSwitchSource = onSwitchPlaybackSource,
-                    showMoreMenu = showMoreMenu,
+                    showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.LYRICS && playerPagerState.currentPage == virtualPage && !playerPagerState.isScrollInProgress,
                     onShowMoreMenuChange = { showMoreMenu = it },
                     onClose = onClose,
                     onOpenSleepTimer = onOpenSleepTimer,
@@ -679,6 +716,14 @@ fun FullScreenPlayerSheet(
                     onAddToPlaylist = onAddToPlaylist,
                     onOpenSettings = onOpenSettings,
                     onOpenAudioSettings = onOpenAudioSettings,
+                    lyricsOffsetMs = lyricsOffsetMs,
+                    onOpenAlbum = onOpenAlbum,
+                    onOpenArtist = onOpenArtist,
+                    onOpenSongInfo = onOpenSongInfo,
+                    onOpenLyricsOffset = onOpenLyricsOffset,
+                    onCopyLog = onCopyLog,
+                    onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+                    onRequestDeleteFromDevice = onRequestDeleteFromDevice,
                     currentLayout = settings.nowPlayingLayout,
                     onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
                   )
@@ -712,7 +757,7 @@ fun FullScreenPlayerSheet(
                         }
                       },
                       onSwitchSource = onSwitchPlaybackSource,
-                      onSeekToMs = onSeekTo,
+                      onSeekToMs = onSeekFromLyricsLineMs,
                       lyricsMeta = lyricsMeta,
                       onOpenLyricsProvider = onOpenLyricsProvider
                     )
@@ -770,7 +815,7 @@ fun FullScreenPlayerSheet(
                     voiceState = voiceState,
                     onMicTap = onMicTap,
                     onSwitchSource = onSwitchPlaybackSource,
-                    showMoreMenu = showMoreMenu,
+                    showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.SHUFFLE && playerPagerState.currentPage == virtualPage && !playerPagerState.isScrollInProgress,
                     onShowMoreMenuChange = { showMoreMenu = it },
                     onClose = onClose,
                     onOpenSleepTimer = onOpenSleepTimer,
@@ -781,6 +826,14 @@ fun FullScreenPlayerSheet(
                     onAddToPlaylist = onAddToPlaylist,
                     onOpenSettings = onOpenSettings,
                     onOpenAudioSettings = onOpenAudioSettings,
+                    lyricsOffsetMs = lyricsOffsetMs,
+                    onOpenAlbum = onOpenAlbum,
+                    onOpenArtist = onOpenArtist,
+                    onOpenSongInfo = onOpenSongInfo,
+                    onOpenLyricsOffset = onOpenLyricsOffset,
+                    onCopyLog = onCopyLog,
+                    onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+                    onRequestDeleteFromDevice = onRequestDeleteFromDevice,
                     currentLayout = settings.nowPlayingLayout,
                     onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
                   )
@@ -933,7 +986,7 @@ fun FullScreenPlayerSheet(
                             }
                           },
                           onSwitchSource = onSwitchPlaybackSource,
-                          onSeekToMs = onSeekTo,
+                          onSeekToMs = onSeekFromLyricsLineMs,
                           lyricsMeta = lyricsMeta,
                           onOpenLyricsProvider = onOpenLyricsProvider
                         )
@@ -1031,7 +1084,7 @@ fun FullScreenPlayerSheet(
                   FullScreenMoreMenuButton(
                     track = track,
                     compact = isCompactHeight,
-                    showMoreMenu = showMoreMenu,
+                    showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && !playerPagerState.isScrollInProgress,
                     onShowMoreMenuChange = { showMoreMenu = it },
                     onEditTrack = onEditTrack,
                     onEditLyrics = onEditLyrics,
@@ -1040,6 +1093,14 @@ fun FullScreenPlayerSheet(
                     onAddToPlaylist = onAddToPlaylist,
                     onOpenSleepTimer = onOpenSleepTimer,
                     onOpenSettings = onOpenSettings,
+                    lyricsOffsetMs = lyricsOffsetMs,
+                    onOpenAlbum = onOpenAlbum,
+                    onOpenArtist = onOpenArtist,
+                    onOpenSongInfo = onOpenSongInfo,
+                    onOpenLyricsOffset = onOpenLyricsOffset,
+                    onCopyLog = onCopyLog,
+                    onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+                    onRequestDeleteFromDevice = onRequestDeleteFromDevice,
                     currentLayout = settings.nowPlayingLayout,
                     onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
                   )
@@ -1138,7 +1199,7 @@ fun FullScreenPlayerSheet(
               voiceState = voiceState,
               onMicTap = onMicTap,
               onSwitchSource = onSwitchPlaybackSource,
-              showMoreMenu = showMoreMenu,
+              showMoreMenu = showMoreMenu && activeTab != PlayerSheetTab.NOW_PLAYING && !playerPagerState.isScrollInProgress,
               onShowMoreMenuChange = { showMoreMenu = it },
               onClose = onClose,
               onOpenSleepTimer = onOpenSleepTimer,
@@ -1149,6 +1210,14 @@ fun FullScreenPlayerSheet(
               onAddToPlaylist = onAddToPlaylist,
               onOpenSettings = onOpenSettings,
               onOpenAudioSettings = onOpenAudioSettings,
+              lyricsOffsetMs = lyricsOffsetMs,
+              onOpenAlbum = onOpenAlbum,
+              onOpenArtist = onOpenArtist,
+              onOpenSongInfo = onOpenSongInfo,
+              onOpenLyricsOffset = onOpenLyricsOffset,
+              onCopyLog = onCopyLog,
+              onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+              onRequestDeleteFromDevice = onRequestDeleteFromDevice,
               currentLayout = settings.nowPlayingLayout,
               onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
             )
@@ -1203,7 +1272,7 @@ fun FullScreenPlayerSheet(
                       topBarRevealProgress = topBarRevealProgress,
                       reportSharedLabelBounds = isTargetPage,
                       isStageVisible = isTargetPage,
-                      showMoreMenu = showMoreMenu,
+                      showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && isTargetPage && !playerPagerState.isScrollInProgress,
                       onShowMoreMenuChange = { showMoreMenu = it },
                       onClose = onClose,
                       onMicTap = onMicTap,
@@ -1225,7 +1294,15 @@ fun FullScreenPlayerSheet(
                       onOpenSettings = onOpenSettings,
                       onOpenAudioSettings = onOpenAudioSettings,
                       onSwitchLayout = onSwitchNowPlayingLayout,
-                      onSelectTab = onSelectTab
+                      onSelectTab = onSelectTab,
+                      lyricsOffsetMs = lyricsOffsetMs,
+                      onOpenAlbum = onOpenAlbum,
+                      onOpenArtist = onOpenArtist,
+                      onOpenSongInfo = onOpenSongInfo,
+                      onOpenLyricsOffset = onOpenLyricsOffset,
+                      onCopyLog = onCopyLog,
+                      onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+                      onRequestDeleteFromDevice = onRequestDeleteFromDevice
                     )
                   } else {
                     LandscapeNowPlayingRechordStage(
@@ -1253,7 +1330,7 @@ fun FullScreenPlayerSheet(
                       topBarRevealProgress = topBarRevealProgress,
                       reportSharedLabelBounds = isTargetPage,
                       isStageVisible = isTargetPage,
-                      showMoreMenu = showMoreMenu,
+                      showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && isTargetPage && !playerPagerState.isScrollInProgress,
                       onShowMoreMenuChange = { showMoreMenu = it },
                       onClose = onClose,
                       onMicTap = onMicTap,
@@ -1275,7 +1352,15 @@ fun FullScreenPlayerSheet(
                       onOpenSettings = onOpenSettings,
                       onOpenAudioSettings = onOpenAudioSettings,
                       onSwitchLayout = onSwitchNowPlayingLayout,
-                      onSelectTab = onSelectTab
+                      onSelectTab = onSelectTab,
+                      lyricsOffsetMs = lyricsOffsetMs,
+                      onOpenAlbum = onOpenAlbum,
+                      onOpenArtist = onOpenArtist,
+                      onOpenSongInfo = onOpenSongInfo,
+                      onOpenLyricsOffset = onOpenLyricsOffset,
+                      onCopyLog = onCopyLog,
+                      onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+                      onRequestDeleteFromDevice = onRequestDeleteFromDevice
                     )
                   }
                 }
@@ -1311,7 +1396,7 @@ fun FullScreenPlayerSheet(
                       voiceState = voiceState,
                       onMicTap = onMicTap,
                       onSwitchSource = onSwitchPlaybackSource,
-                      showMoreMenu = showMoreMenu,
+                      showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.LYRICS && playerPagerState.currentPage == virtualPage && !playerPagerState.isScrollInProgress,
                       onShowMoreMenuChange = { showMoreMenu = it },
                       onClose = onClose,
                       onOpenSleepTimer = onOpenSleepTimer,
@@ -1322,6 +1407,14 @@ fun FullScreenPlayerSheet(
                       onAddToPlaylist = onAddToPlaylist,
                       onOpenSettings = onOpenSettings,
                       onOpenAudioSettings = onOpenAudioSettings,
+                      lyricsOffsetMs = lyricsOffsetMs,
+                      onOpenAlbum = onOpenAlbum,
+                      onOpenArtist = onOpenArtist,
+                      onOpenSongInfo = onOpenSongInfo,
+                      onOpenLyricsOffset = onOpenLyricsOffset,
+                      onCopyLog = onCopyLog,
+                      onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+                      onRequestDeleteFromDevice = onRequestDeleteFromDevice,
                       currentLayout = settings.nowPlayingLayout,
                       onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
                     )
@@ -1354,7 +1447,7 @@ fun FullScreenPlayerSheet(
                           }
                         },
                         onSwitchSource = onSwitchPlaybackSource,
-                        onSeekToMs = onSeekTo,
+                        onSeekToMs = onSeekFromLyricsLineMs,
                         lyricsMeta = lyricsMeta,
                         onOpenLyricsProvider = onOpenLyricsProvider
                       )
@@ -1398,7 +1491,7 @@ fun FullScreenPlayerSheet(
                       voiceState = voiceState,
                       onMicTap = onMicTap,
                       onSwitchSource = onSwitchPlaybackSource,
-                      showMoreMenu = showMoreMenu,
+                      showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.SHUFFLE && playerPagerState.currentPage == virtualPage && !playerPagerState.isScrollInProgress,
                       onShowMoreMenuChange = { showMoreMenu = it },
                       onClose = onClose,
                       onOpenSleepTimer = onOpenSleepTimer,
@@ -1409,6 +1502,14 @@ fun FullScreenPlayerSheet(
                       onAddToPlaylist = onAddToPlaylist,
                       onOpenSettings = onOpenSettings,
                       onOpenAudioSettings = onOpenAudioSettings,
+                      lyricsOffsetMs = lyricsOffsetMs,
+                      onOpenAlbum = onOpenAlbum,
+                      onOpenArtist = onOpenArtist,
+                      onOpenSongInfo = onOpenSongInfo,
+                      onOpenLyricsOffset = onOpenLyricsOffset,
+                      onCopyLog = onCopyLog,
+                      onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+                      onRequestDeleteFromDevice = onRequestDeleteFromDevice,
                       currentLayout = settings.nowPlayingLayout,
                       onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
                     )
@@ -1488,7 +1589,7 @@ fun FullScreenPlayerSheet(
               voiceState = voiceState,
               onMicTap = onMicTap,
               onSwitchSource = onSwitchPlaybackSource,
-              showMoreMenu = showMoreMenu,
+              showMoreMenu = showMoreMenu && !playerPagerState.isScrollInProgress,
               onShowMoreMenuChange = { showMoreMenu = it },
               onClose = onClose,
               onOpenSleepTimer = onOpenSleepTimer,
@@ -1499,6 +1600,14 @@ fun FullScreenPlayerSheet(
               onAddToPlaylist = onAddToPlaylist,
               onOpenSettings = onOpenSettings,
               onOpenAudioSettings = onOpenAudioSettings,
+              lyricsOffsetMs = lyricsOffsetMs,
+              onOpenAlbum = onOpenAlbum,
+              onOpenArtist = onOpenArtist,
+              onOpenSongInfo = onOpenSongInfo,
+              onOpenLyricsOffset = onOpenLyricsOffset,
+              onCopyLog = onCopyLog,
+              onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+              onRequestDeleteFromDevice = onRequestDeleteFromDevice,
               currentLayout = settings.nowPlayingLayout,
               onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
             )
@@ -1592,7 +1701,7 @@ fun FullScreenPlayerSheet(
                         }
                       },
                       onSwitchSource = onSwitchPlaybackSource,
-                      onSeekToMs = onSeekTo,
+                      onSeekToMs = onSeekFromLyricsLineMs,
                       lyricsMeta = lyricsMeta,
                       onOpenLyricsProvider = onOpenLyricsProvider
                     )
@@ -1730,6 +1839,14 @@ internal fun FullScreenMoreMenuButton(
   onAddToPlaylist: () -> Unit,
   onOpenSleepTimer: () -> Unit,
   onOpenSettings: () -> Unit,
+  lyricsOffsetMs: Long = 0L,
+  onOpenAlbum: () -> Unit = {},
+  onOpenArtist: () -> Unit = {},
+  onOpenSongInfo: () -> Unit = {},
+  onOpenLyricsOffset: () -> Unit = {},
+  onCopyLog: () -> Unit = {},
+  onRequestRemoveFromLibrary: () -> Unit = {},
+  onRequestDeleteFromDevice: () -> Unit = {},
   currentLayout: NowPlayingLayout? = null,
   onSwitchNowPlayingLayout: (() -> Unit)? = null,
   buttonSizeDp: Dp? = null,
@@ -1760,6 +1877,10 @@ internal fun FullScreenMoreMenuButton(
     val menuItemColors = MenuDefaults.itemColors(
       textColor = palette.text,
       leadingIconColor = palette.text
+    )
+    val dangerMenuItemColors = MenuDefaults.itemColors(
+      textColor = Color(0xFFEF4444),
+      leadingIconColor = Color(0xFFEF4444)
     )
     DropdownMenu(
       expanded = showMoreMenu,
@@ -1830,12 +1951,61 @@ internal fun FullScreenMoreMenuButton(
         )
         HorizontalDivider(thickness = 0.5.dp, color = palette.border)
         DropdownMenuItem(
+          text = {
+            Text(
+              if (lyricsOffsetMs == 0L) "Lyrics Offset"
+              else "Lyrics Offset (${LyricsOffsetMath.formatOffsetShort(lyricsOffsetMs)})"
+            )
+          },
+          leadingIcon = { Icon(AppIcons.Tune, contentDescription = null) },
+          colors = menuItemColors,
+          modifier = Modifier.testTag("fs_menu_lyrics_offset"),
+          onClick = {
+            onShowMoreMenuChange(false)
+            onOpenLyricsOffset()
+          }
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        DropdownMenuItem(
           text = { Text("Add to Playlist") },
           leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
           colors = menuItemColors,
           onClick = {
             onShowMoreMenuChange(false)
             onAddToPlaylist()
+          }
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        DropdownMenuItem(
+          text = { Text("Open Album") },
+          leadingIcon = { Icon(AppIcons.Album, contentDescription = null) },
+          colors = menuItemColors,
+          modifier = Modifier.testTag("fs_menu_open_album"),
+          onClick = {
+            onShowMoreMenuChange(false)
+            onOpenAlbum()
+          }
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        DropdownMenuItem(
+          text = { Text("Open Artist") },
+          leadingIcon = { Icon(AppIcons.PersonOutline, contentDescription = null) },
+          colors = menuItemColors,
+          modifier = Modifier.testTag("fs_menu_open_artist"),
+          onClick = {
+            onShowMoreMenuChange(false)
+            onOpenArtist()
+          }
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        DropdownMenuItem(
+          text = { Text("Song Info") },
+          leadingIcon = { Icon(AppIcons.InfoOutline, contentDescription = null) },
+          colors = menuItemColors,
+          modifier = Modifier.testTag("fs_menu_song_info"),
+          onClick = {
+            onShowMoreMenuChange(false)
+            onOpenSongInfo()
           }
         )
         HorizontalDivider(thickness = 0.5.dp, color = palette.border)
@@ -1859,6 +2029,43 @@ internal fun FullScreenMoreMenuButton(
           onOpenSettings()
         }
       )
+      HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+      DropdownMenuItem(
+        text = { Text("Copy Log") },
+        leadingIcon = { Icon(AppIcons.ContentCopy, contentDescription = null) },
+        colors = menuItemColors,
+        modifier = Modifier.testTag("fs_menu_copy_log"),
+        onClick = {
+          onShowMoreMenuChange(false)
+          onCopyLog()
+        }
+      )
+      if (track != null) {
+        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        DropdownMenuItem(
+          text = { Text("Remove from Library") },
+          leadingIcon = { Icon(AppIcons.PlaylistRemove, contentDescription = null) },
+          colors = menuItemColors,
+          modifier = Modifier.testTag("fs_menu_remove_library"),
+          onClick = {
+            onShowMoreMenuChange(false)
+            onRequestRemoveFromLibrary()
+          }
+        )
+        if (!track.uriString.startsWith("yt://")) {
+          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+          DropdownMenuItem(
+            text = { Text("Delete from Mobile") },
+            leadingIcon = { Icon(AppIcons.DeleteOutline, contentDescription = null) },
+            colors = dangerMenuItemColors,
+            modifier = Modifier.testTag("fs_menu_delete_mobile"),
+            onClick = {
+              onShowMoreMenuChange(false)
+              onRequestDeleteFromDevice()
+            }
+          )
+        }
+      }
     }
   }
 }
@@ -1890,6 +2097,14 @@ private fun FullScreenTopBar(
   onAddToPlaylist: () -> Unit,
   onOpenSettings: () -> Unit,
   onOpenAudioSettings: () -> Unit,
+  lyricsOffsetMs: Long = 0L,
+  onOpenAlbum: () -> Unit = {},
+  onOpenArtist: () -> Unit = {},
+  onOpenSongInfo: () -> Unit = {},
+  onOpenLyricsOffset: () -> Unit = {},
+  onCopyLog: () -> Unit = {},
+  onRequestRemoveFromLibrary: () -> Unit = {},
+  onRequestDeleteFromDevice: () -> Unit = {},
   currentLayout: NowPlayingLayout? = null,
   onSwitchNowPlayingLayout: (() -> Unit)? = null
 ) {
@@ -1954,6 +2169,14 @@ private fun FullScreenTopBar(
       onAddToPlaylist = onAddToPlaylist,
       onOpenSleepTimer = onOpenSleepTimer,
       onOpenSettings = onOpenSettings,
+      lyricsOffsetMs = lyricsOffsetMs,
+      onOpenAlbum = onOpenAlbum,
+      onOpenArtist = onOpenArtist,
+      onOpenSongInfo = onOpenSongInfo,
+      onOpenLyricsOffset = onOpenLyricsOffset,
+      onCopyLog = onCopyLog,
+      onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+      onRequestDeleteFromDevice = onRequestDeleteFromDevice,
       currentLayout = currentLayout,
       onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
     )
