@@ -5,10 +5,13 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.RequiresApi
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -34,8 +37,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,6 +70,8 @@ fun YouTubeSignInDialog(
   val modalBounds = LocalModalViewportBounds.current
   var isLoading by remember { mutableStateOf(true) }
   var deliveredAuth by remember { mutableStateOf(false) }
+  var renderCrashed by remember { mutableStateOf(false) }
+  var webViewReloadToken by remember { mutableIntStateOf(0) }
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
   val pickAccountLauncher = rememberLauncherForActivityResult(
@@ -75,12 +81,12 @@ fun YouTubeSignInDialog(
       val email = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)?.trim().orEmpty()
       if (email.isNotBlank()) {
         val url = "https://accounts.google.com/ServiceLogin?service=youtube&Email=${Uri.encode(email)}&continue=https%3A%2F%2Fmusic.youtube.com%2F"
-        webViewRef?.loadUrl(url)
+        runCatching { webViewRef?.loadUrl(url) }
       }
     }
   }
 
-  fun readMergedYouTubeCookies(): String {
+  fun readMergedYouTubeCookies(): String = runCatching {
     val cm = CookieManager.getInstance()
     val yt = cm.getCookie("https://www.youtube.com").orEmpty()
     val ytm = cm.getCookie("https://music.youtube.com").orEmpty()
@@ -98,8 +104,8 @@ fun YouTubeSignInDialog(
         }
       }
     }
-    return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
-  }
+    merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+  }.getOrDefault("")
 
   fun hasSessionTokens(cookie: String): Boolean {
     return cookie.contains("SAPISID=") ||
@@ -107,13 +113,15 @@ fun YouTubeSignInDialog(
       cookie.contains("__Secure-1PAPISID=")
   }
 
-  DisposableEffect(Unit) {
-    onDispose {
-      webViewRef?.let { wv ->
-        wv.stopLoading()
-        wv.destroy()
-      }
-      webViewRef = null
+  fun destroySignInWebView(wv: WebView?) {
+    if (wv == null) return
+    runCatching {
+      wv.stopLoading()
+      wv.onPause()
+      wv.loadUrl("about:blank")
+      (wv.parent as? ViewGroup)?.removeView(wv)
+      wv.removeAllViews()
+      wv.destroy()
     }
   }
 
@@ -229,50 +237,114 @@ fun YouTubeSignInDialog(
         }
         HorizontalDivider(color = palette.border)
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-          AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-              WebView(ctx).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                  ViewGroup.LayoutParams.MATCH_PARENT,
-                  ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                val cm = CookieManager.getInstance()
-                cm.setAcceptCookie(true)
-                cm.setAcceptThirdPartyCookies(this, true)
-                webViewClient = object : WebViewClient() {
-                  override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                    isLoading = true
-                  }
-
-                  override fun onPageFinished(view: WebView?, url: String?) {
-                    isLoading = false
-                    val currentUrl = url.orEmpty()
-                    if (currentUrl.contains("youtube.com")) {
-                      CookieManager.getInstance().flush()
-                      val cookies = readMergedYouTubeCookies()
-                      if (hasSessionTokens(cookies) && !deliveredAuth) {
-                        deliveredAuth = true
-                        onSignedIn(cookies)
-                      }
-                    }
-                  }
-                }
-                loadUrl(YT_SIGN_IN_URL)
-                webViewRef = this
+          if (renderCrashed) {
+            Column(
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp)
+                .testTag("youtube_signin_render_error"),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+            ) {
+              Text(
+                text = "Sign-in page was interrupted",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.text
+              )
+              Text(
+                text = "Tap Reload to reopen YouTube sign-in safely.",
+                fontSize = 12.sp,
+                color = palette.muted
+              )
+              PillButton(
+                onClick = {
+                  renderCrashed = false
+                  isLoading = true
+                  webViewReloadToken++
+                },
+                primary = true,
+                modifier = Modifier.testTag("youtube_signin_reload_button")
+              ) {
+                Text("Reload Sign-In", fontSize = 12.sp, fontWeight = FontWeight.Bold)
               }
             }
-          )
-          if (isLoading) {
-            CircularProgressIndicator(
-              color = palette.accent,
-              modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(12.dp)
-                .size(22.dp)
-            )
+          } else {
+            key(webViewReloadToken) {
+              AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                  WebView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                      ViewGroup.LayoutParams.MATCH_PARENT,
+                      ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    runCatching { resumeTimers() }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                    }
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    runCatching {
+                      val cm = CookieManager.getInstance()
+                      cm.setAcceptCookie(true)
+                      cm.setAcceptThirdPartyCookies(this, true)
+                    }
+                    webViewClient = object : WebViewClient() {
+                      override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                        isLoading = true
+                      }
+
+                      override fun onPageFinished(view: WebView?, url: String?) {
+                        isLoading = false
+                        val currentUrl = url.orEmpty()
+                        if (currentUrl.contains("youtube.com")) {
+                          runCatching {
+                            CookieManager.getInstance().flush()
+                            val cookies = readMergedYouTubeCookies()
+                            if (hasSessionTokens(cookies) && !deliveredAuth) {
+                              deliveredAuth = true
+                              onSignedIn(cookies)
+                            }
+                          }
+                        }
+                      }
+
+                      @RequiresApi(Build.VERSION_CODES.O)
+                      override fun onRenderProcessGone(
+                        view: WebView?,
+                        detail: RenderProcessGoneDetail?
+                      ): Boolean {
+                        isLoading = false
+                        renderCrashed = true
+                        if (webViewRef === view) {
+                          webViewRef = null
+                        }
+                        destroySignInWebView(view)
+                        return true
+                      }
+                    }
+                    loadUrl(YT_SIGN_IN_URL)
+                    webViewRef = this
+                  }
+                },
+                onRelease = { wv ->
+                  if (webViewRef === wv) {
+                    webViewRef = null
+                  }
+                  destroySignInWebView(wv)
+                }
+              )
+            }
+            if (isLoading) {
+              CircularProgressIndicator(
+                color = palette.accent,
+                modifier = Modifier
+                  .align(Alignment.TopEnd)
+                  .padding(12.dp)
+                  .size(22.dp)
+              )
+            }
           }
         }
       }

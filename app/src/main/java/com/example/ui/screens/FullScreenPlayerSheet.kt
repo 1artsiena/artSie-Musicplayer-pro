@@ -152,6 +152,7 @@ import com.example.model.CoverAnimStyle
 import com.example.model.DuetPart
 import com.example.model.LyricLine
 import com.example.model.LyricsAnimStyle
+import com.example.model.NowPlayingLayout
 import com.example.model.PlaybackSource
 import com.example.model.PlayerSheetTab
 import com.example.model.RepeatMode
@@ -253,6 +254,7 @@ fun FullScreenPlayerSheet(
   onMicTap: () -> Unit = {},
   lyricsMeta: ActiveLyricsSourceMeta = ActiveLyricsSourceMeta(),
   onOpenLyricsProvider: () -> Unit = {},
+  onSwitchNowPlayingLayout: () -> Unit = {},
   sheetExpandProgress: Float = 1f,
   sharedTransitionActive: Boolean = false,
   modifier: Modifier = Modifier
@@ -559,6 +561,7 @@ fun FullScreenPlayerSheet(
       val landscapeMode = isLandscape || maxWidth > maxHeight
       val isCompactHeight = maxHeight < 560.dp || (isSplitPane && maxHeight < 640.dp)
       val isPortraitRechord = !landscapeMode && !isSplitPane
+      val isLandscapeRechord = landscapeMode && !isSplitPane
       val sidePadDp = if (isCompactHeight) 14.dp else 18.dp
       var topBarHeightPx by remember { mutableIntStateOf(0) }
       val topBarHeightDp = with(density) { topBarHeightPx.toDp() }
@@ -567,7 +570,272 @@ fun FullScreenPlayerSheet(
         landscapePlayerControlsHidden = landscapeMode
       }
 
-      if (isPortraitRechord) {
+      if (isPortraitRechord && settings.nowPlayingLayout == NowPlayingLayout.CURVED_COVER) {
+        val portraitAudioOutputLabel = rememberAudioOutputDeviceLabel(bitPerfectStatus)
+        HorizontalPager(
+          state = playerPagerState,
+          beyondViewportPageCount = 1,
+          userScrollEnabled = activeTab != PlayerSheetTab.NOW_PLAYING,
+          modifier = Modifier.fillMaxSize()
+        ) { virtualPage ->
+          val pageTab = tabs[((virtualPage % tabCount) + tabCount) % tabCount]
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .graphicsLayer {
+                val pageOffset = (playerPagerState.currentPage - virtualPage) + playerPagerState.currentPageOffsetFraction
+                val absOff = abs(pageOffset).coerceIn(0f, 1f)
+                alpha = (1f - absOff * 0.35f).coerceIn(0f, 1f)
+              }
+          ) {
+            when (pageTab) {
+              PlayerSheetTab.NOW_PLAYING -> {
+                val isTargetPage = playerPagerState.currentPage == virtualPage
+                CurvedCoverPortraitStage(
+                  track = track,
+                  playbackState = playbackState,
+                  positionMsProvider = positionMsProvider,
+                  deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,
+                  lyrics = lyrics,
+                  lyricsClockSecState = lyricsClockSecState,
+                  lyricsMeta = lyricsMeta,
+                  bitPerfectStatus = bitPerfectStatus,
+                  voiceState = voiceState,
+                  isFavorite = isFavorite,
+                  compact = isCompactHeight,
+                  sidePadDp = sidePadDp,
+                  settings = settings,
+                  ambientPalette = ambientPalette,
+                  artworkRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
+                  controlsRevealProgress = controlsRevealProgress,
+                  topBarRevealProgress = topBarRevealProgress,
+                  reportSharedLabelBounds = isTargetPage,
+                  isStageVisible = isTargetPage,
+                  showMoreMenu = showMoreMenu,
+                  onShowMoreMenuChange = { showMoreMenu = it },
+                  onClose = onClose,
+                  onMicTap = onMicTap,
+                  onTogglePlayPause = onTogglePlayPause,
+                  onPrev = onPrev,
+                  onSwipePrev = onSwipePrev,
+                  onNext = onNext,
+                  onSeekTo = onSeekTo,
+                  onSetVolume = onSetVolume,
+                  onLockedVolumeAttempt = onLockedVolumeAttempt,
+                  onToggleFavorite = onToggleFavorite,
+                  onToggleShuffle = onToggleShuffle,
+                  onEditTrack = onEditTrack,
+                  onEditLyrics = onEditLyrics,
+                  onOpenLyricsProvider = onOpenLyricsProvider,
+                  onImportLrc = onImportLrc,
+                  onAddToPlaylist = onAddToPlaylist,
+                  onOpenSleepTimer = onOpenSleepTimer,
+                  onOpenSettings = onOpenSettings,
+                  onOpenAudioSettings = onOpenAudioSettings,
+                  onSwitchLayout = onSwitchNowPlayingLayout,
+                  onSelectTab = onSelectTab
+                )
+              }
+
+              PlayerSheetTab.LYRICS -> {
+                Column(
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
+                    .padding(
+                      start = sidePadDp,
+                      end = sidePadDp,
+                      top = if (isCompactHeight) 2.dp else 4.dp,
+                      bottom = if (isCompactHeight) 4.dp else 6.dp
+                    ),
+                  verticalArrangement = Arrangement.SpaceBetween,
+                  horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                  FullScreenTopBar(
+                    track = track,
+                    activeTab = PlayerSheetTab.LYRICS,
+                    isSplitPane = false,
+                    isLandscape = false,
+                    compact = isCompactHeight,
+                    showMoreButtonInTopBar = true,
+                    reserveTopRightTonearmSpace = false,
+                    activeSource = playbackState.activeSource,
+                    hasMidiAttachment = playbackState.hasMidiAttachment,
+                    attachedMidiName = playbackState.attachedMidiName,
+                    bitPerfectStatus = bitPerfectStatus,
+                    voiceState = voiceState,
+                    onMicTap = onMicTap,
+                    onSwitchSource = onSwitchPlaybackSource,
+                    showMoreMenu = showMoreMenu,
+                    onShowMoreMenuChange = { showMoreMenu = it },
+                    onClose = onClose,
+                    onOpenSleepTimer = onOpenSleepTimer,
+                    onEditTrack = onEditTrack,
+                    onEditLyrics = onEditLyrics,
+                    onOpenLyricsProvider = onOpenLyricsProvider,
+                    onImportLrc = onImportLrc,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onOpenSettings = onOpenSettings,
+                    onOpenAudioSettings = onOpenAudioSettings,
+                    currentLayout = settings.nowPlayingLayout,
+                    onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
+                  )
+                  Box(
+                    modifier = Modifier
+                      .weight(1f)
+                      .fillMaxWidth()
+                      .padding(vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                  ) {
+                    KaraokeLyricsStage(
+                      lyrics = lyrics,
+                      curSecState = lyricsClockSecState,
+                      activeSource = playbackState.activeSource,
+                      hasMidiAttachment = playbackState.hasMidiAttachment,
+                      attachedMidiName = playbackState.attachedMidiName,
+                      showSourceToggle = true,
+                      isLandscape = false,
+                      isSplitPane = false,
+                      settings = settings,
+                      precomputedKineticBeats = kineticBeats,
+                      onKineticBoundsPositioned = { centerInRoot, sizePx ->
+                        if (playerPagerState.currentPage == virtualPage) {
+                          val prevC = kineticSpotCenterInRoot
+                          if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
+                            kineticSpotCenterInRoot = centerInRoot
+                          }
+                          if (sizePx != kineticLyricsSizePx) {
+                            kineticLyricsSizePx = sizePx
+                          }
+                        }
+                      },
+                      onSwitchSource = onSwitchPlaybackSource,
+                      onSeekToMs = onSeekTo,
+                      lyricsMeta = lyricsMeta,
+                      onOpenLyricsProvider = onOpenLyricsProvider
+                    )
+                  }
+                  Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                  ) {
+                    LandscapeBottomTabIconRow(
+                      activeTab = activeTab,
+                      onSelectTab = onSelectTab,
+                      modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                      text = portraitAudioOutputLabel,
+                      fontSize = 11.sp,
+                      fontWeight = FontWeight.Medium,
+                      color = Color.White.copy(alpha = 0.54f),
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  }
+                }
+              }
+
+              PlayerSheetTab.SHUFFLE -> {
+                Column(
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
+                    .padding(
+                      start = sidePadDp,
+                      end = sidePadDp,
+                      top = if (isCompactHeight) 2.dp else 4.dp,
+                      bottom = if (isCompactHeight) 4.dp else 6.dp
+                    ),
+                  verticalArrangement = Arrangement.SpaceBetween,
+                  horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                  FullScreenTopBar(
+                    track = track,
+                    activeTab = PlayerSheetTab.SHUFFLE,
+                    isSplitPane = false,
+                    isLandscape = false,
+                    compact = isCompactHeight,
+                    showMoreButtonInTopBar = true,
+                    reserveTopRightTonearmSpace = false,
+                    activeSource = playbackState.activeSource,
+                    hasMidiAttachment = playbackState.hasMidiAttachment,
+                    attachedMidiName = playbackState.attachedMidiName,
+                    bitPerfectStatus = bitPerfectStatus,
+                    voiceState = voiceState,
+                    onMicTap = onMicTap,
+                    onSwitchSource = onSwitchPlaybackSource,
+                    showMoreMenu = showMoreMenu,
+                    onShowMoreMenuChange = { showMoreMenu = it },
+                    onClose = onClose,
+                    onOpenSleepTimer = onOpenSleepTimer,
+                    onEditTrack = onEditTrack,
+                    onEditLyrics = onEditLyrics,
+                    onOpenLyricsProvider = onOpenLyricsProvider,
+                    onImportLrc = onImportLrc,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onOpenSettings = onOpenSettings,
+                    onOpenAudioSettings = onOpenAudioSettings,
+                    currentLayout = settings.nowPlayingLayout,
+                    onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
+                  )
+                  Box(
+                    modifier = Modifier
+                      .weight(1f)
+                      .fillMaxWidth()
+                      .padding(vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                  ) {
+                    NowPlayingShuffleTabContent(
+                      allTracks = allTracks,
+                      upNextTracks = upNextTracks,
+                      shuffleEnabled = playbackState.shuffleEnabled,
+                      favoriteCount = favoriteCount,
+                      compact = isCompactHeight,
+                      onToggleShuffle = onToggleShuffle,
+                      onShuffleAll = onShuffleAll,
+                      onShuffleFavorites = onShuffleFavorites,
+                      onReshuffleUpNext = onReshuffleUpNext,
+                      onAddRandomToQueue = onAddRandomToQueue,
+                      onSaveQueueAsPlaylist = onSaveQueueAsPlaylist,
+                      onClearUpNext = onClearUpNext,
+                      onSkipToTrack = onSkipToQueueTrack,
+                      onPlayTrackNext = onPlayTrackNextInQueue,
+                      onReorderQueue = onReorderUpNextQueue,
+                      onRemoveFromQueue = onRemoveFromQueue,
+                      onPickAudioFiles = onPickAudioFiles
+                    )
+                  }
+                  Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                  ) {
+                    LandscapeBottomTabIconRow(
+                      activeTab = activeTab,
+                      onSelectTab = onSelectTab,
+                      modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                      text = portraitAudioOutputLabel,
+                      fontSize = 11.sp,
+                      fontWeight = FontWeight.Medium,
+                      color = Color.White.copy(alpha = 0.54f),
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      } else if (isPortraitRechord) {
         Box(modifier = Modifier.fillMaxSize()) {
           Column(modifier = Modifier.fillMaxSize()) {
             // Full-bleed stage starting at y = 0 (behind the status bar)
@@ -623,6 +891,7 @@ fun FullScreenPlayerSheet(
                         centerLabelAlpha = handoffLabelAlpha,
                         reportSharedLabelBounds = isTargetPage,
                         isStageVisible = isTargetPage,
+                        onSeekToMs = onSeekTo,
                         onSwipeNext = onNext,
                         onSwipePrev = onSwipePrev
                       )
@@ -770,7 +1039,9 @@ fun FullScreenPlayerSheet(
                     onImportLrc = onImportLrc,
                     onAddToPlaylist = onAddToPlaylist,
                     onOpenSleepTimer = onOpenSleepTimer,
-                    onOpenSettings = onOpenSettings
+                    onOpenSettings = onOpenSettings,
+                    currentLayout = settings.nowPlayingLayout,
+                    onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
                   )
                 }
               }
@@ -877,8 +1148,306 @@ fun FullScreenPlayerSheet(
               onImportLrc = onImportLrc,
               onAddToPlaylist = onAddToPlaylist,
               onOpenSettings = onOpenSettings,
-              onOpenAudioSettings = onOpenAudioSettings
+              onOpenAudioSettings = onOpenAudioSettings,
+              currentLayout = settings.nowPlayingLayout,
+              onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
             )
+          }
+        }
+      } else if (isLandscapeRechord) {
+        Box(modifier = Modifier.fillMaxSize()) {
+          HorizontalPager(
+            state = playerPagerState,
+            beyondViewportPageCount = 1,
+            userScrollEnabled = activeTab != PlayerSheetTab.NOW_PLAYING,
+            modifier = Modifier.fillMaxSize()
+          ) { virtualPage ->
+            val pageTab = tabs[((virtualPage % tabCount) + tabCount) % tabCount]
+            Box(
+              modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                  val pageOffset = (playerPagerState.currentPage - virtualPage) + playerPagerState.currentPageOffsetFraction
+                  val absOff = abs(pageOffset).coerceIn(0f, 1f)
+                  alpha = (1f - absOff * 0.35f).coerceIn(0f, 1f)
+                }
+            ) {
+              when (pageTab) {
+                PlayerSheetTab.NOW_PLAYING -> {
+                  val isTargetPage = playerPagerState.currentPage == virtualPage
+                  val handoffLabelAlpha = when {
+                    !sharedTransitionActive -> vinylRevealProgress
+                    !isTargetPage -> 1f
+                    expandP >= 0.992f -> 1f
+                    expandP <= 0.90f -> 0f
+                    else -> ((expandP - 0.90f) / 0.092f).coerceIn(0f, 1f)
+                  }
+                  if (settings.nowPlayingLayout == NowPlayingLayout.CURVED_COVER) {
+                    CurvedCoverLandscapeStage(
+                      track = track,
+                      playbackState = playbackState,
+                      positionMsProvider = positionMsProvider,
+                      deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,
+                      lyrics = lyrics,
+                      lyricsClockSecState = lyricsClockSecState,
+                      lyricsMeta = lyricsMeta,
+                      bitPerfectStatus = bitPerfectStatus,
+                      voiceState = voiceState,
+                      isFavorite = isFavorite,
+                      compact = isCompactHeight,
+                      sidePadDp = sidePadDp,
+                      settings = settings,
+                      ambientPalette = ambientPalette,
+                      artworkRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
+                      controlsRevealProgress = controlsRevealProgress,
+                      topBarRevealProgress = topBarRevealProgress,
+                      reportSharedLabelBounds = isTargetPage,
+                      isStageVisible = isTargetPage,
+                      showMoreMenu = showMoreMenu,
+                      onShowMoreMenuChange = { showMoreMenu = it },
+                      onClose = onClose,
+                      onMicTap = onMicTap,
+                      onTogglePlayPause = onTogglePlayPause,
+                      onPrev = onPrev,
+                      onSwipePrev = onSwipePrev,
+                      onNext = onNext,
+                      onSeekTo = onSeekTo,
+                      onSetVolume = onSetVolume,
+                      onLockedVolumeAttempt = onLockedVolumeAttempt,
+                      onToggleFavorite = onToggleFavorite,
+                      onToggleShuffle = onToggleShuffle,
+                      onEditTrack = onEditTrack,
+                      onEditLyrics = onEditLyrics,
+                      onOpenLyricsProvider = onOpenLyricsProvider,
+                      onImportLrc = onImportLrc,
+                      onAddToPlaylist = onAddToPlaylist,
+                      onOpenSleepTimer = onOpenSleepTimer,
+                      onOpenSettings = onOpenSettings,
+                      onOpenAudioSettings = onOpenAudioSettings,
+                      onSwitchLayout = onSwitchNowPlayingLayout,
+                      onSelectTab = onSelectTab
+                    )
+                  } else {
+                    LandscapeNowPlayingRechordStage(
+                      track = track,
+                      prevTrack = prevTrack,
+                      nextTrack = nextTrack ?: upNextTracks.firstOrNull(),
+                      playbackState = playbackState,
+                      positionMsProvider = positionMsProvider,
+                      deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,
+                      bassEnergyProvider = { spectrumProvider().bassEnergy },
+                      lyrics = lyrics,
+                      lyricsClockSecState = lyricsClockSecState,
+                      lyricsMeta = lyricsMeta,
+                      bitPerfectStatus = bitPerfectStatus,
+                      voiceState = voiceState,
+                      isFavorite = isFavorite,
+                      compact = isCompactHeight,
+                      statusBarTopDp = statusBarTopDp,
+                      sidePadDp = sidePadDp,
+                      settings = settings,
+                      ambientPalette = ambientPalette,
+                      vinylRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
+                      centerLabelAlpha = handoffLabelAlpha,
+                      controlsRevealProgress = controlsRevealProgress,
+                      topBarRevealProgress = topBarRevealProgress,
+                      reportSharedLabelBounds = isTargetPage,
+                      isStageVisible = isTargetPage,
+                      showMoreMenu = showMoreMenu,
+                      onShowMoreMenuChange = { showMoreMenu = it },
+                      onClose = onClose,
+                      onMicTap = onMicTap,
+                      onTogglePlayPause = onTogglePlayPause,
+                      onPrev = onPrev,
+                      onSwipePrev = onSwipePrev,
+                      onNext = onNext,
+                      onSeekTo = onSeekTo,
+                      onSetVolume = onSetVolume,
+                      onLockedVolumeAttempt = onLockedVolumeAttempt,
+                      onToggleFavorite = onToggleFavorite,
+                      onToggleShuffle = onToggleShuffle,
+                      onEditTrack = onEditTrack,
+                      onEditLyrics = onEditLyrics,
+                      onOpenLyricsProvider = onOpenLyricsProvider,
+                      onImportLrc = onImportLrc,
+                      onAddToPlaylist = onAddToPlaylist,
+                      onOpenSleepTimer = onOpenSleepTimer,
+                      onOpenSettings = onOpenSettings,
+                      onOpenAudioSettings = onOpenAudioSettings,
+                      onSwitchLayout = onSwitchNowPlayingLayout,
+                      onSelectTab = onSelectTab
+                    )
+                  }
+                }
+
+                PlayerSheetTab.LYRICS -> {
+                  Column(
+                    modifier = Modifier
+                      .fillMaxSize()
+                      .statusBarsPadding()
+                      .navigationBarsPadding()
+                      .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
+                      .padding(
+                        start = sidePadDp,
+                        end = sidePadDp,
+                        top = 4.dp,
+                        bottom = if (isCompactHeight) 4.dp else 8.dp
+                      ),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                  ) {
+                    FullScreenTopBar(
+                      track = track,
+                      activeTab = PlayerSheetTab.LYRICS,
+                      isSplitPane = false,
+                      isLandscape = true,
+                      compact = isCompactHeight,
+                      showMoreButtonInTopBar = true,
+                      reserveTopRightTonearmSpace = false,
+                      activeSource = playbackState.activeSource,
+                      hasMidiAttachment = playbackState.hasMidiAttachment,
+                      attachedMidiName = playbackState.attachedMidiName,
+                      bitPerfectStatus = bitPerfectStatus,
+                      voiceState = voiceState,
+                      onMicTap = onMicTap,
+                      onSwitchSource = onSwitchPlaybackSource,
+                      showMoreMenu = showMoreMenu,
+                      onShowMoreMenuChange = { showMoreMenu = it },
+                      onClose = onClose,
+                      onOpenSleepTimer = onOpenSleepTimer,
+                      onEditTrack = onEditTrack,
+                      onEditLyrics = onEditLyrics,
+                      onOpenLyricsProvider = onOpenLyricsProvider,
+                      onImportLrc = onImportLrc,
+                      onAddToPlaylist = onAddToPlaylist,
+                      onOpenSettings = onOpenSettings,
+                      onOpenAudioSettings = onOpenAudioSettings,
+                      currentLayout = settings.nowPlayingLayout,
+                      onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
+                    )
+                    Box(
+                      modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                      contentAlignment = Alignment.Center
+                    ) {
+                      KaraokeLyricsStage(
+                        lyrics = lyrics,
+                        curSecState = lyricsClockSecState,
+                        activeSource = playbackState.activeSource,
+                        hasMidiAttachment = playbackState.hasMidiAttachment,
+                        attachedMidiName = playbackState.attachedMidiName,
+                        showSourceToggle = false,
+                        isLandscape = true,
+                        isSplitPane = false,
+                        settings = settings,
+                        precomputedKineticBeats = kineticBeats,
+                        onKineticBoundsPositioned = { centerInRoot, sizePx ->
+                          if (playerPagerState.currentPage == virtualPage) {
+                            val prevC = kineticSpotCenterInRoot
+                            if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
+                              kineticSpotCenterInRoot = centerInRoot
+                            }
+                            if (sizePx != kineticLyricsSizePx) {
+                              kineticLyricsSizePx = sizePx
+                            }
+                          }
+                        },
+                        onSwitchSource = onSwitchPlaybackSource,
+                        onSeekToMs = onSeekTo,
+                        lyricsMeta = lyricsMeta,
+                        onOpenLyricsProvider = onOpenLyricsProvider
+                      )
+                    }
+                    LandscapeBottomTabIconRow(
+                      activeTab = activeTab,
+                      onSelectTab = onSelectTab,
+                      modifier = Modifier.fillMaxWidth()
+                    )
+                  }
+                }
+
+                PlayerSheetTab.SHUFFLE -> {
+                  Column(
+                    modifier = Modifier
+                      .fillMaxSize()
+                      .statusBarsPadding()
+                      .navigationBarsPadding()
+                      .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
+                      .padding(
+                        start = sidePadDp,
+                        end = sidePadDp,
+                        top = 4.dp,
+                        bottom = if (isCompactHeight) 4.dp else 8.dp
+                      ),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                  ) {
+                    FullScreenTopBar(
+                      track = track,
+                      activeTab = PlayerSheetTab.SHUFFLE,
+                      isSplitPane = false,
+                      isLandscape = true,
+                      compact = isCompactHeight,
+                      showMoreButtonInTopBar = true,
+                      reserveTopRightTonearmSpace = false,
+                      activeSource = playbackState.activeSource,
+                      hasMidiAttachment = playbackState.hasMidiAttachment,
+                      attachedMidiName = playbackState.attachedMidiName,
+                      bitPerfectStatus = bitPerfectStatus,
+                      voiceState = voiceState,
+                      onMicTap = onMicTap,
+                      onSwitchSource = onSwitchPlaybackSource,
+                      showMoreMenu = showMoreMenu,
+                      onShowMoreMenuChange = { showMoreMenu = it },
+                      onClose = onClose,
+                      onOpenSleepTimer = onOpenSleepTimer,
+                      onEditTrack = onEditTrack,
+                      onEditLyrics = onEditLyrics,
+                      onOpenLyricsProvider = onOpenLyricsProvider,
+                      onImportLrc = onImportLrc,
+                      onAddToPlaylist = onAddToPlaylist,
+                      onOpenSettings = onOpenSettings,
+                      onOpenAudioSettings = onOpenAudioSettings,
+                      currentLayout = settings.nowPlayingLayout,
+                      onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
+                    )
+                    Box(
+                      modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                      contentAlignment = Alignment.Center
+                    ) {
+                      NowPlayingShuffleTabContent(
+                        allTracks = allTracks,
+                        upNextTracks = upNextTracks,
+                        shuffleEnabled = playbackState.shuffleEnabled,
+                        favoriteCount = favoriteCount,
+                        compact = isCompactHeight,
+                        onToggleShuffle = onToggleShuffle,
+                        onShuffleAll = onShuffleAll,
+                        onShuffleFavorites = onShuffleFavorites,
+                        onReshuffleUpNext = onReshuffleUpNext,
+                        onAddRandomToQueue = onAddRandomToQueue,
+                        onSaveQueueAsPlaylist = onSaveQueueAsPlaylist,
+                        onClearUpNext = onClearUpNext,
+                        onSkipToTrack = onSkipToQueueTrack,
+                        onPlayTrackNext = onPlayTrackNextInQueue,
+                        onReorderQueue = onReorderUpNextQueue,
+                        onRemoveFromQueue = onRemoveFromQueue,
+                        onPickAudioFiles = onPickAudioFiles
+                      )
+                    }
+                    LandscapeBottomTabIconRow(
+                      activeTab = activeTab,
+                      onSelectTab = onSelectTab,
+                      modifier = Modifier.fillMaxWidth()
+                    )
+                  }
+                }
+              }
+            }
           }
         }
       } else {
@@ -929,7 +1498,9 @@ fun FullScreenPlayerSheet(
               onImportLrc = onImportLrc,
               onAddToPlaylist = onAddToPlaylist,
               onOpenSettings = onOpenSettings,
-              onOpenAudioSettings = onOpenAudioSettings
+              onOpenAudioSettings = onOpenAudioSettings,
+              currentLayout = settings.nowPlayingLayout,
+              onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
             )
           }
 
@@ -991,6 +1562,7 @@ fun FullScreenPlayerSheet(
                       centerLabelAlpha = handoffLabelAlpha,
                       reportSharedLabelBounds = isTargetPage && !isSplitPane,
                       isStageVisible = isTargetPage,
+                      onSeekToMs = onSeekTo,
                       onSwipeNext = onNext,
                       onSwipePrev = onSwipePrev
                     )
@@ -1146,7 +1718,7 @@ fun FullScreenPlayerSheet(
 }
 
 @Composable
-private fun FullScreenMoreMenuButton(
+internal fun FullScreenMoreMenuButton(
   track: Track?,
   compact: Boolean,
   showMoreMenu: Boolean,
@@ -1157,10 +1729,16 @@ private fun FullScreenMoreMenuButton(
   onImportLrc: () -> Unit,
   onAddToPlaylist: () -> Unit,
   onOpenSleepTimer: () -> Unit,
-  onOpenSettings: () -> Unit
+  onOpenSettings: () -> Unit,
+  currentLayout: NowPlayingLayout? = null,
+  onSwitchNowPlayingLayout: (() -> Unit)? = null,
+  buttonSizeDp: Dp? = null,
+  containerColor: Color = Color.White.copy(alpha = 0.14f),
+  border: BorderStroke? = null
 ) {
   val palette = LocalPlayerPalette.current
-  val btnSize = if (compact) 34.dp else 40.dp
+  val btnSize = buttonSizeDp ?: if (compact) 34.dp else 40.dp
+  val iconSize = if (buttonSizeDp != null) (btnSize * 0.52f).coerceIn(17.dp, 22.dp) else if (compact) 19.dp else 21.dp
   Box {
     IconButton(
       onClick = { onShowMoreMenuChange(true) },
@@ -1168,14 +1746,15 @@ private fun FullScreenMoreMenuButton(
         .minimumInteractiveComponentSize()
         .size(btnSize)
         .clip(CircleShape)
-        .background(Color.White.copy(alpha = 0.14f))
+        .background(containerColor)
+        .then(if (border != null) Modifier.border(border, CircleShape) else Modifier)
         .testTag("fs_more_button")
     ) {
       Icon(
         imageVector = AppIcons.MoreHoriz,
         contentDescription = "More options",
         tint = Color.White,
-        modifier = Modifier.size(if (compact) 19.dp else 21.dp)
+        modifier = Modifier.size(iconSize)
       )
     }
     val menuItemColors = MenuDefaults.itemColors(
@@ -1189,6 +1768,26 @@ private fun FullScreenMoreMenuButton(
       shape = RoundedCornerShape(14.dp),
       border = BorderStroke(1.dp, palette.border)
     ) {
+      if (currentLayout != null && onSwitchNowPlayingLayout != null) {
+        DropdownMenuItem(
+          text = {
+            Text(
+              if (currentLayout == NowPlayingLayout.CURVED_COVER) {
+                "Switch to Vinyl Turntable"
+              } else {
+                "Switch to Curved Cover"
+              }
+            )
+          },
+          leadingIcon = { Icon(AppIcons.Album, contentDescription = null) },
+          colors = menuItemColors,
+          onClick = {
+            onShowMoreMenuChange(false)
+            onSwitchNowPlayingLayout()
+          }
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+      }
       if (track != null) {
         DropdownMenuItem(
           text = { Text("Edit Track Info") },
@@ -1290,7 +1889,9 @@ private fun FullScreenTopBar(
   onImportLrc: () -> Unit,
   onAddToPlaylist: () -> Unit,
   onOpenSettings: () -> Unit,
-  onOpenAudioSettings: () -> Unit
+  onOpenAudioSettings: () -> Unit,
+  currentLayout: NowPlayingLayout? = null,
+  onSwitchNowPlayingLayout: (() -> Unit)? = null
 ) {
   val palette = LocalPlayerPalette.current
   val btnSize = if (compact) 34.dp else 40.dp
@@ -1352,7 +1953,9 @@ private fun FullScreenTopBar(
       onImportLrc = onImportLrc,
       onAddToPlaylist = onAddToPlaylist,
       onOpenSleepTimer = onOpenSleepTimer,
-      onOpenSettings = onOpenSettings
+      onOpenSettings = onOpenSettings,
+      currentLayout = currentLayout,
+      onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
     )
   }
 
@@ -1527,7 +2130,7 @@ private fun FullScreenTopBar(
 }
 
 @Composable
-private fun BitPerfectNowPlayingBadge(
+internal fun BitPerfectNowPlayingBadge(
   status: BitPerfectStatus,
   compact: Boolean,
   onClick: () -> Unit
@@ -3022,7 +3625,7 @@ private fun LyricsPlaybackSourceToggle(
 }
 
 @Composable
-private fun InlineVolumeSliderRow(
+internal fun InlineVolumeSliderRow(
   volume: Float,
   isVolumeLocked: Boolean = false,
   onVolumeChange: (Float) -> Unit,

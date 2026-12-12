@@ -18,6 +18,7 @@ import com.example.model.LyricsAnimStyle
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsSettings
 import com.example.model.MainTab
+import com.example.model.NowPlayingLayout
 import com.example.model.PlayerSheetTab
 import com.example.model.PlaylistSubTab
 import com.example.model.RepeatMode
@@ -130,6 +131,7 @@ class SettingsDataStore(private val context: Context) {
     val COVER_BEAT_BOUNCE = booleanPreferencesKey("cover_beat_bounce")
     val COVER_BOUNCE_INTENSITY = floatPreferencesKey("cover_bounce_intensity")
     val COVER_DISC_SIZE_PERCENT = floatPreferencesKey("cover_disc_size_percent")
+    val NOW_PLAYING_LAYOUT = stringPreferencesKey("now_playing_layout")
     val TAB_TRANSITION = stringPreferencesKey("tab_transition")
     val INFINITE_SWIPE = booleanPreferencesKey("infinite_swipe")
     val CORNER_RADIUS = floatPreferencesKey("corner_radius")
@@ -315,6 +317,7 @@ class SettingsDataStore(private val context: Context) {
         if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true) d.coverDiscSizePercent
         else p[Keys.COVER_DISC_SIZE_PERCENT] ?: d.coverDiscSizePercent
         ).coerceIn(60f, 130f),
+      nowPlayingLayout = safeEnum(p[Keys.NOW_PLAYING_LAYOUT], d.nowPlayingLayout),
       tabTransition = if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true || p[Keys.LYRICS_TAB_DEFAULT_V2_MIGRATED] != true) {
         d.tabTransition
       } else {
@@ -449,6 +452,7 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.COVER_BEAT_BOUNCE] = s.coverBeatBounce
       p[Keys.COVER_BOUNCE_INTENSITY] = s.coverBounceIntensity.coerceIn(0f, 2f)
       p[Keys.COVER_DISC_SIZE_PERCENT] = s.coverDiscSizePercent.coerceIn(60f, 130f)
+      p[Keys.NOW_PLAYING_LAYOUT] = s.nowPlayingLayout.name
       p[Keys.TAB_TRANSITION] = s.tabTransition.name
       p[Keys.INFINITE_SWIPE] = s.infiniteSwipe
       p[Keys.CORNER_RADIUS] = s.cornerRadiusDp

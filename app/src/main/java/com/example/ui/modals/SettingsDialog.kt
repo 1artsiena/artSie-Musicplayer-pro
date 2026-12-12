@@ -81,6 +81,7 @@ import com.example.model.DEFAULT_TALKBACK_VOICE_LABEL
 import com.example.model.DEFAULT_TALKBACK_VOICE_NAME
 import com.example.model.LyricsAnimStyle
 import com.example.model.LyricsFontOption
+import com.example.model.NowPlayingLayout
 import com.example.model.TabTransitionStyle
 import com.example.model.VoiceDuckingBehavior
 import com.example.model.VoiceTalkBackPreset
@@ -1737,6 +1738,55 @@ private fun MotionAndUiTab(
   onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
   val palette = LocalPlayerPalette.current
+
+  SettingsGroupCard(title = "Now Playing Layout") {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      NowPlayingLayout.entries.forEach { layoutOption ->
+        val selected = settings.nowPlayingLayout == layoutOption
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = if (selected) palette.accentSoft else palette.card,
+          border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) palette.accent else palette.border
+          ),
+          modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onUpdateSettings { it.copy(nowPlayingLayout = layoutOption) } }
+            .testTag("layout_option_${layoutOption.name.lowercase()}")
+        ) {
+          Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+          ) {
+            Text(
+              text = layoutOption.label,
+              fontSize = 11.5.sp,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+              color = if (selected) palette.accent else palette.text,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+            Text(
+              text = if (layoutOption == NowPlayingLayout.CURVED_COVER) {
+                "Curved art & inline lyrics"
+              } else {
+                "Black vinyl & tonearm"
+              },
+              fontSize = 10.sp,
+              color = palette.muted,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
+      }
+    }
+  }
 
   SettingsGroupCard(title = "Cover Disc Motion") {
     Row(

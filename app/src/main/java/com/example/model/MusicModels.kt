@@ -91,6 +91,11 @@ enum class CoverAnimStyle(val label: String) {
   NONE("Static (No Motion)")
 }
 
+enum class NowPlayingLayout(val label: String) {
+  CURVED_COVER("Curved Cover & Lyrics"),
+  VINYL_TURNTABLE("Vinyl Turntable")
+}
+
 enum class TabTransitionStyle(val label: String) {
   CUBE("3D Cube Rotate (Best)"),
   FLIP("3D Card Flip (180°)"),
@@ -391,6 +396,7 @@ data class AppSettings(
   val coverBeatBounce: Boolean = true,
   val coverBounceIntensity: Float = 1.0f,
   val coverDiscSizePercent: Float = 100f,
+  val nowPlayingLayout: NowPlayingLayout = NowPlayingLayout.CURVED_COVER,
   val tabTransition: TabTransitionStyle = TabTransitionStyle.NONE,
   val infiniteSwipe: Boolean = true,
   val cornerRadiusDp: Float = 15f,

@@ -118,6 +118,7 @@ import com.example.model.AppSettings
 import com.example.model.AttachedMidi
 import com.example.model.LyricLine
 import com.example.model.MainTab
+import com.example.model.NowPlayingLayout
 import com.example.model.PlayerSheetTab
 import com.example.model.PlaylistSubTab
 import com.example.model.SortOrder
@@ -1744,6 +1745,16 @@ private fun FullScreenPlayerSheetSection(
     onMicTap = onMicTap,
     lyricsMeta = lyricsMeta,
     onOpenLyricsProvider = { viewModel.setShowLyricsProviderModal(true) },
+    onSwitchNowPlayingLayout = {
+      viewModel.updateSettings { current ->
+        val nextLayout = if (current.nowPlayingLayout == NowPlayingLayout.CURVED_COVER) {
+          NowPlayingLayout.VINYL_TURNTABLE
+        } else {
+          NowPlayingLayout.CURVED_COVER
+        }
+        current.copy(nowPlayingLayout = nextLayout)
+      }
+    },
     sheetExpandProgress = sheetExpandProgress,
     sharedTransitionActive = sharedTransitionActive
   )

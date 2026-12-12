@@ -89,7 +89,8 @@ fun NowPlayingKaraokeRibbon(
   tealColor: Color,
   compact: Boolean,
   onClick: () -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  minimalInline: Boolean = false
 ) {
   val openLyricsCd = stringResource(R.string.now_playing_lyrics_open_cd)
   val syncingLabel = stringResource(R.string.now_playing_lyrics_syncing)
@@ -138,11 +139,11 @@ fun NowPlayingKaraokeRibbon(
     modifier = modifier
       .fillMaxWidth()
       .minimumInteractiveComponentSize()
-      .clip(RoundedCornerShape(16.dp))
+      .clip(RoundedCornerShape(if (minimalInline) 10.dp else 16.dp))
       .clickable(onClick = onClick)
       .semantics { contentDescription = openLyricsCd }
       .testTag("fs_now_playing_lyrics_ribbon"),
-    contentAlignment = Alignment.Center
+    contentAlignment = if (minimalInline) Alignment.CenterStart else Alignment.Center
   ) {
     val isSingingActive = activeLine != null &&
       curSecState.value >= (activeLine.timeSec - 0.10f) &&
@@ -154,9 +155,9 @@ fun NowPlayingKaraokeRibbon(
     }
 
     Surface(
-      shape = RoundedCornerShape(16.dp),
-      color = Color.Black.copy(alpha = 0.28f),
-      border = BorderStroke(1.dp, activeHighlightColor.copy(alpha = borderAlpha)),
+      shape = RoundedCornerShape(if (minimalInline) 10.dp else 16.dp),
+      color = if (minimalInline) Color.Transparent else Color.Black.copy(alpha = 0.28f),
+      border = if (minimalInline) null else BorderStroke(1.dp, activeHighlightColor.copy(alpha = borderAlpha)),
       shadowElevation = 0.dp,
       modifier = Modifier
         .fillMaxWidth()
@@ -173,21 +174,27 @@ fun NowPlayingKaraokeRibbon(
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .background(
-            Brush.horizontalGradient(
-              colors = listOf(
-                activeHighlightColor.copy(alpha = if (isSingingActive) 0.14f else 0.05f),
-                Color.Transparent,
-                activeHighlightColor.copy(alpha = if (isSingingActive) 0.09f else 0.03f)
+          .then(
+            if (minimalInline) {
+              Modifier
+            } else {
+              Modifier.background(
+                Brush.horizontalGradient(
+                  colors = listOf(
+                    activeHighlightColor.copy(alpha = if (isSingingActive) 0.14f else 0.05f),
+                    Color.Transparent,
+                    activeHighlightColor.copy(alpha = if (isSingingActive) 0.09f else 0.03f)
+                  )
+                )
               )
-            )
+            }
           )
           .padding(
-            horizontal = if (compact) 10.dp else 12.dp,
-            vertical = if (compact) 6.dp else 7.5.dp
+            horizontal = if (minimalInline) 0.dp else if (compact) 10.dp else 12.dp,
+            vertical = if (minimalInline) 3.dp else if (compact) 6.dp else 7.5.dp
           ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (minimalInline) 6.dp else 8.dp)
       ) {
         if (lyrics.isEmpty() && lyricsMeta.isAutoSearching) {
           CircularProgressIndicator(
@@ -203,13 +210,13 @@ fun NowPlayingKaraokeRibbon(
             curSecState = curSecState,
             smoothedBass = smoothedBass,
             barColor = activeHighlightColor,
-            modifier = Modifier.size(width = 16.dp, height = 14.dp)
+            modifier = Modifier.size(width = if (minimalInline) 14.dp else 16.dp, height = if (minimalInline) 12.dp else 14.dp)
           )
         }
 
         Box(
-          modifier = Modifier.weight(1f),
-          contentAlignment = Alignment.Center
+          modifier = if (minimalInline) Modifier.weight(1f, fill = false) else Modifier.weight(1f),
+          contentAlignment = if (minimalInline) Alignment.CenterStart else Alignment.Center
         ) {
           if (lyrics.isEmpty()) {
             Text(
@@ -271,12 +278,12 @@ fun NowPlayingKaraokeRibbon(
                   }
                 }
 
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                BoxWithConstraints(modifier = if (minimalInline) Modifier else Modifier.fillMaxWidth()) {
                   Row(
                     modifier = Modifier
                       .horizontalScroll(hScroll, enabled = false)
-                      .widthIn(min = maxWidth),
-                    horizontalArrangement = Arrangement.Center,
+                      .then(if (minimalInline) Modifier else Modifier.widthIn(min = maxWidth)),
+                    horizontalArrangement = if (minimalInline) Arrangement.Start else Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                   ) {
                     Text(

@@ -8,8 +8,13 @@ import com.example.model.WordTiming
 import com.example.ui.components.buildNowPlayingKaraokeAnnotatedText
 import com.example.ui.components.computeKaraokeLineProgress
 import com.example.ui.components.computeTonearmParkDeltaDeg
+import com.example.ui.components.computeTonearmScrubArcSpec
+import com.example.ui.components.computeTonearmScrubProgressFromPoint
 import com.example.ui.components.computeTonearmSweepDeltaDeg
+import com.example.ui.components.isPointOnTonearmScrubArc
+import com.example.ui.components.isPointOnTonearmScrubZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.cos
@@ -180,5 +185,240 @@ class VinylTonearmTrackingTest {
     assertEquals(active, halfLine.spanStyles.first().item.color)
     assertEquals(unsung, halfLine.spanStyles.last().item.color)
     assertEquals(0.5f, computeKaraokeLineProgress(lineSynced, 22.0f), 0.01f)
+  }
+
+  @Test
+  fun tonearm_middle_grip_hit_zone_and_scrub_progress_map_accurately() {
+    val width = 412f
+    val discRadius = (width * 1.48f) / 2f
+    val discCenter = Offset(x = width * 0.87f - discRadius, y = discRadius - 14f)
+    val pivot = Offset(x = width * 0.905f, y = 48f + width * 0.082f)
+    val outerStartR = discRadius * 0.945f
+    val innerEndR = discRadius * 0.542f
+    val grooveAngleRad = Math.toRadians(32.0)
+    val outerAnchor = Offset(
+      x = discCenter.x + (outerStartR * cos(grooveAngleRad)).toFloat(),
+      y = discCenter.y + (outerStartR * sin(grooveAngleRad)).toFloat()
+    )
+    val rawDx = outerAnchor.x - pivot.x
+    val rawDy = outerAnchor.y - pivot.y
+    val armLen = hypot(rawDx.toDouble(), rawDy.toDouble()).toFloat()
+    val u = Offset(rawDx / armLen, rawDy / armLen)
+    val n = Offset(-u.y, u.x)
+    val unrotatedMidGrip = pivot + u * (armLen * 0.50f) - n * (armLen * 0.026f)
+
+    // Middle grip collar at 35% track sweep is detected inside scrub zone; vinyl center platter is excluded
+    val armDegAt35 = computeTonearmSweepDeltaDeg(
+      pivot = pivot,
+      discCenter = discCenter,
+      outerAnchorPt = outerAnchor,
+      armLen = armLen,
+      outerStartR = outerStartR,
+      innerEndR = innerEndR,
+      playbackProgress = 0.35f
+    )
+    val rotatedMidAt35 = rotateOffsetAround(unrotatedMidGrip, pivot, armDegAt35)
+    assertTrue(
+      "Middle grip sleeve must trigger tonearm scrubbing",
+      isPointOnTonearmScrubZone(
+        pt = rotatedMidAt35,
+        pivot = pivot,
+        needleTarget = outerAnchor,
+        armLen = armLen,
+        armAngleDeg = armDegAt35,
+        middleRadiusPx = 40f,
+        wandRadiusPx = 30f
+      )
+    )
+    assertFalse(
+      "Center artwork label must stay clear for horizontal vinyl prev/next swipe",
+      isPointOnTonearmScrubZone(
+        pt = discCenter,
+        pivot = pivot,
+        needleTarget = outerAnchor,
+        armLen = armLen,
+        armAngleDeg = armDegAt35,
+        middleRadiusPx = 40f,
+        wandRadiusPx = 30f
+      )
+    )
+
+    // Dragging the middle grip collar round-trips accurately across 0%, 50%, and 100%
+    for (target in floatArrayOf(0f, 0.25f, 0.50f, 0.75f, 1.0f)) {
+      val sweepDeg = computeTonearmSweepDeltaDeg(
+        pivot = pivot,
+        discCenter = discCenter,
+        outerAnchorPt = outerAnchor,
+        armLen = armLen,
+        outerStartR = outerStartR,
+        innerEndR = innerEndR,
+        playbackProgress = target
+      )
+      val midGripAtTarget = rotateOffsetAround(unrotatedMidGrip, pivot, sweepDeg)
+      val computed = computeTonearmScrubProgressFromPoint(
+        pointer = midGripAtTarget,
+        pivot = pivot,
+        discCenter = discCenter,
+        outerAnchorPt = outerAnchor,
+        armLen = armLen,
+        outerStartR = outerStartR,
+        innerEndR = innerEndR
+      )
+      assertEquals("Middle grip scrub should map cleanly for progress=$target", target, computed, 0.025f)
+    }
+
+    // Dragging past outer parked zone or past inner label clamps safely to [0f, 1f]
+    val beyondOuter = rotateOffsetAround(unrotatedMidGrip, pivot, -18f)
+    assertEquals(
+      0f,
+      computeTonearmScrubProgressFromPoint(
+        pointer = beyondOuter,
+        pivot = pivot,
+        discCenter = discCenter,
+        outerAnchorPt = outerAnchor,
+        armLen = armLen,
+        outerStartR = outerStartR,
+        innerEndR = innerEndR
+      ),
+      0.001f
+    )
+    val beyondInner = rotateOffsetAround(unrotatedMidGrip, pivot, 42f)
+    assertEquals(
+      1f,
+      computeTonearmScrubProgressFromPoint(
+        pointer = beyondInner,
+        pivot = pivot,
+        discCenter = discCenter,
+        outerAnchorPt = outerAnchor,
+        armLen = armLen,
+        outerStartR = outerStartR,
+        innerEndR = innerEndR
+      ),
+      0.001f
+    )
+  }
+
+  @Test
+  fun tiny_tonearm_scrub_arc_aligns_with_middle_path_and_hit_testing() {
+    val width = 412f
+    val discRadius = (width * 1.48f) / 2f
+    val discCenter = Offset(x = width * 0.87f - discRadius, y = discRadius - 14f)
+    val pivot = Offset(x = width * 0.905f, y = 48f + width * 0.082f)
+    val outerStartR = discRadius * 0.945f
+    val innerEndR = discRadius * 0.542f
+    val grooveAngleRad = Math.toRadians(32.0)
+    val outerAnchor = Offset(
+      x = discCenter.x + (outerStartR * cos(grooveAngleRad)).toFloat(),
+      y = discCenter.y + (outerStartR * sin(grooveAngleRad)).toFloat()
+    )
+    val rawDx = outerAnchor.x - pivot.x
+    val rawDy = outerAnchor.y - pivot.y
+    val armLen = hypot(rawDx.toDouble(), rawDy.toDouble()).toFloat()
+    val u = Offset(rawDx / armLen, rawDy / armLen)
+    val n = Offset(-u.y, u.x)
+    val unrotatedMidGrip = pivot + u * (armLen * 0.50f) - n * (armLen * 0.026f)
+
+    val arcSpec = computeTonearmScrubArcSpec(
+      pivot = pivot,
+      discCenter = discCenter,
+      outerAnchorPt = outerAnchor,
+      armLen = armLen,
+      outerStartR = outerStartR,
+      innerEndR = innerEndR,
+      playbackProgress = 0.6f
+    )
+
+    assertTrue("Sweep angle must span positively inward", arcSpec.sweepAngleDeg > 10f)
+    assertTrue(
+      "Current delta must track inside [0, sweepAngleDeg]",
+      arcSpec.currentDeltaDeg in 0f..arcSpec.sweepAngleDeg
+    )
+
+    // Midpoint point computed along the arc must match rotated unrotatedMidGrip at currentDeltaDeg
+    val thumbRad = Math.toRadians((arcSpec.startAngleDeg + arcSpec.currentDeltaDeg).toDouble())
+    val arcThumbPt = Offset(
+      pivot.x + (arcSpec.radiusPx * cos(thumbRad)).toFloat(),
+      pivot.y + (arcSpec.radiusPx * sin(thumbRad)).toFloat()
+    )
+    val expectedThumbPt = rotateOffsetAround(unrotatedMidGrip, pivot, arcSpec.currentDeltaDeg)
+    assertEquals(expectedThumbPt.x, arcThumbPt.x, 0.5f)
+    assertEquals(expectedThumbPt.y, arcThumbPt.y, 0.5f)
+
+    // Points along the tiny arc register as hits; center vinyl platter does not
+    assertTrue(
+      isPointOnTonearmScrubArc(
+        pt = arcThumbPt,
+        pivot = pivot,
+        arcSpec = arcSpec,
+        hitHalfWidthPx = 22f
+      )
+    )
+    assertFalse(
+      isPointOnTonearmScrubArc(
+        pt = discCenter,
+        pivot = pivot,
+        arcSpec = arcSpec,
+        hitHalfWidthPx = 22f
+      )
+    )
+  }
+
+  @Test
+  fun landscape_full_bleed_tonearm_sweeps_cleanly_and_parks_clear_of_right_controls() {
+    val landscapeSizes = listOf(880f to 396f, 640f to 360f, 960f to 540f)
+    for ((stageW, stageH) in landscapeSizes) {
+      val discSize = (stageH * 1.15f).coerceIn(stageH * 0.78f, minOf(stageH * 1.24f, stageW * 0.62f))
+      val discRadius = discSize / 2f
+      val rightEdgeTarget = minOf(stageW * 0.415f, discRadius * 1.45f)
+      val discCenter = Offset(x = rightEdgeTarget - discRadius, y = stageH * 0.50f)
+
+      val vinylRightX = discCenter.x + discRadius
+      val minPivotX = vinylRightX + 48f
+      val maxPivotX = (stageW * 0.485f).coerceAtLeast(minPivotX)
+      val pivot = Offset(
+        x = (vinylRightX + stageW * 0.088f).coerceIn(minPivotX, maxPivotX),
+        y = (24f + stageH * 0.14f).coerceIn(54f, stageH * 0.25f)
+      )
+
+      val outerStartR = discRadius * 0.945f
+      val innerEndR = discRadius * 0.542f
+      val grooveRad = Math.toRadians(40.0)
+      val outerAnchor = Offset(
+        x = discCenter.x + (outerStartR * cos(grooveRad)).toFloat(),
+        y = discCenter.y + (outerStartR * sin(grooveRad)).toFloat()
+      )
+      val armLen = hypot((outerAnchor.x - pivot.x).toDouble(), (outerAnchor.y - pivot.y).toDouble()).toFloat()
+
+      val parkDelta = computeTonearmParkDeltaDeg(
+        pivot = pivot,
+        discCenter = discCenter,
+        outerAnchorPt = outerAnchor,
+        armLen = armLen,
+        discRadiusPx = discRadius,
+        viewportWidthPx = stageW * 0.50f,
+        rightMarginPx = 10f
+      )
+      val parkTip = rotateOffsetAround(outerAnchor, pivot, parkDelta)
+      val parkDist = hypot((parkTip.x - discCenter.x).toDouble(), (parkTip.y - discCenter.y).toDouble()).toFloat()
+      assertTrue(
+        "Paused landscape tonearm must clear vinyl rim ($stageW x $stageH): dist=$parkDist vs R=$discRadius",
+        parkDist > discRadius * 1.02f
+      )
+      assertTrue(
+        "Paused landscape tonearm must stay clear of right controls pane ($stageW x $stageH): tipX=${parkTip.x}",
+        parkTip.x <= stageW * 0.50f - 9f
+      )
+
+      val arcSpec = computeTonearmScrubArcSpec(
+        pivot = pivot,
+        discCenter = discCenter,
+        outerAnchorPt = outerAnchor,
+        armLen = armLen,
+        outerStartR = outerStartR,
+        innerEndR = innerEndR,
+        playbackProgress = 0.5f
+      )
+      assertTrue("Landscape scrub arc must have clear travel range", arcSpec.sweepAngleDeg > 8f)
+    }
   }
 }
