@@ -81,7 +81,7 @@ fun QuickTutorialDialog(
         title = "Local Library & Folder Sync",
         description = "Your device audio scans automatically so Online, Playlists, Songs, Artists, and Folders stay organized.",
         tips = listOf(
-          "Swipe across library tabs or pull down to refresh—tap Sync in the header anytime to link folders or import files.",
+          "Swipe across library tabs or pull down to refresh—open the Settings tab next to Folders anytime to sync, link folders, or import files.",
           "Tracks downloaded from YT music beta save into Music/artSie/music and show up in Songs & Folders."
         )
       ),
@@ -125,7 +125,7 @@ fun QuickTutorialDialog(
         title = "Hands-Free Voice & Glass UI",
         description = "Tap Voice in the header to play songs, shuffle favorites, skip tracks, or adjust volume using tap-to-speak commands.",
         tips = listOf(
-          "Open Theme or Settings for 5-band EQ, Bass Boost, wallpapers, background videos, and custom fonts.",
+          "Open the Settings tab next to Folders for themes, wallpapers, EQ, Bass Boost, lyrics styling, and custom fonts.",
           "Supports offline .SF2 SoundFonts and .TTF / .OTF lyric fonts with privacy-first Scoped Storage."
         )
       )

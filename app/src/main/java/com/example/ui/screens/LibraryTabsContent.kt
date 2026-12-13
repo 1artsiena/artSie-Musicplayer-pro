@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -70,14 +69,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -133,6 +133,7 @@ class LibraryScrollStates {
   val songsListState = LazyListState()
   val artistsGridState = LazyGridState()
   val artistsTracksState = LazyListState()
+  val settingsListState = LazyListState()
 }
 
 @Composable
@@ -183,31 +184,7 @@ fun LibraryTabHost(
   onlineContent: @Composable () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
-  val palette = LocalPlayerPalette.current
-  val settings = LocalAppSettings.current
-  val cardRadius = settings.cornerRadiusDp.coerceAtLeast(14f).dp
-  val cardShape = RoundedCornerShape(cardRadius)
-  val hostBrush = remember(palette.glassCardSurface, palette.elevatedSurfaceBottom) {
-    Brush.verticalGradient(
-      listOf(
-        palette.glassCardSurface,
-        lerp(palette.glassCardSurface, palette.elevatedSurfaceBottom, 0.35f)
-      )
-    )
-  }
-
-  Box(
-    modifier = modifier
-      .fillMaxSize()
-      .cleanGradientCard(
-        shape = cardShape,
-        brush = hostBrush,
-        borderWidth = 1.dp,
-        borderColor = palette.glassBorder,
-        shadowElevation = 0.dp,
-        allowShadow = false
-      )
-  ) {
+  LibraryGlassFrame(modifier = modifier) {
     PullToRefreshBox(
       isRefreshing = isRefreshing,
       onRefresh = onRefresh,
@@ -311,8 +288,44 @@ fun LibraryTabHost(
         )
 
         MainTab.ONLINE -> onlineContent()
+
+        MainTab.SETTINGS -> Unit
       }
     }
+  }
+}
+
+@Composable
+internal fun LibraryGlassFrame(
+  modifier: Modifier = Modifier,
+  content: @Composable () -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val settings = LocalAppSettings.current
+  val cardRadius = settings.cornerRadiusDp.coerceAtLeast(14f).dp
+  val cardShape = RoundedCornerShape(cardRadius)
+  val hostBrush = remember(palette.glassCardSurface, palette.elevatedSurfaceBottom) {
+    Brush.verticalGradient(
+      listOf(
+        palette.glassCardSurface,
+        lerp(palette.glassCardSurface, palette.elevatedSurfaceBottom, 0.35f)
+      )
+    )
+  }
+
+  Box(
+    modifier = modifier
+      .fillMaxSize()
+      .cleanGradientCard(
+        shape = cardShape,
+        brush = hostBrush,
+        borderWidth = 1.dp,
+        borderColor = palette.glassBorder,
+        shadowElevation = 0.dp,
+        allowShadow = false
+      )
+  ) {
+    content()
   }
 }
 
@@ -1140,20 +1153,8 @@ private fun FolderRowCard(
     fallbackColor = palette.accent,
     enabled = isFocused
   )
-  val borderColor by animateColorAsState(
-    targetValue = if (isFocused) ambientColor.copy(alpha = 0.55f) else palette.glassBorder,
-    animationSpec = tween(220),
-    label = "folderRowBorder"
-  )
-  val shadowElev by animateDpAsState(
-    targetValue = when {
-      isFocused -> 6.dp
-      !palette.isDark -> 2.dp
-      else -> 0.dp
-    },
-    animationSpec = tween(220),
-    label = "folderRowShadow"
-  )
+  val borderColor = if (isFocused) ambientColor.copy(alpha = 0.55f) else palette.glassBorder
+  val shadowElev = if (isFocused) 4.dp else 0.dp
   val cardBrush = remember(
     palette.elevatedSurfaceTop,
     palette.elevatedSurfaceBottom,
@@ -1654,7 +1655,7 @@ private fun GroupedMediaTabContent(
       horizontalArrangement = Arrangement.spacedBy(12.dp),
       contentPadding = PaddingValues(bottom = 12.dp)
     ) {
-      item(span = { GridItemSpan(maxLineSpan) }, contentType = "grid_header") {
+      item(key = "grid_header", span = { GridItemSpan(maxLineSpan) }, contentType = "grid_header") {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -1709,20 +1710,8 @@ private fun MediaGridCard(
     fallbackColor = palette.accent,
     enabled = isSelectedOrFocused
   )
-  val borderColor by animateColorAsState(
-    targetValue = if (isSelectedOrFocused) ambientColor.copy(alpha = 0.58f) else palette.glassBorder,
-    animationSpec = tween(240),
-    label = "gridCardBorder"
-  )
-  val shadowElev by animateDpAsState(
-    targetValue = when {
-      isSelectedOrFocused -> 7.dp
-      !palette.isDark -> 3.dp
-      else -> 0.dp
-    },
-    animationSpec = tween(240),
-    label = "gridCardShadow"
-  )
+  val borderColor = if (isSelectedOrFocused) ambientColor.copy(alpha = 0.58f) else palette.glassBorder
+  val shadowElev = if (isSelectedOrFocused) 5.dp else 0.dp
   val cardBrush = remember(
     palette.elevatedSurfaceTop,
     palette.elevatedSurfaceBottom,
@@ -1815,7 +1804,7 @@ fun TrackRow(
   val radius = (settings.cornerRadiusDp * 0.95f).coerceAtLeast(14f).dp
   val artRadius = (radius * 0.68f).coerceAtLeast(10.dp)
   val artRadiusPx = remember(artRadius, density.density) { with(density) { artRadius.toPx() } }
-  var artworkBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+  var artworkCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
   val dateStr = remember(track.addedAt) {
     trackDateFormat.get()!!.format(Date(track.addedAt))
   }
@@ -1826,20 +1815,8 @@ fun TrackRow(
     fallbackColor = palette.accent,
     enabled = isHighlighted
   )
-  val borderColor by animateColorAsState(
-    targetValue = if (isHighlighted) ambientColor.copy(alpha = 0.56f) else palette.glassBorder,
-    animationSpec = tween(220),
-    label = "trackRowBorder"
-  )
-  val shadowElev by animateDpAsState(
-    targetValue = when {
-      isHighlighted -> if (palette.isDark) 2.dp else 4.dp
-      !palette.isDark -> 1.5.dp
-      else -> 0.dp
-    },
-    animationSpec = tween(220),
-    label = "trackRowShadow"
-  )
+  val borderColor = if (isHighlighted) ambientColor.copy(alpha = 0.56f) else palette.glassBorder
+  val shadowElev = if (isHighlighted && !palette.isDark) 3.dp else 0.dp
   val rowBrush = remember(
     palette.elevatedSurfaceTop,
     palette.elevatedSurfaceBottom,
@@ -1873,10 +1850,12 @@ fun TrackRow(
       )
       .onFocusChanged { isFocused = it.isFocused }
       .interactiveTap(focusShape = rowShape) {
+        val bounds = artworkCoords?.takeIf { it.isAttached }?.boundsInRoot()
         sharedTransition?.captureTrackRowTap(
-          boundsInRoot = artworkBoundsInRoot,
+          boundsInRoot = bounds,
           cornerRadiusPx = artRadiusPx,
-          artworkPath = track.artworkPath
+          artworkPath = track.artworkPath,
+          trackId = track.id
         )
         onClick()
       }
@@ -1889,15 +1868,13 @@ fun TrackRow(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+      val hideOriginForMorph = sharedTransition?.shouldHideTrackOrigin(track.id) == true
       Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
           .size(48.dp)
-          .onGloballyPositioned { coords ->
-            if (coords.isAttached) {
-              artworkBoundsInRoot = coords.boundsInRoot()
-            }
-          }
+          .onGloballyPositioned { artworkCoords = it }
+          .graphicsLayer { alpha = if (hideOriginForMorph) 0f else 1f }
           .clip(RoundedCornerShape(artRadius))
           .border(
             width = 0.75.dp,

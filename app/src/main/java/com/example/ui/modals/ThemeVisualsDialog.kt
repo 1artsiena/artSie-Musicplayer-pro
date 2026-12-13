@@ -16,10 +16,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.HorizontalDivider
@@ -50,7 +50,6 @@ import com.example.ui.theme.LocalModalViewportBounds
 import com.example.ui.theme.LocalPlayerPalette
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ThemeVisualsDialog(
   themeConfig: ThemeConfig,
@@ -106,261 +105,286 @@ fun ThemeVisualsDialog(
           }
         }
 
-        Column(
-          modifier = Modifier
-            .weight(1f, fill = false)
-            .verticalScroll(rememberScrollState()),
+        LazyColumn(
+          modifier = Modifier.weight(1f, fill = false),
           verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-          // Theme Presets + Custom Palette in one compact block
-          SettingsGroupCard(title = "Presets & Palette") {
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(5.dp),
-              verticalArrangement = Arrangement.spacedBy(5.dp),
-              modifier = Modifier.fillMaxWidth()
-            ) {
-              THEME_PRESETS.forEach { preset ->
-                val selected = themeConfig.name == preset.name
-                Box(
-                  modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (selected) palette.accentSoft else palette.card)
-                    .border(
-                      width = if (selected) 1.5.dp else 1.dp,
-                      color = if (selected) palette.accent else palette.border,
-                      shape = CircleShape
-                    )
-                    .clickable { onSelectPreset(preset) }
-                    .testTag("theme_preset_${preset.name.lowercase().replace(" ", "_")}")
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                ) {
-                  Text(
-                    text = preset.name,
-                    fontSize = 11.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    color = if (selected) palette.accent else palette.text
-                  )
-                }
-              }
-            }
+          themeVisualsSettingsItems(
+            themeConfig = themeConfig,
+            onSelectPreset = onSelectPreset,
+            onUpdateTheme = onUpdateTheme,
+            onPickWallpaperImage = onPickWallpaperImage,
+            onPickFallbackCoverImage = onPickFallbackCoverImage,
+            onPickBgVideo = onPickBgVideo,
+            onRemoveBgVideo = onRemoveBgVideo
+          )
+        }
+      }
+    }
+  }
+}
 
-            HorizontalDivider(color = palette.border)
-
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-              verticalArrangement = Arrangement.spacedBy(2.dp),
-              modifier = Modifier.fillMaxWidth()
-            ) {
-              ColorSwatchButton("BG", themeConfig.bgHex) { hex ->
-                onUpdateTheme { it.copy(name = "Custom", bgHex = hex) }
-              }
-              ColorSwatchButton("Card", themeConfig.cardHex) { hex ->
-                onUpdateTheme { it.copy(name = "Custom", cardHex = hex) }
-              }
-              ColorSwatchButton("Text", themeConfig.textHex) { hex ->
-                onUpdateTheme { it.copy(name = "Custom", textHex = hex) }
-              }
-              ColorSwatchButton("Accent", themeConfig.accentHex) { hex ->
-                onUpdateTheme { it.copy(name = "Custom", accentHex = hex) }
-              }
-              ColorSwatchButton("Teal", themeConfig.tealHex) { hex ->
-                onUpdateTheme { it.copy(name = "Custom", tealHex = hex) }
-              }
-            }
-          }
-
-          // Background Image, Cover BG & Default Cover Art combined cleanly
-          SettingsGroupCard(title = "Backdrop & Default Cover Art") {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Text("Music Cover as Background", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
-              StyledSwitch(
-                checked = themeConfig.useCoverBg,
-                onCheckedChange = { checked -> onUpdateTheme { it.copy(useCoverBg = checked) } }
+@OptIn(ExperimentalLayoutApi::class)
+internal fun LazyListScope.themeVisualsSettingsItems(
+  themeConfig: ThemeConfig,
+  onSelectPreset: (ThemePreset) -> Unit,
+  onUpdateTheme: ((ThemeConfig) -> ThemeConfig) -> Unit,
+  onPickWallpaperImage: () -> Unit,
+  onPickFallbackCoverImage: () -> Unit,
+  onPickBgVideo: () -> Unit,
+  onRemoveBgVideo: () -> Unit
+) {
+  item(key = "theme_presets_palette", contentType = "settings_card") {
+    val palette = LocalPlayerPalette.current
+    SettingsGroupCard(title = "Presets & Palette") {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        THEME_PRESETS.forEach { preset ->
+          val selected = themeConfig.name == preset.name
+          Box(
+            modifier = Modifier
+              .clip(CircleShape)
+              .background(if (selected) palette.accentSoft else palette.card)
+              .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) palette.accent else palette.border,
+                shape = CircleShape
               )
-            }
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Text("Wallpaper in Landscape Mode", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
-              StyledSwitch(
-                checked = themeConfig.showBgInLandscape,
-                onCheckedChange = { checked -> onUpdateTheme { it.copy(showBgInLandscape = checked) } },
-                modifier = Modifier.testTag("theme_landscape_wallpaper_switch")
-              )
-            }
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Text("Wallpaper", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
-              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PillButton(
-                  onClick = onPickWallpaperImage,
-                  primary = true,
-                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                  modifier = Modifier.testTag("theme_choose_wallpaper_button")
-                ) {
-                  Text("Choose", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                PillButton(
-                  onClick = { onUpdateTheme { it.copy(customBgPath = "") } },
-                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                  modifier = Modifier.testTag("theme_clear_wallpaper_button")
-                ) {
-                  Text("Default", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                }
-              }
-            }
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text("Video as BGV", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
-                if (themeConfig.customBgVideoPath.isNotBlank()) {
-                  Text(
-                    text = "Video active",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.teal
-                  )
-                }
-              }
-              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PillButton(
-                  onClick = onPickBgVideo,
-                  primary = true,
-                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                  modifier = Modifier.testTag("theme_choose_bg_video_button")
-                ) {
-                  Text("Choose", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                PillButton(
-                  onClick = onRemoveBgVideo,
-                  enabled = themeConfig.customBgVideoPath.isNotBlank(),
-                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                  modifier = Modifier.testTag("theme_remove_bg_video_button")
-                ) {
-                  Text("Remove", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                }
-              }
-            }
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Text("Default Cover", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
-              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PillButton(
-                  onClick = onPickFallbackCoverImage,
-                  primary = true,
-                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                  modifier = Modifier.testTag("theme_upload_cover_button")
-                ) {
-                  Text("Upload", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                PillButton(
-                  onClick = { onUpdateTheme { it.copy(customFallbackCoverPath = "") } },
-                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                  modifier = Modifier.testTag("theme_use_artsie_logo_button")
-                ) {
-                  Text("artSie Art", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                }
-              }
-            }
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-              Column(modifier = Modifier.weight(1f)) {
-                Text("Blur (${themeConfig.bgBlurDp.roundToInt()}dp)", fontSize = 11.sp, color = palette.muted)
-                StyledSlider(
-                  value = themeConfig.bgBlurDp,
-                  onValueChange = { v -> onUpdateTheme { it.copy(bgBlurDp = v) } },
-                  valueRange = 0f..30f
-                )
-              }
-              Column(modifier = Modifier.weight(1f)) {
-                Text("Dimmer (${(themeConfig.bgDimAlpha * 100).roundToInt()}%)", fontSize = 11.sp, color = palette.muted)
-                StyledSlider(
-                  value = themeConfig.bgDimAlpha,
-                  onValueChange = { v -> onUpdateTheme { it.copy(bgDimAlpha = v) } },
-                  valueRange = 0f..0.85f
-                )
-              }
-            }
-          }
-
-          // Frosted Glass Surfaces
-          SettingsGroupCard(title = "Frosted Glass Surfaces") {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-              Text("Enable", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
-              StyledSwitch(
-                checked = themeConfig.glassEnabled,
-                onCheckedChange = { checked -> onUpdateTheme { it.copy(glassEnabled = checked) } }
-              )
-              Text("Blur", fontSize = 11.sp, color = palette.muted)
-              StyledSlider(
-                value = themeConfig.glassBlurDp,
-                onValueChange = { v -> onUpdateTheme { it.copy(glassBlurDp = v) } },
-                valueRange = 0f..32f,
-                modifier = Modifier.weight(1f)
-              )
-            }
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-              ColorSwatchButton("Card", themeConfig.glassCardTintHex) { hex ->
-                onUpdateTheme { it.copy(glassCardTintHex = hex) }
-              }
-              Text("${(themeConfig.glassCardOpacity * 100).roundToInt()}%", fontSize = 11.sp, color = palette.muted)
-              StyledSlider(
-                value = themeConfig.glassCardOpacity,
-                onValueChange = { v -> onUpdateTheme { it.copy(glassCardOpacity = v) } },
-                valueRange = 0.1f..0.95f,
-                modifier = Modifier.weight(1f)
-              )
-            }
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-              ColorSwatchButton("Tile", themeConfig.glassTileTintHex) { hex ->
-                onUpdateTheme { it.copy(glassTileTintHex = hex) }
-              }
-              Text("${(themeConfig.glassTileOpacity * 100).roundToInt()}%", fontSize = 11.sp, color = palette.muted)
-              StyledSlider(
-                value = themeConfig.glassTileOpacity,
-                onValueChange = { v -> onUpdateTheme { it.copy(glassTileOpacity = v) } },
-                valueRange = 0.1f..0.95f,
-                modifier = Modifier.weight(1f)
-              )
-            }
+              .clickable { onSelectPreset(preset) }
+              .testTag("theme_preset_${preset.name.lowercase().replace(" ", "_")}")
+              .padding(horizontal = 9.dp, vertical = 4.dp)
+          ) {
+            Text(
+              text = preset.name,
+              fontSize = 11.sp,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+              color = if (selected) palette.accent else palette.text
+            )
           }
         }
+      }
+
+      HorizontalDivider(color = palette.border)
+
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        ColorSwatchButton("BG", themeConfig.bgHex) { hex ->
+          onUpdateTheme { it.copy(name = "Custom", bgHex = hex) }
+        }
+        ColorSwatchButton("Card", themeConfig.cardHex) { hex ->
+          onUpdateTheme { it.copy(name = "Custom", cardHex = hex) }
+        }
+        ColorSwatchButton("Text", themeConfig.textHex) { hex ->
+          onUpdateTheme { it.copy(name = "Custom", textHex = hex) }
+        }
+        ColorSwatchButton("Accent", themeConfig.accentHex) { hex ->
+          onUpdateTheme { it.copy(name = "Custom", accentHex = hex) }
+        }
+        ColorSwatchButton("Teal", themeConfig.tealHex) { hex ->
+          onUpdateTheme { it.copy(name = "Custom", tealHex = hex) }
+        }
+      }
+    }
+  }
+
+  item(key = "theme_backdrop_cover", contentType = "settings_card") {
+    val palette = LocalPlayerPalette.current
+    SettingsGroupCard(title = "Backdrop & Default Cover Art") {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text("Music Cover as Background", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        StyledSwitch(
+          checked = themeConfig.useCoverBg,
+          onCheckedChange = { checked -> onUpdateTheme { it.copy(useCoverBg = checked) } }
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text("Wallpaper in Landscape Mode", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        StyledSwitch(
+          checked = themeConfig.showBgInLandscape,
+          onCheckedChange = { checked -> onUpdateTheme { it.copy(showBgInLandscape = checked) } },
+          modifier = Modifier.testTag("theme_landscape_wallpaper_switch")
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text("Wallpaper", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          PillButton(
+            onClick = onPickWallpaperImage,
+            primary = true,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("theme_choose_wallpaper_button")
+          ) {
+            Text("Choose", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+          }
+          PillButton(
+            onClick = { onUpdateTheme { it.copy(customBgPath = "") } },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("theme_clear_wallpaper_button")
+          ) {
+            Text("Default", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+          Text("Video as BGV", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+          if (themeConfig.customBgVideoPath.isNotBlank()) {
+            Text(
+              text = "Video active",
+              fontSize = 10.sp,
+              fontWeight = FontWeight.Medium,
+              color = palette.teal
+            )
+          }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          PillButton(
+            onClick = onPickBgVideo,
+            primary = true,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("theme_choose_bg_video_button")
+          ) {
+            Text("Choose", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+          }
+          PillButton(
+            onClick = onRemoveBgVideo,
+            enabled = themeConfig.customBgVideoPath.isNotBlank(),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("theme_remove_bg_video_button")
+          ) {
+            Text("Remove", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text("Default Cover", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          PillButton(
+            onClick = onPickFallbackCoverImage,
+            primary = true,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("theme_upload_cover_button")
+          ) {
+            Text("Upload", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+          }
+          PillButton(
+            onClick = { onUpdateTheme { it.copy(customFallbackCoverPath = "") } },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("theme_use_artsie_logo_button")
+          ) {
+            Text("artSie Art", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Blur (${themeConfig.bgBlurDp.roundToInt()}dp)", fontSize = 11.sp, color = palette.muted)
+          StyledSlider(
+            value = themeConfig.bgBlurDp,
+            onValueChange = { v -> onUpdateTheme { it.copy(bgBlurDp = v) } },
+            valueRange = 0f..30f
+          )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Dimmer (${(themeConfig.bgDimAlpha * 100).roundToInt()}%)", fontSize = 11.sp, color = palette.muted)
+          StyledSlider(
+            value = themeConfig.bgDimAlpha,
+            onValueChange = { v -> onUpdateTheme { it.copy(bgDimAlpha = v) } },
+            valueRange = 0f..0.85f
+          )
+        }
+      }
+    }
+  }
+
+  item(key = "theme_glass_surfaces", contentType = "settings_card") {
+    val palette = LocalPlayerPalette.current
+    SettingsGroupCard(title = "Frosted Glass Surfaces") {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        Text("Enable", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        StyledSwitch(
+          checked = themeConfig.glassEnabled,
+          onCheckedChange = { checked -> onUpdateTheme { it.copy(glassEnabled = checked) } }
+        )
+        Text("Blur", fontSize = 11.sp, color = palette.muted)
+        StyledSlider(
+          value = themeConfig.glassBlurDp,
+          onValueChange = { v -> onUpdateTheme { it.copy(glassBlurDp = v) } },
+          valueRange = 0f..32f,
+          modifier = Modifier.weight(1f)
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        ColorSwatchButton("Card", themeConfig.glassCardTintHex) { hex ->
+          onUpdateTheme { it.copy(glassCardTintHex = hex) }
+        }
+        Text("${(themeConfig.glassCardOpacity * 100).roundToInt()}%", fontSize = 11.sp, color = palette.muted)
+        StyledSlider(
+          value = themeConfig.glassCardOpacity,
+          onValueChange = { v -> onUpdateTheme { it.copy(glassCardOpacity = v) } },
+          valueRange = 0.1f..0.95f,
+          modifier = Modifier.weight(1f)
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        ColorSwatchButton("Tile", themeConfig.glassTileTintHex) { hex ->
+          onUpdateTheme { it.copy(glassTileTintHex = hex) }
+        }
+        Text("${(themeConfig.glassTileOpacity * 100).roundToInt()}%", fontSize = 11.sp, color = palette.muted)
+        StyledSlider(
+          value = themeConfig.glassTileOpacity,
+          onValueChange = { v -> onUpdateTheme { it.copy(glassTileOpacity = v) } },
+          valueRange = 0.1f..0.95f,
+          modifier = Modifier.weight(1f)
+        )
       }
     }
   }

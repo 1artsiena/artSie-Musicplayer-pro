@@ -134,7 +134,8 @@ object YouTubeStreamPrewarmer {
                 quality = quality,
                 verifyPlayback = true,
                 fallbackTitle = candidate.title,
-                fallbackArtist = candidate.artist
+                fallbackArtist = candidate.artist,
+                allowWebViewFallback = false
               )
               if (resolved != null) {
                 val latMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(10L)
@@ -198,7 +199,8 @@ object YouTubeStreamPrewarmer {
                   quality = quality,
                   verifyPlayback = false,
                   fallbackTitle = hint?.title.orEmpty(),
-                  fallbackArtist = hint?.artist.orEmpty()
+                  fallbackArtist = hint?.artist.orEmpty(),
+                  allowWebViewFallback = false
                 )
                 if (resolved != null) {
                   recentlyWarmedAt[vid] = System.currentTimeMillis()
@@ -213,7 +215,8 @@ object YouTubeStreamPrewarmer {
                 quality = quality,
                 verifyPlayback = true,
                 fallbackTitle = hint?.title.orEmpty(),
-                fallbackArtist = hint?.artist.orEmpty()
+                fallbackArtist = hint?.artist.orEmpty(),
+                allowWebViewFallback = false
               )
               if (resolved != null) {
                 val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(10L)
@@ -273,7 +276,8 @@ object YouTubeStreamPrewarmer {
           quality = quality,
           verifyPlayback = true,
           fallbackTitle = hint?.title.orEmpty(),
-          fallbackArtist = hint?.artist.orEmpty()
+          fallbackArtist = hint?.artist.orEmpty(),
+          allowWebViewFallback = false
         )
         if (resolved == null) {
           failedPrefetchIds.add(vid)

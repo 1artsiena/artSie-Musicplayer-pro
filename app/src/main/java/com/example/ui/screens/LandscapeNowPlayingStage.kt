@@ -94,6 +94,7 @@ internal fun LandscapeNowPlayingRechordStage(
   ambientPalette: ArtworkAmbientPalette,
   vinylRevealProgress: Float,
   centerLabelAlpha: Float,
+  metadataRevealProgress: Float = 1f,
   controlsRevealProgress: Float,
   topBarRevealProgress: Float,
   reportSharedLabelBounds: Boolean,
@@ -230,11 +231,7 @@ internal fun LandscapeNowPlayingRechordStage(
           end = rightPaneEndPad,
           top = if (compact) 8.dp else 12.dp,
           bottom = if (compact) 4.dp else 8.dp
-        )
-        .graphicsLayer {
-          alpha = controlsRevealProgress
-          translationY = (1f - controlsRevealProgress) * 18.dp.toPx()
-        },
+        ),
       verticalArrangement = Arrangement.SpaceBetween
     ) {
       Spacer(modifier = Modifier.weight(1f))
@@ -247,7 +244,12 @@ internal fun LandscapeNowPlayingRechordStage(
       ) {
         // Left-aligned Song Title, Artist, Context subtitle, and optional Bit-Perfect badge
         Column(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+              alpha = metadataRevealProgress
+              translationY = (1f - metadataRevealProgress) * 18.dp.toPx()
+            },
           verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
           Text(
@@ -298,24 +300,38 @@ internal fun LandscapeNowPlayingRechordStage(
 
         // Left-aligned 1-by-1 Karaoke Lyrics Rhythm Ribbon
         if (track != null) {
-          NowPlayingKaraokeRibbon(
-            lyrics = lyrics,
-            curSecState = lyricsClockSecState,
-            lyricsMeta = lyricsMeta,
-            ls = settings.lyrics,
-            isPlaying = playbackState.isPlaying,
-            bassEnergyProvider = bassEnergyProvider,
-            accentColor = palette.accent,
-            tealColor = palette.teal,
-            compact = compact,
-            minimalInline = true,
-            onClick = { onSelectTab(PlayerSheetTab.LYRICS) }
-          )
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .graphicsLayer {
+                alpha = metadataRevealProgress
+                translationY = (1f - metadataRevealProgress) * 14.dp.toPx()
+              }
+          ) {
+            NowPlayingKaraokeRibbon(
+              lyrics = lyrics,
+              curSecState = lyricsClockSecState,
+              lyricsMeta = lyricsMeta,
+              ls = settings.lyrics,
+              isPlaying = playbackState.isPlaying,
+              bassEnergyProvider = bassEnergyProvider,
+              accentColor = palette.accent,
+              tealColor = palette.teal,
+              compact = compact,
+              minimalInline = true,
+              onClick = { onSelectTab(PlayerSheetTab.LYRICS) }
+            )
+          }
         }
 
         // 6 Circular Action/Transport Buttons Row: [Prev] [Play/Pause] [Next] [Favorite] [More] [Shuffle]
         BoxWithConstraints(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+              alpha = controlsRevealProgress
+              translationY = (1f - controlsRevealProgress) * 24.dp.toPx()
+            },
           contentAlignment = Alignment.Center
         ) {
           val gap = if (compact) 7.dp else 10.dp
@@ -479,15 +495,24 @@ internal fun LandscapeNowPlayingRechordStage(
         }
 
         // Inline Volume Slider matching the full-width slider beneath the action circles
-        InlineVolumeSliderRow(
-          volume = playbackState.volume,
-          isVolumeLocked = bitPerfectStatus.isBitPerfectActive && playbackState.activeSource == PlaybackSource.AUDIO,
-          onVolumeChange = onSetVolume,
-          onLockedVolumeAttempt = onLockedVolumeAttempt,
-          compact = compact,
-          accent = palette.accent,
-          teal = palette.teal
-        )
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+              alpha = controlsRevealProgress
+              translationY = (1f - controlsRevealProgress) * 26.dp.toPx()
+            }
+        ) {
+          InlineVolumeSliderRow(
+            volume = playbackState.volume,
+            isVolumeLocked = bitPerfectStatus.isBitPerfectActive && playbackState.activeSource == PlaybackSource.AUDIO,
+            onVolumeChange = onSetVolume,
+            onLockedVolumeAttempt = onLockedVolumeAttempt,
+            compact = compact,
+            accent = palette.accent,
+            teal = palette.teal
+          )
+        }
       }
 
       Spacer(modifier = Modifier.weight(0.85f))
@@ -495,7 +520,12 @@ internal fun LandscapeNowPlayingRechordStage(
       LandscapeBottomTabIconRow(
         activeTab = PlayerSheetTab.NOW_PLAYING,
         onSelectTab = onSelectTab,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+          .fillMaxWidth()
+          .graphicsLayer {
+            alpha = controlsRevealProgress
+            translationY = (1f - controlsRevealProgress) * 20.dp.toPx()
+          }
       )
     }
   }

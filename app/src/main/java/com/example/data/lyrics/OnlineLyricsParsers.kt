@@ -326,9 +326,26 @@ object OnlineLyricsParsers {
     return out
   }
 
+  private val NUMERIC_HTML_ENTITY_REGEX = Regex("""&#(x?[0-9a-fA-F]+);""")
+  private val KRC_LINE_HEAD_REGEX = Regex("""^\[(\d+),(\d+)]""")
+  private val KRC_WORD_REGEX = Regex("""<(\d+),(\d+),\d+>([^<\r\n]*)""")
+  private val BASE64_INV = IntArray(128) { -1 }.apply {
+    for (i in 0..25) {
+      this['A'.code + i] = i
+      this['a'.code + i] = 26 + i
+    }
+    for (i in 0..9) {
+      this['0'.code + i] = 52 + i
+    }
+    this['+'.code] = 62
+    this['-'.code] = 62
+    this['/'.code] = 63
+    this['_'.code] = 63
+  }
+
   fun decodeHtmlEntities(input: String): String {
     if (!input.contains('&')) return input
-    return input
+    val named = input
       .replace("&amp;", "&")
       .replace("&lt;", "<")
       .replace("&gt;", ">")
@@ -337,5 +354,120 @@ object OnlineLyricsParsers {
       .replace("&#x27;", "'")
       .replace("&apos;", "'")
       .replace("&nbsp;", " ")
+    if (!named.contains("&#")) return named
+    return NUMERIC_HTML_ENTITY_REGEX.replace(named) { m ->
+      val codeStr = m.groupValues[1]
+      val code = if (codeStr.startsWith("x", ignoreCase = true)) {
+        codeStr.substring(1).toIntOrNull(16)
+      } else {
+        codeStr.toIntOrNull(10)
+      }
+      if (code != null && code in 1..0x10FFFF) {
+        String(Character.toChars(code))
+      } else {
+        m.value
+      }
+    }
+  }
+
+  fun decodeBase64Utf8(raw: String): String? {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return null
+    val out = ByteArray((clean.length * 3) / 4 + 4)
+    var outIdx = 0
+    var acc = 0
+    var bits = 0
+    for (ch in clean) {
+      if (ch == '=') break
+      if (ch.isWhitespace()) continue
+      val code = ch.code
+      if (code >= 128) return null
+      val v = BASE64_INV[code]
+      if (v < 0) return null
+      acc = (acc shl 6) or v
+      bits += 6
+      if (bits >= 8) {
+        bits -= 8
+        out[outIdx++] = ((acc ushr bits) and 0xFF).toByte()
+      }
+    }
+    if (outIdx == 0) return null
+    return String(out, 0, outIdx, Charsets.UTF_8).takeIf { it.isNotBlank() }
+  }
+
+  fun krcToEnhancedLrc(krcText: String): ParsedOnlineLyrics? {
+    if (krcText.isBlank()) return null
+    val outputLines = mutableListOf<String>()
+    var anyWordSynced = false
+    for (rawLine in krcText.lines()) {
+      val trimmed = rawLine.trim()
+      if (trimmed.isEmpty()) continue
+      val headMatch = KRC_LINE_HEAD_REGEX.find(trimmed) ?: continue
+      val lineStartMs = headMatch.groupValues[1].toLongOrNull() ?: continue
+      val lineDurMs = headMatch.groupValues[2].toLongOrNull() ?: 0L
+      val body = trimmed.substring(headMatch.range.last + 1)
+      val wordMatches = KRC_WORD_REGEX.findAll(body).toList()
+      if (wordMatches.isEmpty()) {
+        val plain = body.replace(Regex("""<[^>]+>"""), "").trim()
+        if (plain.isNotEmpty()) {
+          outputLines.add("${formatLrcTag(lineStartMs, wordTag = false)}$plain")
+        }
+        continue
+      }
+      val tokens = mutableListOf<TimedWordToken>()
+      for (wm in wordMatches) {
+        val wOffset = wm.groupValues[1].toLongOrNull() ?: continue
+        val wDur = wm.groupValues[2].toLongOrNull() ?: 0L
+        val wText = wm.groupValues[3]
+        if (wText.isNotEmpty()) {
+          val absStart = lineStartMs + wOffset
+          tokens.add(TimedWordToken(startMs = absStart, endMs = absStart + max(50L, wDur), text = wText))
+        }
+      }
+      if (tokens.isNotEmpty()) {
+        if (tokens.size >= 2) anyWordSynced = true
+        val built = buildEnhancedLrcLine(
+          lineStartMs = lineStartMs,
+          lineEndMs = if (lineDurMs > 0L) lineStartMs + lineDurMs else tokens.last().endMs,
+          words = tokens
+        )
+        if (built.isNotBlank()) outputLines.add(built)
+      }
+    }
+    if (outputLines.isEmpty()) return null
+    val joined = outputLines.joinToString("\n")
+    return ParsedOnlineLyrics(
+      rawLrc = joined,
+      isSynced = true,
+      isWordSynced = anyWordSynced
+    )
+  }
+
+  fun parseGenericLyricsText(rawText: String): ParsedOnlineLyrics? {
+    val normalized = rawText.replace("\r\n", "\n").replace('\r', '\n').trim()
+    if (normalized.isEmpty()) return null
+    val lower = normalized.lowercase()
+    if (lower.contains("纯音乐，请欣赏") ||
+      lower == "no lyrics" ||
+      lower == "not found" ||
+      lower == "lyrics not found"
+    ) {
+      return null
+    }
+    if (KRC_LINE_HEAD_REGEX.containsMatchIn(normalized) && KRC_WORD_REGEX.containsMatchIn(normalized)) {
+      krcToEnhancedLrc(normalized)?.let { return it }
+    }
+    if (normalized.contains("<p", ignoreCase = true) && normalized.contains("begin=", ignoreCase = true)) {
+      ttmlToEnhancedLrc(normalized)?.let { return it }
+    }
+    val synced = hasSyncedTimestamps(normalized)
+    val wordSynced = hasWordTimestamps(normalized)
+    val nonEmptyLines = normalized.lineSequence().count { it.trim().isNotEmpty() }
+    if (!synced && nonEmptyLines < 2) return null
+    return ParsedOnlineLyrics(
+      rawLrc = normalized,
+      isSynced = synced,
+      isWordSynced = wordSynced
+    )
   }
 }

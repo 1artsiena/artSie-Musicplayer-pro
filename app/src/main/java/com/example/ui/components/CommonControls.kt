@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,15 +56,11 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -82,7 +77,6 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.LocalAppSettings
 import com.example.ui.theme.LocalModalViewportBounds
 import com.example.ui.theme.LocalPlayerPalette
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 fun isTvDevice(context: Context): Boolean {
@@ -674,88 +668,4 @@ fun formatMillis(ms: Long): String {
   val m = totalSec / 60L
   val s = totalSec % 60L
   return "%d:%02d".format(m, s)
-}
-
-fun computePagerTabFraction(
-  pagerState: PagerState,
-  tabCount: Int,
-  wrapAround: Boolean
-): Float {
-  if (tabCount <= 1) return 0f
-  val raw = pagerState.currentPage + pagerState.currentPageOffsetFraction
-  return if (wrapAround) {
-    val mod = ((raw % tabCount) + tabCount) % tabCount
-    if (mod >= tabCount.toFloat()) 0f else mod
-  } else {
-    raw.coerceIn(0f, (tabCount - 1).toFloat())
-  }
-}
-
-fun computePagerTabSelectionWeight(
-  tabIdx: Int,
-  pagerState: PagerState,
-  tabCount: Int,
-  wrapAround: Boolean
-): Float {
-  val frac = computePagerTabFraction(pagerState, tabCount, wrapAround)
-  val diff = abs(tabIdx - frac)
-  val dist = if (wrapAround) minOf(diff, tabCount - diff) else diff
-  return (1f - dist).coerceIn(0f, 1f)
-}
-
-fun DrawScope.drawPagerSlidingPill(
-  pagerState: PagerState,
-  tabCount: Int,
-  wrapAround: Boolean,
-  slotLefts: FloatArray,
-  slotWidths: FloatArray,
-  gapPx: Float,
-  accentColor: Color
-) {
-  if (tabCount <= 0 || slotWidths.isEmpty() || slotWidths[0] <= 0f) return
-  val fracPos = computePagerTabFraction(pagerState, tabCount, wrapAround)
-  val idxA = fracPos.toInt().coerceIn(0, tabCount - 1)
-  val t = (fracPos - idxA).coerceIn(0f, 1f)
-  val corner = CornerRadius(size.height * 0.5f, size.height * 0.5f)
-  val wA = slotWidths[idxA]
-  if (wA <= 0f) return
-
-  if (idxA < tabCount - 1) {
-    val idxB = idxA + 1
-    val wB = slotWidths[idxB]
-    if (wB <= 0f) return
-    val left = slotLefts[idxA] + (slotLefts[idxB] - slotLefts[idxA]) * t
-    val width = wA + (wB - wA) * t
-    drawRoundRect(
-      color = accentColor,
-      topLeft = Offset(left, 0f),
-      size = Size(width, size.height),
-      cornerRadius = corner
-    )
-  } else if (t <= 0.001f || !wrapAround || tabCount == 1) {
-    drawRoundRect(
-      color = accentColor,
-      topLeft = Offset(slotLefts[idxA], 0f),
-      size = Size(wA, size.height),
-      cornerRadius = corner
-    )
-  } else {
-    val outLeft = slotLefts[idxA] + t * (wA + gapPx)
-    drawRoundRect(
-      color = accentColor,
-      topLeft = Offset(outLeft, 0f),
-      size = Size(wA, size.height),
-      cornerRadius = corner
-    )
-    val wFirst = slotWidths[0]
-    if (wFirst > 0f) {
-      val inLeft = slotLefts[0] - (1f - t) * (wFirst + gapPx)
-      drawRoundRect(
-        color = accentColor,
-        topLeft = Offset(inLeft, 0f),
-        size = Size(wFirst, size.height),
-        cornerRadius = corner
-      )
-    }
-  }
 }

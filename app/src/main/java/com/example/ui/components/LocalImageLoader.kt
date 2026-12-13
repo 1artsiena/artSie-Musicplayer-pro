@@ -95,10 +95,24 @@ object LocalBitmapCache {
       .toInt()
       .coerceIn(12 * 1024, 48 * 1024)
 
+  private val prefixIndex = java.util.concurrent.ConcurrentHashMap<String, String>(256)
+
   private val cache = object : LruCache<String, ImageBitmap>(maxCacheKb) {
     override fun sizeOf(key: String, value: ImageBitmap): Int {
       val bytes = value.width.toLong() * value.height.toLong() * 4L
       return (bytes / 1024L).toInt().coerceAtLeast(1)
+    }
+
+    override fun entryRemoved(
+      evicted: Boolean,
+      key: String,
+      oldValue: ImageBitmap,
+      newValue: ImageBitmap?
+    ) {
+      if (newValue == null) {
+        val prefix = key.substringBefore("|px=")
+        prefixIndex.remove(prefix, key)
+      }
     }
   }
 
@@ -107,20 +121,22 @@ object LocalBitmapCache {
   fun get(key: String): ImageBitmap? = cache.get(key)
 
   fun findAnyForSourcePrefix(sourcePrefix: String): ImageBitmap? {
-    val snap = cache.snapshot()
-    var best: ImageBitmap? = null
-    for ((k, bmp) in snap) {
-      if (k.startsWith("$sourcePrefix|")) {
-        if (best == null || bmp.width > best.width) {
-          best = bmp
-        }
-      }
+    val indexedKey = prefixIndex[sourcePrefix] ?: return null
+    val bmp = cache.get(indexedKey)
+    if (bmp == null) {
+      prefixIndex.remove(sourcePrefix, indexedKey)
     }
-    return best
+    return bmp
   }
 
   fun put(key: String, bitmap: ImageBitmap) {
     missingThumbCache.remove(key)
+    val prefix = key.substringBefore("|px=")
+    val existingKey = prefixIndex[prefix]
+    val existingBmp = existingKey?.let { cache.get(it) }
+    if (existingBmp == null || bitmap.width >= existingBmp.width) {
+      prefixIndex[prefix] = key
+    }
     cache.put(key, bitmap)
   }
 
@@ -135,6 +151,7 @@ object LocalBitmapCache {
     when {
       level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE -> {
         cache.evictAll()
+        prefixIndex.clear()
         missingThumbCache.evictAll()
       }
       level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> cache.trimToSize(maxCacheKb / 2)
@@ -143,6 +160,7 @@ object LocalBitmapCache {
 
   fun clear() {
     cache.evictAll()
+    prefixIndex.clear()
     missingThumbCache.evictAll()
   }
 }

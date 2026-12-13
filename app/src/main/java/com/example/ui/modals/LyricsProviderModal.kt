@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -60,6 +61,14 @@ fun LyricsProviderDialog(
   val settings = LocalAppSettings.current
   val modalBounds = LocalModalViewportBounds.current
   val modalRadius = (settings.cornerRadiusDp * 1.1f).coerceAtLeast(16f).dp
+  val totalProviders = LyricsProvider.entries.size
+  val foundCount = onlineState?.entries?.values?.count {
+    it.state == ProviderFetchState.FOUND && it.lyrics != null
+  } ?: 0
+  val searchingCount = onlineState?.entries?.values?.count {
+    it.state == ProviderFetchState.FETCHING
+  } ?: 0
+  val isSearching = onlineState?.isAutoSearching == true || searchingCount > 0
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -109,6 +118,18 @@ fun LyricsProviderDialog(
                 overflow = TextOverflow.Ellipsis
               )
             }
+            Text(
+              text = if (isSearching) {
+                "$foundCount ready • Searching $searchingCount sources..."
+              } else {
+                "$foundCount of $totalProviders sources ready"
+              },
+              fontSize = 11.5.sp,
+              fontWeight = FontWeight.Medium,
+              color = if (isSearching) palette.accent else palette.teal,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
           }
 
           Row(
@@ -150,6 +171,16 @@ fun LyricsProviderDialog(
               )
             }
           }
+        }
+
+        if (isSearching) {
+          LinearProgressIndicator(
+            color = palette.accent,
+            trackColor = palette.border.copy(alpha = 0.4f),
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(CircleShape)
+          )
         }
 
         Column(
@@ -205,9 +236,15 @@ private fun LyricsProviderRow(
   val statusLabel = when {
     isCurrent -> "Current provider"
     fetchState == ProviderFetchState.FOUND -> "Lyrics found • Tap to use"
-    fetchState == ProviderFetchState.FETCHING -> "Fetching synced lyrics..."
+    fetchState == ProviderFetchState.FETCHING -> "Searching source..."
     fetchState == ProviderFetchState.NOT_FOUND -> "Lyrics not found • Tap to retry"
     else -> "Tap to fetch"
+  }
+  val qualityBadge = when {
+    fetchState != ProviderFetchState.FOUND -> null
+    isWordSynced -> "Word Sync"
+    isLineSynced -> "Synced"
+    else -> "Plain"
   }
 
   Surface(
@@ -226,7 +263,7 @@ private fun LyricsProviderRow(
         .fillMaxWidth()
         .padding(horizontal = 14.dp, vertical = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(14.dp)
+      horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
       val badgeBg = when {
         isCurrent -> accent
@@ -298,6 +335,27 @@ private fun LyricsProviderRow(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
+      }
+
+      if (qualityBadge != null) {
+        val badgeColor = when {
+          isWordSynced -> accent
+          isLineSynced -> teal
+          else -> mutedColor
+        }
+        Surface(
+          shape = RoundedCornerShape(999.dp),
+          color = badgeColor.copy(alpha = 0.14f),
+          border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f))
+        ) {
+          Text(
+            text = qualityBadge,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = badgeColor,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+          )
+        }
       }
     }
   }

@@ -21,6 +21,7 @@ import com.example.data.local.TrackStorageDeleter
 import com.example.util.DiagnosticLogBuffer
 import com.example.util.DiagnosticLogFormatter
 import com.example.util.LyricsOffsetMath
+import com.example.util.LyricsSearchPlaybackCoordinator
 import com.example.data.lyrics.LyricsProvider
 import com.example.data.lyrics.OnlineLyricsRepository
 import com.example.data.lyrics.TrackOnlineLyricsState
@@ -543,6 +544,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   private var settingsSaveJob: Job? = null
   @Volatile private var hasPendingThemeSave = false
   @Volatile private var hasPendingSettingsSave = false
+  private val lyricsSearchPlaybackCoordinator = LyricsSearchPlaybackCoordinator()
   private val _isYouTubeSignedIn = MutableStateFlow(false)
   val isYouTubeSignedIn: StateFlow<Boolean> = _isYouTubeSignedIn.asStateFlow()
 
@@ -606,17 +608,41 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     viewModelScope.launch {
       combine(
         currentTrack,
-        upNextTracks,
-        playbackState.map { it.hasAudioStarted || it.isPlaying || it.currentPositionMs > 0L }.distinctUntilChanged()
-      ) { cur, upNext, audioStarted ->
-        Triple(cur, upNext, audioStarted)
-      }.distinctUntilChanged().collect { (cur, upNext, audioStarted) ->
-        if (audioStarted) {
-          onlineLyricsRepository.prefetchForQueue(
-            currentTrack = cur,
-            upNextTracks = upNext,
-            hasLocalLyricsFor = ::hasBuiltInOrCustomLyrics
+        upNextTracks
+      ) { cur, upNext ->
+        cur to upNext
+      }.distinctUntilChanged().collect { (cur, upNext) ->
+        onlineLyricsRepository.prefetchForQueue(
+          currentTrack = cur,
+          upNextTracks = upNext,
+          hasLocalLyricsFor = ::hasBuiltInOrCustomLyrics
+        )
+      }
+    }
+    viewModelScope.launch {
+      combine(
+        currentTrack,
+        onlineLyricsRepository.states,
+        customLyrics,
+        cachedLrc,
+        midiSyncedLyrics
+      ) { cur, onlineMap, _, _, _ ->
+        val sig = cur?.signature
+        val searching = cur != null &&
+          !hasBuiltInOrCustomLyrics(cur) &&
+          (onlineMap[cur.signature]?.isAutoSearching == true)
+        sig to searching
+      }.distinctUntilChanged().collect { (sig, isSearching) ->
+        when (
+          lyricsSearchPlaybackCoordinator.onSearchStateChanged(
+            trackSignature = sig,
+            isAutoSearching = isSearching,
+            isPlaybackActiveOrPending = playerController.isPlaybackActiveOrPending()
           )
+        ) {
+          LyricsSearchPlaybackCoordinator.Action.PAUSE -> playerController.pause()
+          LyricsSearchPlaybackCoordinator.Action.RESUME -> playerController.play()
+          LyricsSearchPlaybackCoordinator.Action.NONE -> Unit
         }
       }
     }
@@ -876,13 +902,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   fun stepTab(delta: Int) {
     val entries = MainTab.entries
     val currIdx = entries.indexOf(_uiState.value.activeTab)
-    val inf = appSettings.value.infiniteSwipe
-    val nextIdx = if (inf) {
-      ((currIdx + delta) % entries.size + entries.size) % entries.size
-    } else {
-      (currIdx + delta).coerceIn(0, entries.lastIndex)
-    }
-    if (nextIdx != currIdx || inf) {
+    val nextIdx = (currIdx + delta).coerceIn(0, entries.lastIndex)
+    if (nextIdx != currIdx) {
       selectTab(entries[nextIdx], forcedDir = delta)
     }
   }
@@ -938,8 +959,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
   // Modals
   fun setShowThemeModal(show: Boolean) {
-    if (!show) flushPendingSettingsSaves()
-    _uiState.update { it.copy(showThemeModal = show) }
+    setShowSettingsModal(show)
   }
   fun setShowSettingsModal(show: Boolean, categoryIdx: Int? = null) {
     if (!show) flushPendingSettingsSaves()
@@ -963,7 +983,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     _uiState.update { it.copy(activePolicyDoc = doc) }
   }
   fun setShowDonationModal(show: Boolean) { _uiState.update { it.copy(showDonationModal = show) } }
-  fun setShowSyncModal(show: Boolean) { _uiState.update { it.copy(showSyncModal = show) } }
+  fun setShowSyncModal(show: Boolean) {
+    setShowSettingsModal(show)
+  }
   fun setShowSleepTimerModal(show: Boolean) { _uiState.update { it.copy(showSleepTimerModal = show) } }
   fun onOnlineTabVisible() {
     youtubeController.onModalOpened()
@@ -1253,6 +1275,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
   // Playback controls
   fun playTrack(track: Track, queue: List<Track> = tracks.value) {
+    lyricsSearchPlaybackCoordinator.resetForExplicitTrackSwitch()
     playerController.playTrackById(track.id, queue.ifEmpty { listOf(track) }, autoPlay = true)
   }
 
@@ -1267,6 +1290,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       playTrack(all.first(), all)
       return
     }
+    lyricsSearchPlaybackCoordinator.onManualTogglePlay(
+      trackSignature = currentTrack.value?.signature,
+      currentlyPaused = !playerController.isPlaybackActiveOrPending()
+    )
     playerController.togglePlayPause()
   }
 
@@ -1276,6 +1303,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       showToast("No tracks in queue")
       return
     }
+    lyricsSearchPlaybackCoordinator.resetForExplicitTrackSwitch()
     playerController.next()
   }
 
@@ -1313,6 +1341,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       showToast("No tracks in queue")
       return
     }
+    lyricsSearchPlaybackCoordinator.resetForExplicitTrackSwitch()
     playerController.previous(forceSkip = forceSkip)
   }
 
@@ -1761,6 +1790,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   }
 
   fun skipToQueueTrack(track: Track) {
+    lyricsSearchPlaybackCoordinator.resetForExplicitTrackSwitch()
     playerController.skipToQueueTrack(track.id)
   }
 

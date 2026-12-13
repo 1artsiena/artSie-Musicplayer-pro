@@ -4,35 +4,30 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -42,6 +37,7 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,7 +48,6 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -79,10 +74,12 @@ import com.example.model.ClassicLineEffect
 import com.example.model.CoverAnimStyle
 import com.example.model.DEFAULT_TALKBACK_VOICE_LABEL
 import com.example.model.DEFAULT_TALKBACK_VOICE_NAME
+import com.example.model.LinkedFolder
 import com.example.model.LyricsAnimStyle
 import com.example.model.LyricsFontOption
 import com.example.model.NowPlayingLayout
-import com.example.model.TabTransitionStyle
+import com.example.model.ThemeConfig
+import com.example.model.ThemePreset
 import com.example.model.VoiceDuckingBehavior
 import com.example.model.VoiceTalkBackPreset
 import com.example.ui.icons.AppIcons
@@ -93,34 +90,59 @@ import com.example.ui.components.StyledSlider
 import com.example.ui.components.StyledSwitch
 import com.example.ui.theme.LocalModalViewportBounds
 import com.example.ui.theme.LocalPlayerPalette
+import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.ui.theme.activeLyricsFontLabel
 import com.example.ui.theme.resolveLyricsFontFamily
 import com.example.voice.TtsVoiceOption
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private const val KEY_HEADER_SYNC = "section_header_sync"
+private const val KEY_HEADER_THEME = "section_header_theme"
+private const val KEY_HEADER_MOTION = "section_header_motion"
+private const val KEY_HEADER_AUDIO = "section_header_audio"
+private const val KEY_HEADER_LYRICS = "section_header_lyrics"
+private const val KEY_HEADER_VOICE = "section_header_voice"
+
 @Composable
 fun SettingsDialog(
   settings: AppSettings,
+  themeConfig: ThemeConfig,
   bitPerfectStatus: BitPerfectStatus = BitPerfectStatus(),
-  selectedCategory: Int,
+  selectedCategory: Int? = null,
   sleepTimerRemainingSec: Long?,
   sleepTimerEndOfTrack: Boolean,
   availableTtsVoices: List<TtsVoiceOption> = emptyList(),
+  trackCount: Int = 0,
+  mediaStoreTrackCount: Int = 0,
+  hasAudioPermission: Boolean = false,
+  linkedFolders: List<LinkedFolder> = emptyList(),
   onTestTalkBackVoice: () -> Unit = {},
   onImportSoundFont: () -> Unit = {},
   onResetSoundFont: () -> Unit = {},
   onImportLyricsFont: () -> Unit = {},
   onRemoveLyricsFont: (String) -> Unit = {},
-  onSelectCategory: (Int) -> Unit,
   onOpenSleepTimer: () -> Unit,
   onDismiss: () -> Unit,
-  onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
+  onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+  onSelectPreset: (ThemePreset) -> Unit = {},
+  onUpdateTheme: ((ThemeConfig) -> ThemeConfig) -> Unit = {},
+  onPickWallpaperImage: () -> Unit = {},
+  onPickFallbackCoverImage: () -> Unit = {},
+  onPickBgVideo: () -> Unit = {},
+  onRemoveBgVideo: () -> Unit = {},
+  onSyncNow: () -> Unit = {},
+  onToggleMediaStoreScan: (Boolean) -> Unit = {},
+  onRequestAudioPermission: () -> Unit = {},
+  onLinkFolder: () -> Unit = {},
+  onUnlinkFolder: (String) -> Unit = {},
+  onReauthorizeFolder: () -> Unit = {},
+  onPickAudioFiles: () -> Unit = {},
+  onClearLibrary: () -> Unit = {}
 ) {
   val palette = LocalPlayerPalette.current
   val modalBounds = LocalModalViewportBounds.current
   val modalRadius = (settings.cornerRadiusDp * 1.0f).coerceAtLeast(12f).dp
-  val categories = listOf("Audio & EQ", "Voice", "Lyrics", "Motion & UI")
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -133,7 +155,7 @@ fun SettingsDialog(
       shadowElevation = 14.dp,
       modifier = Modifier
         .width(modalBounds.modalWidth(0.92f))
-        .heightIn(max = modalBounds.modalMaxHeight(580.dp))
+        .heightIn(max = modalBounds.modalMaxHeight(600.dp))
     ) {
       Column(
         modifier = Modifier
@@ -141,13 +163,22 @@ fun SettingsDialog(
           .padding(11.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
       ) {
-        // Compact Header
+        // Unified Tab-Free Header
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Text("Settings", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = palette.text)
+          Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text("Settings", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = palette.text)
+            Text(
+              text = "Sync, Theme, Audio, Lyrics & Voice",
+              fontSize = 11.sp,
+              color = palette.muted,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
           IconButton(
             onClick = onDismiss,
             modifier = Modifier
@@ -161,87 +192,218 @@ fun SettingsDialog(
           }
         }
 
-        // Balanced 4-tab Pill Bar (spreads evenly across width, scrolls safely on narrow screens)
-        Surface(
-          shape = CircleShape,
-          color = palette.bg,
-          border = BorderStroke(1.dp, palette.border),
-          modifier = Modifier.fillMaxWidth()
-        ) {
-          BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            Row(
-              modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .widthIn(min = maxWidth)
-                .padding(horizontal = 3.dp, vertical = 3.dp),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              categories.forEachIndexed { idx, label ->
-                val active = selectedCategory == idx
-                Box(
-                  modifier = Modifier
-                    .padding(horizontal = 1.dp)
-                    .clip(CircleShape)
-                    .background(if (active) palette.accent else Color.Transparent)
-                    .clickable { onSelectCategory(idx) }
-                    .testTag("settings_tab_$idx")
-                    .padding(vertical = 7.dp, horizontal = 11.dp),
-                  contentAlignment = Alignment.Center
-                ) {
-                  Text(
-                    text = label,
-                    fontSize = 11.5.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                    color = if (active) palette.onAccent else palette.muted,
-                    maxLines = 1,
-                    softWrap = false
-                  )
-                }
-              }
-            }
-          }
-        }
-
-        Column(
+        UnifiedSettingsContent(
+          settings = settings,
+          themeConfig = themeConfig,
+          bitPerfectStatus = bitPerfectStatus,
+          initialCategoryHint = selectedCategory,
+          sleepTimerRemainingSec = sleepTimerRemainingSec,
+          sleepTimerEndOfTrack = sleepTimerEndOfTrack,
+          availableTtsVoices = availableTtsVoices,
+          trackCount = trackCount,
+          mediaStoreTrackCount = mediaStoreTrackCount,
+          hasAudioPermission = hasAudioPermission,
+          linkedFolders = linkedFolders,
+          onTestTalkBackVoice = onTestTalkBackVoice,
+          onImportSoundFont = onImportSoundFont,
+          onResetSoundFont = onResetSoundFont,
+          onImportLyricsFont = onImportLyricsFont,
+          onRemoveLyricsFont = onRemoveLyricsFont,
+          onOpenSleepTimer = onOpenSleepTimer,
+          onUpdateSettings = onUpdateSettings,
+          onSelectPreset = onSelectPreset,
+          onUpdateTheme = onUpdateTheme,
+          onPickWallpaperImage = onPickWallpaperImage,
+          onPickFallbackCoverImage = onPickFallbackCoverImage,
+          onPickBgVideo = onPickBgVideo,
+          onRemoveBgVideo = onRemoveBgVideo,
+          onSyncNow = onSyncNow,
+          onToggleMediaStoreScan = onToggleMediaStoreScan,
+          onRequestAudioPermission = onRequestAudioPermission,
+          onLinkFolder = onLinkFolder,
+          onUnlinkFolder = onUnlinkFolder,
+          onReauthorizeFolder = onReauthorizeFolder,
+          onPickAudioFiles = onPickAudioFiles,
+          onClearLibrary = onClearLibrary,
           modifier = Modifier
             .weight(1f, fill = false)
-            .verticalScroll(rememberScrollState()),
-          verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-          when (selectedCategory) {
-            0 -> AudioAndEqTab(
-              settings = settings,
-              bitPerfectStatus = bitPerfectStatus,
-              sleepTimerRemainingSec = sleepTimerRemainingSec,
-              sleepTimerEndOfTrack = sleepTimerEndOfTrack,
-              onOpenSleepTimer = onOpenSleepTimer,
-              onImportSoundFont = onImportSoundFont,
-              onResetSoundFont = onResetSoundFont,
-              onUpdateSettings = onUpdateSettings
-            )
-            1 -> VoiceControlTab(
-              settings = settings,
-              availableTtsVoices = availableTtsVoices,
-              onTestTalkBackVoice = onTestTalkBackVoice,
-              onUpdateSettings = onUpdateSettings
-            )
-            2 -> LyricsSettingsTab(
-              settings = settings,
-              onImportLyricsFont = onImportLyricsFont,
-              onRemoveLyricsFont = onRemoveLyricsFont,
-              onUpdateSettings = onUpdateSettings
-            )
-            else -> MotionAndUiTab(settings = settings, onUpdateSettings = onUpdateSettings)
-          }
-        }
+            .fillMaxWidth()
+        )
       }
     }
   }
 }
 
 @Composable
-private fun AudioAndEqTab(
+fun UnifiedSettingsContent(
+  settings: AppSettings,
+  themeConfig: ThemeConfig,
+  bitPerfectStatus: BitPerfectStatus = BitPerfectStatus(),
+  initialCategoryHint: Int? = null,
+  listState: LazyListState = rememberLazyListState(),
+  contentPadding: PaddingValues = PaddingValues(bottom = 12.dp),
+  sleepTimerRemainingSec: Long?,
+  sleepTimerEndOfTrack: Boolean,
+  availableTtsVoices: List<TtsVoiceOption> = emptyList(),
+  trackCount: Int,
+  mediaStoreTrackCount: Int,
+  hasAudioPermission: Boolean,
+  linkedFolders: List<LinkedFolder>,
+  onTestTalkBackVoice: () -> Unit,
+  onImportSoundFont: () -> Unit,
+  onResetSoundFont: () -> Unit,
+  onImportLyricsFont: () -> Unit,
+  onRemoveLyricsFont: (String) -> Unit,
+  onOpenSleepTimer: () -> Unit,
+  onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+  onSelectPreset: (ThemePreset) -> Unit,
+  onUpdateTheme: ((ThemeConfig) -> ThemeConfig) -> Unit,
+  onPickWallpaperImage: () -> Unit,
+  onPickFallbackCoverImage: () -> Unit,
+  onPickBgVideo: () -> Unit,
+  onRemoveBgVideo: () -> Unit,
+  onSyncNow: () -> Unit,
+  onToggleMediaStoreScan: (Boolean) -> Unit,
+  onRequestAudioPermission: () -> Unit,
+  onLinkFolder: () -> Unit,
+  onUnlinkFolder: (String) -> Unit,
+  onReauthorizeFolder: () -> Unit,
+  onPickAudioFiles: () -> Unit,
+  onClearLibrary: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  // Section start item indices:
+  // 0: Sync Header (+4 cards = indices 1..4)
+  // 5: Theme Header (+3 cards = indices 6..8)
+  // 9: Motion & UI Header (+3 cards = indices 10..12)
+  // 13: Audio & EQ Header (+5 cards = indices 14..18)
+  // 19: Lyrics Header (+1 card = index 20)
+  // 21: Voice Header (+1 card = index 22)
+  LaunchedEffect(initialCategoryHint) {
+    val targetIdx = when (initialCategoryHint) {
+      0 -> 13 // Audio & EQ
+      1 -> 21 // Voice
+      2 -> 19 // Lyrics
+      3 -> 9  // Motion & UI
+      else -> null
+    }
+    if (targetIdx != null) {
+      listState.scrollToItem(targetIdx)
+    }
+  }
+
+  LazyColumn(
+    state = listState,
+    modifier = modifier.testTag("unified_settings_list"),
+    contentPadding = contentPadding,
+    verticalArrangement = Arrangement.spacedBy(8.dp)
+  ) {
+    item(key = KEY_HEADER_SYNC, contentType = "section_header") {
+      UnifiedSectionHeader(title = "Local Files Sync", subtitle = "Auto-scan, folders & import")
+    }
+    localSyncSettingsItems(
+      trackCount = trackCount,
+      mediaStoreTrackCount = mediaStoreTrackCount,
+      hasAudioPermission = hasAudioPermission,
+      linkedFolders = linkedFolders,
+      settings = settings,
+      onSyncNow = onSyncNow,
+      onToggleMediaStoreScan = onToggleMediaStoreScan,
+      onRequestAudioPermission = onRequestAudioPermission,
+      onLinkFolder = onLinkFolder,
+      onUnlinkFolder = onUnlinkFolder,
+      onReauthorizeFolder = onReauthorizeFolder,
+      onPickAudioFiles = onPickAudioFiles,
+      onClearLibrary = onClearLibrary,
+      onUpdateSettings = onUpdateSettings
+    )
+
+    item(key = KEY_HEADER_THEME, contentType = "section_header") {
+      UnifiedSectionHeader(title = "Theme & Visuals", subtitle = "Colors, wallpapers, video & glass")
+    }
+    themeVisualsSettingsItems(
+      themeConfig = themeConfig,
+      onSelectPreset = onSelectPreset,
+      onUpdateTheme = onUpdateTheme,
+      onPickWallpaperImage = onPickWallpaperImage,
+      onPickFallbackCoverImage = onPickFallbackCoverImage,
+      onPickBgVideo = onPickBgVideo,
+      onRemoveBgVideo = onRemoveBgVideo
+    )
+
+    item(key = KEY_HEADER_MOTION, contentType = "section_header") {
+      UnifiedSectionHeader(title = "Now Playing & Motion", subtitle = "Stage layout, disc spin & corners")
+    }
+    motionAndUiSettingsItems(settings = settings, onUpdateSettings = onUpdateSettings)
+
+    item(key = KEY_HEADER_AUDIO, contentType = "section_header") {
+      UnifiedSectionHeader(title = "Audio & EQ", subtitle = "USB DAC, EQ, clarity & SoundFont")
+    }
+    audioAndEqSettingsItems(
+      settings = settings,
+      bitPerfectStatus = bitPerfectStatus,
+      sleepTimerRemainingSec = sleepTimerRemainingSec,
+      sleepTimerEndOfTrack = sleepTimerEndOfTrack,
+      onOpenSleepTimer = onOpenSleepTimer,
+      onImportSoundFont = onImportSoundFont,
+      onResetSoundFont = onResetSoundFont,
+      onUpdateSettings = onUpdateSettings
+    )
+
+    item(key = KEY_HEADER_LYRICS, contentType = "section_header") {
+      UnifiedSectionHeader(title = "Lyrics", subtitle = "Animation, fonts, colors & stroke")
+    }
+    lyricsSettingsItems(
+      settings = settings,
+      onImportLyricsFont = onImportLyricsFont,
+      onRemoveLyricsFont = onRemoveLyricsFont,
+      onUpdateSettings = onUpdateSettings
+    )
+
+    item(key = KEY_HEADER_VOICE, contentType = "section_header") {
+      UnifiedSectionHeader(title = "Voice Control", subtitle = "TalkBack replies, pitch & ducking")
+    }
+    voiceControlSettingsItems(
+      settings = settings,
+      availableTtsVoices = availableTtsVoices,
+      onTestTalkBackVoice = onTestTalkBackVoice,
+      onUpdateSettings = onUpdateSettings
+    )
+  }
+}
+
+@Composable
+private fun UnifiedSectionHeader(
+  title: String,
+  subtitle: String
+) {
+  val palette = LocalPlayerPalette.current
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(top = 6.dp, bottom = 1.dp, start = 2.dp, end = 2.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.Bottom
+  ) {
+    Text(
+      text = title,
+      fontFamily = PlusJakartaFontFamily,
+      fontSize = 14.sp,
+      fontWeight = FontWeight.ExtraBold,
+      color = palette.accent
+    )
+    Text(
+      text = subtitle,
+      fontSize = 10.5.sp,
+      fontWeight = FontWeight.Medium,
+      color = palette.muted,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis
+    )
+  }
+}
+
+private fun LazyListScope.audioAndEqSettingsItems(
   settings: AppSettings,
   bitPerfectStatus: BitPerfectStatus,
   sleepTimerRemainingSec: Long?,
@@ -251,11 +413,12 @@ private fun AudioAndEqTab(
   onResetSoundFont: () -> Unit,
   onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
-  val palette = LocalPlayerPalette.current
   val speedChoices = listOf(0.75f, 1.0f, 1.25f, 1.5f)
   val bitPerfectActive = bitPerfectStatus.isBitPerfectActive
 
-  SettingsGroupCard(
+  item(key = "audio_bit_perfect", contentType = "settings_card") {
+    val palette = LocalPlayerPalette.current
+    SettingsGroupCard(
     title = "Bit-Perfect USB Audio",
     trailing = {
       val (pillText, pillColor) = when {
@@ -342,9 +505,12 @@ private fun AudioAndEqTab(
         lineHeight = 13.5.sp
       )
     }
+    }
   }
 
-  SettingsGroupCard(
+  item(key = "audio_playback_behavior", contentType = "settings_card") {
+    val palette = LocalPlayerPalette.current
+    SettingsGroupCard(
     title = "Playback Behavior",
     trailing = if (bitPerfectActive) {
       {
@@ -406,9 +572,12 @@ private fun AudioAndEqTab(
         Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold)
       }
     }
+    }
   }
 
-  SettingsGroupCard(
+  item(key = "audio_eq", contentType = "settings_card") {
+    val palette = LocalPlayerPalette.current
+    SettingsGroupCard(
     title = "3-Band Equalizer (AudioFX)",
     trailing = {
       Row(
@@ -440,9 +609,12 @@ private fun AudioAndEqTab(
       EqBandSlider("Mid", settings.eq.midDb, { v -> onUpdateSettings { it.copy(eq = it.eq.copy(midDb = v)) } }, Modifier.weight(1f))
       EqBandSlider("Treble", settings.eq.trebleDb, { v -> onUpdateSettings { it.copy(eq = it.eq.copy(trebleDb = v)) } }, Modifier.weight(1f))
     }
+    }
   }
 
-  SettingsGroupCard(
+  item(key = "audio_studio_clarity", contentType = "settings_card") {
+    val palette = LocalPlayerPalette.current
+    SettingsGroupCard(
     title = "Studio Audio Clarity",
     trailing = if (bitPerfectActive) {
       {
@@ -489,9 +661,12 @@ private fun AudioAndEqTab(
         )
       }
     }
+    }
   }
 
-  SettingsGroupCard(title = "MIDI Synth & SoundFont (.SF2)") {
+  item(key = "audio_midi_soundfont", contentType = "settings_card") {
+    val palette = LocalPlayerPalette.current
+    SettingsGroupCard(title = "MIDI Synth & SoundFont (.SF2)") {
     val hasCustomSf2 = settings.customSoundFontPath.isNotBlank()
     val bankLabel = settings.customSoundFontName.ifBlank { "Built-in GM Synth" }
     Row(
@@ -546,19 +721,19 @@ private fun AudioAndEqTab(
       lineHeight = 14.sp,
       color = palette.muted
     )
+    }
   }
 }
 
-@Composable
-private fun VoiceControlTab(
+private fun LazyListScope.voiceControlSettingsItems(
   settings: AppSettings,
   availableTtsVoices: List<TtsVoiceOption>,
   onTestTalkBackVoice: () -> Unit,
   onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
-  val palette = LocalPlayerPalette.current
-
-  SettingsGroupCard(title = "Voice TalkBack & Ducking") {
+  item(key = "voice_talkback_ducking", contentType = "settings_card") {
+    val palette = LocalPlayerPalette.current
+    SettingsGroupCard(title = "Voice TalkBack & Ducking") {
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -769,6 +944,7 @@ private fun VoiceControlTab(
         )
       }
     }
+    }
   }
 }
 
@@ -807,29 +983,29 @@ private sealed interface LyricsFontDropdownChoice {
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LyricsSettingsTab(
+private fun LazyListScope.lyricsSettingsItems(
   settings: AppSettings,
   onImportLyricsFont: () -> Unit,
   onRemoveLyricsFont: (String) -> Unit,
   onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
-  val palette = LocalPlayerPalette.current
-  val ls = settings.lyrics
-  val previewFontFamily = remember(ls.font, ls.activeCustomFontId, ls.customFonts) {
-    resolveLyricsFontFamily(ls)
-  }
-  val activeFontName = remember(ls.font, ls.activeCustomFontId, ls.customFonts) {
-    activeLyricsFontLabel(ls)
-  }
+  item(key = "lyrics_settings_card", contentType = "settings_card") {
+    val palette = LocalPlayerPalette.current
+    val ls = settings.lyrics
+    val previewFontFamily = remember(ls.font, ls.activeCustomFontId, ls.customFonts) {
+      resolveLyricsFontFamily(ls)
+    }
+    val activeFontName = remember(ls.font, ls.activeCustomFontId, ls.customFonts) {
+      activeLyricsFontLabel(ls)
+    }
 
-  val lyricsCardTitle = when (ls.style) {
-    LyricsAnimStyle.CLASSIC -> "Classic Line Highlight"
-    LyricsAnimStyle.KINETIC_SPOTLIGHT -> "Kinetic Word Spotlight"
-    else -> "Karaoke & Duet Lyrics"
-  }
+    val lyricsCardTitle = when (ls.style) {
+      LyricsAnimStyle.CLASSIC -> "Classic Line Highlight"
+      LyricsAnimStyle.KINETIC_SPOTLIGHT -> "Kinetic Word Spotlight"
+      else -> "Karaoke & Duet Lyrics"
+    }
 
-  SettingsGroupCard(title = lyricsCardTitle) {
+    SettingsGroupCard(title = lyricsCardTitle) {
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1729,17 +1905,17 @@ private fun LyricsSettingsTab(
         )
       }
     }
+    }
   }
 }
 
-@Composable
-private fun MotionAndUiTab(
+private fun LazyListScope.motionAndUiSettingsItems(
   settings: AppSettings,
   onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
-  val palette = LocalPlayerPalette.current
-
-  SettingsGroupCard(title = "Now Playing Layout") {
+  item(key = "motion_now_playing_layout", contentType = "settings_card") {
+    val palette = LocalPlayerPalette.current
+    SettingsGroupCard(title = "Now Playing Layout") {
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1786,9 +1962,12 @@ private fun MotionAndUiTab(
         }
       }
     }
+    }
   }
 
-  SettingsGroupCard(title = "Cover Disc Motion") {
+  item(key = "motion_cover_disc", contentType = "settings_card") {
+    val palette = LocalPlayerPalette.current
+    SettingsGroupCard(title = "Cover Disc Motion") {
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
@@ -1873,37 +2052,12 @@ private fun MotionAndUiTab(
           .testTag("cover_size_slider")
       )
     }
+    }
   }
 
-  SettingsGroupCard(title = "Tabs & Corners") {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-      EnumDropdownSelector(
-        selectedLabel = settings.tabTransition.label,
-        options = TabTransitionStyle.entries.map { it to it.label },
-        onSelect = { chosen -> onUpdateSettings { it.copy(tabTransition = chosen) } },
-        testTag = "tab_transition_dropdown",
-        modifier = Modifier.weight(1f)
-      )
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.clickable {
-          onUpdateSettings { it.copy(infiniteSwipe = !settings.infiniteSwipe) }
-        }
-      ) {
-        Checkbox(
-          checked = settings.infiniteSwipe,
-          onCheckedChange = { checked -> onUpdateSettings { it.copy(infiniteSwipe = checked) } },
-          modifier = Modifier.scale(0.85f).size(24.dp),
-          colors = CheckboxDefaults.colors(checkedColor = palette.accent)
-        )
-        Text("Infinite", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
-      }
-    }
-
+  item(key = "motion_card_corners", contentType = "settings_card") {
+    val palette = LocalPlayerPalette.current
+    SettingsGroupCard(title = "Card Corners") {
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
@@ -1916,6 +2070,7 @@ private fun MotionAndUiTab(
         valueRange = 4f..28f,
         modifier = Modifier.weight(1f)
       )
+    }
     }
   }
 }

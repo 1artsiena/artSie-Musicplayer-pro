@@ -55,6 +55,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -440,7 +441,8 @@ internal fun YouTubeTrackRow(
         sharedTransition?.captureTrackRowTap(
           boundsInRoot = artworkBoundsInRoot,
           cornerRadiusPx = artRadiusPx,
-          artworkPath = item.thumbnailUrl
+          artworkPath = item.thumbnailUrl,
+          trackId = "yt_${item.videoId}"
         )
         onPlay()
       }
@@ -453,6 +455,7 @@ internal fun YouTubeTrackRow(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+      val hideOriginForMorph = sharedTransition?.shouldHideTrackOrigin("yt_${item.videoId}") == true
       Box(
         modifier = Modifier
           .size(48.dp)
@@ -461,6 +464,7 @@ internal fun YouTubeTrackRow(
               artworkBoundsInRoot = coords.boundsInRoot()
             }
           }
+          .graphicsLayer { alpha = if (hideOriginForMorph) 0f else 1f }
           .clip(RoundedCornerShape(11.dp))
           .border(
             width = 0.75.dp,

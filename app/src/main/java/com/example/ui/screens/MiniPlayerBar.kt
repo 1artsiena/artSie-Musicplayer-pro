@@ -59,6 +59,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -330,12 +331,14 @@ fun MiniPlayerBar(
             playbackState.currentPositionMs > 0L ||
             (!playbackState.isBuffering && !isRemoteArt)
           val miniCornerPx = remember(density.density) { with(density) { 11.dp.toPx() } }
+          val hideMiniOrigin = sharedTransition?.shouldHideMiniPlayerOrigin() == true
           Box(
             modifier = Modifier
               .size(46.dp)
               .onGloballyPositioned { coords ->
                 sharedTransition?.updateMiniPlayerBounds(coords, miniCornerPx)
               }
+              .graphicsLayer { alpha = if (hideMiniOrigin) 0f else 1f }
               .clip(RoundedCornerShape(11.dp))
           ) {
             CoverArtImage(

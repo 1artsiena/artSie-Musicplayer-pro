@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -57,7 +58,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -105,7 +105,6 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -122,9 +121,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -166,8 +163,6 @@ import com.example.ui.components.LocalAsyncImage
 import com.example.ui.components.LocalSharedArtworkTransition
 import com.example.ui.components.NowPlayingKaraokeRibbon
 import com.example.ui.components.VinylTurntableStage
-import com.example.ui.components.computePagerTabSelectionWeight
-import com.example.ui.components.drawPagerSlidingPill
 import com.example.ui.components.interactiveTap
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.ArtworkAmbientPalette
@@ -276,11 +271,13 @@ fun FullScreenPlayerSheet(
     val inv = 1f - t.coerceIn(0f, 1f)
     return 1f - inv * inv * inv
   }
-  val backdropRevealAlpha = if (isSplitPane) 1f else easeOutCubic((expandP / 0.72f).coerceIn(0f, 1f))
-  val vinylRevealProgress = if (isSplitPane) 1f else easeOutCubic(((expandP - 0.08f) / 0.68f).coerceIn(0f, 1f))
-  val topBarRevealProgress = if (isSplitPane) 1f else easeOutCubic(((expandP - 0.16f) / 0.62f).coerceIn(0f, 1f))
-  val controlsRevealProgress = if (isSplitPane) 1f else easeOutCubic(((expandP - 0.18f) / 0.66f).coerceIn(0f, 1f))
+  val backdropRevealAlpha = if (isSplitPane) 1f else easeOutCubic((expandP / 0.64f).coerceIn(0f, 1f))
+  val vinylRevealProgress = if (isSplitPane) 1f else easeOutCubic(((expandP - 0.06f) / 0.64f).coerceIn(0f, 1f))
+  val topBarRevealProgress = if (isSplitPane) 1f else easeOutCubic(((expandP - 0.12f) / 0.58f).coerceIn(0f, 1f))
+  val metadataRevealProgress = if (isSplitPane) 1f else easeOutCubic(((expandP - 0.16f) / 0.54f).coerceIn(0f, 1f))
+  val controlsRevealProgress = if (isSplitPane) 1f else easeOutCubic(((expandP - 0.22f) / 0.58f).coerceIn(0f, 1f))
 
+  val sharedTransition = LocalSharedArtworkTransition.current
   var showMoreMenu by remember { mutableStateOf(false) }
   var landscapePlayerControlsHidden by remember { mutableStateOf(true) }
   var kineticSpotCenterInRoot by remember { mutableStateOf<Offset?>(null) }
@@ -289,36 +286,21 @@ fun FullScreenPlayerSheet(
 
   val tabs = PlayerSheetTab.entries
   val tabCount = tabs.size
-  val loopMultiplier = 10_000
-  val virtualPageCount = tabCount * loopMultiplier
-  val centerBase = tabCount * (loopMultiplier / 2)
 
   val playerPagerState = rememberPagerState(
-    initialPage = centerBase + tabs.indexOf(activeTab).coerceAtLeast(0),
-    pageCount = { virtualPageCount }
+    initialPage = tabs.indexOf(activeTab).coerceAtLeast(0),
+    pageCount = { tabCount }
   )
 
-  fun shortestTargetPage(targetTab: PlayerSheetTab): Int {
-    val current = playerPagerState.currentPage
-    val currMod = ((current % tabCount) + tabCount) % tabCount
-    val targetMod = tabs.indexOf(targetTab).coerceAtLeast(0)
-    var delta = targetMod - currMod
-    if (delta > tabCount / 2) delta -= tabCount
-    if (delta < -tabCount / 2) delta += tabCount
-    return (current + delta).coerceIn(0, virtualPageCount - 1)
-  }
-
   LaunchedEffect(activeTab) {
-    val targetMod = tabs.indexOf(activeTab).coerceAtLeast(0)
-    val currTargetMod = ((playerPagerState.targetPage % tabCount) + tabCount) % tabCount
-    if (currTargetMod != targetMod) {
-      playerPagerState.animateScrollToPage(shortestTargetPage(activeTab))
+    val targetIdx = tabs.indexOf(activeTab).coerceAtLeast(0)
+    if (playerPagerState.currentPage != targetIdx) {
+      playerPagerState.scrollToPage(targetIdx)
     }
   }
 
-  LaunchedEffect(playerPagerState.targetPage) {
-    val targetMod = ((playerPagerState.targetPage % tabCount) + tabCount) % tabCount
-    val targetTab = tabs[targetMod]
+  LaunchedEffect(playerPagerState.currentPage) {
+    val targetTab = tabs[playerPagerState.currentPage.coerceIn(0, tabCount - 1)]
     if (targetTab != activeTab) {
       onSelectTab(targetTab)
     }
@@ -326,6 +308,9 @@ fun FullScreenPlayerSheet(
 
   LaunchedEffect(activeTab, settings.nowPlayingLayout, isLandscape, isSplitPane) {
     showMoreMenu = false
+    if (!isSplitPane) {
+      sharedTransition?.resetTargetBoundsIfLayoutChanged(settings.nowPlayingLayout, isLandscape)
+    }
   }
 
   LaunchedEffect(playerPagerState.isScrollInProgress) {
@@ -449,6 +434,39 @@ fun FullScreenPlayerSheet(
       themeConfig.customBgVideoPath.isNotBlank()
     )
 
+  // Dedicated wallpaper resolver for the Lyrics tab (always displays wallpaper on Lyrics tab)
+  val lyricsWallpaperImageModel by produceState<Any?>(
+    initialValue = R.drawable.default_bg_wallpaper,
+    themeConfig.customBgPath,
+    themeConfig.customBgVideoPath
+  ) {
+    value = withContext(Dispatchers.IO) {
+      when {
+        themeConfig.customBgVideoPath.isNotBlank() && File(themeConfig.customBgVideoPath).exists() -> null
+        themeConfig.customBgPath.isNotBlank() ->
+          File(themeConfig.customBgPath).takeIf { it.exists() } ?: R.drawable.default_bg_wallpaper
+        else -> R.drawable.default_bg_wallpaper
+      }
+    }
+  }
+  val lyricsWallpaperVideoFile by produceState<File?>(
+    initialValue = null,
+    themeConfig.customBgVideoPath
+  ) {
+    value = withContext(Dispatchers.IO) {
+      if (themeConfig.customBgVideoPath.isNotBlank()) {
+        File(themeConfig.customBgVideoPath).takeIf { it.exists() }
+      } else {
+        null
+      }
+    }
+  }
+  val lyricsWallpaperAlpha by animateFloatAsState(
+    targetValue = if (activeTab == PlayerSheetTab.LYRICS) 1f else 0f,
+    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+    label = "lyricsWallpaperAlpha"
+  )
+
   val containerModifier = modifier.fillMaxSize()
 
   Box(modifier = containerModifier) {
@@ -476,7 +494,7 @@ fun FullScreenPlayerSheet(
       ) {
         DynamicAmbientBackdropLayer(
           ambientPalette = ambientPalette,
-          intensityAlpha = 0.58f,
+          intensityAlpha = 0.68f,
           drawOpaqueBase = false,
           modifier = Modifier.fillMaxSize()
         )
@@ -525,6 +543,66 @@ fun FullScreenPlayerSheet(
           intensityAlpha = 0.48f,
           drawOpaqueBase = false,
           modifier = Modifier.fillMaxSize()
+        )
+      }
+    }
+
+    // Wallpaper background displayed behind the Lyrics tab across portrait, landscape, and split-pane
+    if (lyricsWallpaperAlpha > 0.005f) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .graphicsLayer { alpha = lyricsWallpaperAlpha * backdropRevealAlpha }
+      ) {
+        if (lyricsWallpaperImageModel != null) {
+          LocalAsyncImage(
+            model = lyricsWallpaperImageModel,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            targetSizePx = 1080,
+            allowRgb565 = false,
+            crossfade = true,
+            fallbackResId = R.drawable.default_bg_wallpaper,
+            modifier = Modifier
+              .fillMaxSize()
+              .then(
+                if (themeConfig.bgBlurDp > 0.5f) {
+                  Modifier.blur(themeConfig.bgBlurDp.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                } else {
+                  Modifier
+                }
+              )
+          )
+        } else {
+          val activeLyricsVideo = lyricsWallpaperVideoFile
+          if (activeLyricsVideo != null && isBackdropVideoVisible) {
+            BackgroundVideoPlayer(
+              videoFile = activeLyricsVideo,
+              isPlayingAllowed = true,
+              blurDp = themeConfig.bgBlurDp,
+              modifier = Modifier.fillMaxSize()
+            )
+          }
+        }
+        // Subtle ambient tint + legibility dim over wallpaper so synced lyrics remain sharp
+        DynamicAmbientBackdropLayer(
+          ambientPalette = ambientPalette,
+          intensityAlpha = 0.30f,
+          drawOpaqueBase = false,
+          modifier = Modifier.fillMaxSize()
+        )
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .background(
+              Brush.verticalGradient(
+                colorStops = arrayOf(
+                  0.0f to Color.Black.copy(alpha = maxOf(0.46f, themeConfig.bgDimAlpha)),
+                  0.5f to Color.Black.copy(alpha = maxOf(0.36f, themeConfig.bgDimAlpha * 0.85f)),
+                  1.0f to Color.Black.copy(alpha = maxOf(0.56f, themeConfig.bgDimAlpha))
+                )
+              )
+            )
         )
       }
     }
@@ -606,20 +684,19 @@ fun FullScreenPlayerSheet(
           beyondViewportPageCount = 1,
           userScrollEnabled = activeTab != PlayerSheetTab.NOW_PLAYING,
           modifier = Modifier.fillMaxSize()
-        ) { virtualPage ->
-          val pageTab = tabs[((virtualPage % tabCount) + tabCount) % tabCount]
-          Box(
-            modifier = Modifier
-              .fillMaxSize()
-              .graphicsLayer {
-                val pageOffset = (playerPagerState.currentPage - virtualPage) + playerPagerState.currentPageOffsetFraction
-                val absOff = abs(pageOffset).coerceIn(0f, 1f)
-                alpha = (1f - absOff * 0.35f).coerceIn(0f, 1f)
-              }
-          ) {
+        ) { pageIdx ->
+          val pageTab = tabs[pageIdx.coerceIn(0, tabCount - 1)]
+          Box(modifier = Modifier.fillMaxSize()) {
             when (pageTab) {
               PlayerSheetTab.NOW_PLAYING -> {
-                val isTargetPage = playerPagerState.currentPage == virtualPage
+                val isTargetPage = playerPagerState.currentPage == pageIdx
+                val handoffHeroAlpha = when {
+                  !sharedTransitionActive -> vinylRevealProgress
+                  !isTargetPage -> 1f
+                  expandP >= 0.99f -> 1f
+                  expandP <= 0.88f -> 0f
+                  else -> ((expandP - 0.88f) / 0.11f).coerceIn(0f, 1f)
+                }
                 CurvedCoverPortraitStage(
                   track = track,
                   playbackState = playbackState,
@@ -636,6 +713,8 @@ fun FullScreenPlayerSheet(
                   settings = settings,
                   ambientPalette = ambientPalette,
                   artworkRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
+                  centerLabelAlpha = handoffHeroAlpha,
+                  metadataRevealProgress = metadataRevealProgress,
                   controlsRevealProgress = controlsRevealProgress,
                   topBarRevealProgress = topBarRevealProgress,
                   reportSharedLabelBounds = isTargetPage,
@@ -705,7 +784,7 @@ fun FullScreenPlayerSheet(
                     voiceState = voiceState,
                     onMicTap = onMicTap,
                     onSwitchSource = onSwitchPlaybackSource,
-                    showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.LYRICS && playerPagerState.currentPage == virtualPage && !playerPagerState.isScrollInProgress,
+                    showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.LYRICS && playerPagerState.currentPage == pageIdx && !playerPagerState.isScrollInProgress,
                     onShowMoreMenuChange = { showMoreMenu = it },
                     onClose = onClose,
                     onOpenSleepTimer = onOpenSleepTimer,
@@ -746,7 +825,7 @@ fun FullScreenPlayerSheet(
                       settings = settings,
                       precomputedKineticBeats = kineticBeats,
                       onKineticBoundsPositioned = { centerInRoot, sizePx ->
-                        if (playerPagerState.currentPage == virtualPage) {
+                        if (playerPagerState.currentPage == pageIdx) {
                           val prevC = kineticSpotCenterInRoot
                           if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
                             kineticSpotCenterInRoot = centerInRoot
@@ -815,7 +894,7 @@ fun FullScreenPlayerSheet(
                     voiceState = voiceState,
                     onMicTap = onMicTap,
                     onSwitchSource = onSwitchPlaybackSource,
-                    showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.SHUFFLE && playerPagerState.currentPage == virtualPage && !playerPagerState.isScrollInProgress,
+                    showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.SHUFFLE && playerPagerState.currentPage == pageIdx && !playerPagerState.isScrollInProgress,
                     onShowMoreMenuChange = { showMoreMenu = it },
                     onClose = onClose,
                     onOpenSleepTimer = onOpenSleepTimer,
@@ -902,27 +981,19 @@ fun FullScreenPlayerSheet(
                 beyondViewportPageCount = 1,
                 userScrollEnabled = activeTab != PlayerSheetTab.NOW_PLAYING,
                 modifier = Modifier.fillMaxSize()
-              ) { virtualPage ->
-                val pageTab = tabs[((virtualPage % tabCount) + tabCount) % tabCount]
+              ) { pageIdx ->
+                val pageTab = tabs[pageIdx.coerceIn(0, tabCount - 1)]
 
-                Box(
-                  modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                      val pageOffset = (playerPagerState.currentPage - virtualPage) + playerPagerState.currentPageOffsetFraction
-                      val absOff = abs(pageOffset).coerceIn(0f, 1f)
-                      alpha = (1f - absOff * 0.35f).coerceIn(0f, 1f)
-                    }
-                ) {
+                Box(modifier = Modifier.fillMaxSize()) {
                   when (pageTab) {
                     PlayerSheetTab.NOW_PLAYING -> {
-                      val isTargetPage = playerPagerState.currentPage == virtualPage
+                      val isTargetPage = playerPagerState.currentPage == pageIdx
                       val handoffLabelAlpha = when {
                         !sharedTransitionActive -> vinylRevealProgress
                         !isTargetPage -> 1f
-                        expandP >= 0.992f -> 1f
-                        expandP <= 0.90f -> 0f
-                        else -> ((expandP - 0.90f) / 0.092f).coerceIn(0f, 1f)
+                        expandP >= 0.99f -> 1f
+                        expandP <= 0.88f -> 0f
+                        else -> ((expandP - 0.88f) / 0.11f).coerceIn(0f, 1f)
                       }
                       VinylTurntableStage(
                         track = track,
@@ -975,7 +1046,7 @@ fun FullScreenPlayerSheet(
                           settings = settings,
                           precomputedKineticBeats = kineticBeats,
                           onKineticBoundsPositioned = { centerInRoot, sizePx ->
-                            if (playerPagerState.currentPage == virtualPage) {
+                            if (playerPagerState.currentPage == pageIdx) {
                               val prevC = kineticSpotCenterInRoot
                               if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
                                 kineticSpotCenterInRoot = centerInRoot
@@ -1135,7 +1206,7 @@ fun FullScreenPlayerSheet(
                 bassEnergyProvider = { spectrumProvider().bassEnergy },
                 isFavorite = isFavorite,
                 activeTab = activeTab,
-                playerPagerState = playerPagerState,
+                metadataRevealProgress = metadataRevealProgress,
                 compact = isCompactHeight,
                 isLandscape = false,
                 playerControlsHidden = false,
@@ -1152,10 +1223,9 @@ fun FullScreenPlayerSheet(
                 onCycleRepeat = onCycleRepeat,
                 onSelectTab = { tab ->
                   if (tab == activeTab) {
-                    val currTargetMod = ((playerPagerState.targetPage % tabCount) + tabCount) % tabCount
-                    val wantedMod = tabs.indexOf(tab).coerceAtLeast(0)
-                    if (currTargetMod != wantedMod) {
-                      scope.launch { playerPagerState.animateScrollToPage(shortestTargetPage(tab)) }
+                    val wantedIdx = tabs.indexOf(tab).coerceAtLeast(0)
+                    if (playerPagerState.currentPage != wantedIdx) {
+                      scope.launch { playerPagerState.scrollToPage(wantedIdx) }
                     }
                   } else {
                     onSelectTab(tab)
@@ -1230,26 +1300,18 @@ fun FullScreenPlayerSheet(
             beyondViewportPageCount = 1,
             userScrollEnabled = activeTab != PlayerSheetTab.NOW_PLAYING,
             modifier = Modifier.fillMaxSize()
-          ) { virtualPage ->
-            val pageTab = tabs[((virtualPage % tabCount) + tabCount) % tabCount]
-            Box(
-              modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                  val pageOffset = (playerPagerState.currentPage - virtualPage) + playerPagerState.currentPageOffsetFraction
-                  val absOff = abs(pageOffset).coerceIn(0f, 1f)
-                  alpha = (1f - absOff * 0.35f).coerceIn(0f, 1f)
-                }
-            ) {
+          ) { pageIdx ->
+            val pageTab = tabs[pageIdx.coerceIn(0, tabCount - 1)]
+            Box(modifier = Modifier.fillMaxSize()) {
               when (pageTab) {
                 PlayerSheetTab.NOW_PLAYING -> {
-                  val isTargetPage = playerPagerState.currentPage == virtualPage
+                  val isTargetPage = playerPagerState.currentPage == pageIdx
                   val handoffLabelAlpha = when {
                     !sharedTransitionActive -> vinylRevealProgress
                     !isTargetPage -> 1f
-                    expandP >= 0.992f -> 1f
-                    expandP <= 0.90f -> 0f
-                    else -> ((expandP - 0.90f) / 0.092f).coerceIn(0f, 1f)
+                    expandP >= 0.99f -> 1f
+                    expandP <= 0.88f -> 0f
+                    else -> ((expandP - 0.88f) / 0.11f).coerceIn(0f, 1f)
                   }
                   if (settings.nowPlayingLayout == NowPlayingLayout.CURVED_COVER) {
                     CurvedCoverLandscapeStage(
@@ -1268,6 +1330,8 @@ fun FullScreenPlayerSheet(
                       settings = settings,
                       ambientPalette = ambientPalette,
                       artworkRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
+                      centerLabelAlpha = handoffLabelAlpha,
+                      metadataRevealProgress = metadataRevealProgress,
                       controlsRevealProgress = controlsRevealProgress,
                       topBarRevealProgress = topBarRevealProgress,
                       reportSharedLabelBounds = isTargetPage,
@@ -1326,6 +1390,7 @@ fun FullScreenPlayerSheet(
                       ambientPalette = ambientPalette,
                       vinylRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
                       centerLabelAlpha = handoffLabelAlpha,
+                      metadataRevealProgress = metadataRevealProgress,
                       controlsRevealProgress = controlsRevealProgress,
                       topBarRevealProgress = topBarRevealProgress,
                       reportSharedLabelBounds = isTargetPage,
@@ -1396,7 +1461,7 @@ fun FullScreenPlayerSheet(
                       voiceState = voiceState,
                       onMicTap = onMicTap,
                       onSwitchSource = onSwitchPlaybackSource,
-                      showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.LYRICS && playerPagerState.currentPage == virtualPage && !playerPagerState.isScrollInProgress,
+                      showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.LYRICS && playerPagerState.currentPage == pageIdx && !playerPagerState.isScrollInProgress,
                       onShowMoreMenuChange = { showMoreMenu = it },
                       onClose = onClose,
                       onOpenSleepTimer = onOpenSleepTimer,
@@ -1436,7 +1501,7 @@ fun FullScreenPlayerSheet(
                         settings = settings,
                         precomputedKineticBeats = kineticBeats,
                         onKineticBoundsPositioned = { centerInRoot, sizePx ->
-                          if (playerPagerState.currentPage == virtualPage) {
+                          if (playerPagerState.currentPage == pageIdx) {
                             val prevC = kineticSpotCenterInRoot
                             if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
                               kineticSpotCenterInRoot = centerInRoot
@@ -1491,7 +1556,7 @@ fun FullScreenPlayerSheet(
                       voiceState = voiceState,
                       onMicTap = onMicTap,
                       onSwitchSource = onSwitchPlaybackSource,
-                      showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.SHUFFLE && playerPagerState.currentPage == virtualPage && !playerPagerState.isScrollInProgress,
+                      showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.SHUFFLE && playerPagerState.currentPage == pageIdx && !playerPagerState.isScrollInProgress,
                       onShowMoreMenuChange = { showMoreMenu = it },
                       onClose = onClose,
                       onOpenSleepTimer = onOpenSleepTimer,
@@ -1628,28 +1693,22 @@ fun FullScreenPlayerSheet(
               beyondViewportPageCount = 1,
               userScrollEnabled = activeTab != PlayerSheetTab.NOW_PLAYING,
               modifier = Modifier.fillMaxSize()
-            ) { virtualPage ->
-              val pageTab = tabs[((virtualPage % tabCount) + tabCount) % tabCount]
+            ) { pageIdx ->
+              val pageTab = tabs[pageIdx.coerceIn(0, tabCount - 1)]
 
               Box(
-                modifier = Modifier
-                  .fillMaxSize()
-                  .graphicsLayer {
-                    val pageOffset = (playerPagerState.currentPage - virtualPage) + playerPagerState.currentPageOffsetFraction
-                    val absOff = abs(pageOffset).coerceIn(0f, 1f)
-                    alpha = (1f - absOff * 0.35f).coerceIn(0f, 1f)
-                  },
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
               ) {
                 when (pageTab) {
                   PlayerSheetTab.NOW_PLAYING -> {
-                    val isTargetPage = playerPagerState.currentPage == virtualPage
+                    val isTargetPage = playerPagerState.currentPage == pageIdx
                     val handoffLabelAlpha = when {
                       isSplitPane || !sharedTransitionActive -> vinylRevealProgress
                       !isTargetPage -> 1f
-                      expandP >= 0.992f -> 1f
-                      expandP <= 0.90f -> 0f
-                      else -> ((expandP - 0.90f) / 0.092f).coerceIn(0f, 1f)
+                      expandP >= 0.99f -> 1f
+                      expandP <= 0.88f -> 0f
+                      else -> ((expandP - 0.88f) / 0.11f).coerceIn(0f, 1f)
                     }
                     VinylTurntableStage(
                       track = track,
@@ -1690,7 +1749,7 @@ fun FullScreenPlayerSheet(
                       settings = settings,
                       precomputedKineticBeats = kineticBeats,
                       onKineticBoundsPositioned = { centerInRoot, sizePx ->
-                        if (playerPagerState.currentPage == virtualPage) {
+                        if (playerPagerState.currentPage == pageIdx) {
                           val prevC = kineticSpotCenterInRoot
                           if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
                             kineticSpotCenterInRoot = centerInRoot
@@ -1789,7 +1848,7 @@ fun FullScreenPlayerSheet(
               bassEnergyProvider = { spectrumProvider().bassEnergy },
               isFavorite = isFavorite,
               activeTab = activeTab,
-              playerPagerState = playerPagerState,
+              metadataRevealProgress = metadataRevealProgress,
               compact = isCompactHeight,
               isLandscape = landscapeMode,
               playerControlsHidden = landscapeMode && landscapePlayerControlsHidden,
@@ -1808,10 +1867,9 @@ fun FullScreenPlayerSheet(
                 if (landscapeMode && tab == activeTab) {
                   landscapePlayerControlsHidden = !landscapePlayerControlsHidden
                 } else if (tab == activeTab) {
-                  val currTargetMod = ((playerPagerState.targetPage % tabCount) + tabCount) % tabCount
-                  val wantedMod = tabs.indexOf(tab).coerceAtLeast(0)
-                  if (currTargetMod != wantedMod) {
-                    scope.launch { playerPagerState.animateScrollToPage(shortestTargetPage(tab)) }
+                  val wantedIdx = tabs.indexOf(tab).coerceAtLeast(0)
+                  if (playerPagerState.currentPage != wantedIdx) {
+                    scope.launch { playerPagerState.scrollToPage(wantedIdx) }
                   }
                 } else {
                   onSelectTab(tab)
@@ -2413,7 +2471,7 @@ private fun CompactPlayerControlsDeck(
   bassEnergyProvider: () -> Float,
   isFavorite: Boolean,
   activeTab: PlayerSheetTab,
-  playerPagerState: PagerState,
+  metadataRevealProgress: Float = 1f,
   compact: Boolean,
   isLandscape: Boolean = false,
   playerControlsHidden: Boolean = false,
@@ -2447,27 +2505,36 @@ private fun CompactPlayerControlsDeck(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp)
       ) {
-        if (activeTab == PlayerSheetTab.NOW_PLAYING && track != null) {
-          NowPlayingKaraokeRibbon(
-            lyrics = lyrics,
-            curSecState = lyricsClockSecState,
-            lyricsMeta = lyricsMeta,
-            ls = lyricsSettings,
-            isPlaying = playbackState.isPlaying,
-            bassEnergyProvider = bassEnergyProvider,
-            accentColor = palette.accent,
-            tealColor = palette.teal,
-            compact = compact,
-            onClick = { onSelectTab(PlayerSheetTab.LYRICS) }
-          )
-        }
-
-        // Meta Row: [Add to Playlist] — Centered Title / Artist — [Favorite]
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+              alpha = metadataRevealProgress
+              translationY = (1f - metadataRevealProgress) * 16.dp.toPx()
+            },
+          verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp)
         ) {
+          if (activeTab == PlayerSheetTab.NOW_PLAYING && track != null) {
+            NowPlayingKaraokeRibbon(
+              lyrics = lyrics,
+              curSecState = lyricsClockSecState,
+              lyricsMeta = lyricsMeta,
+              ls = lyricsSettings,
+              isPlaying = playbackState.isPlaying,
+              bassEnergyProvider = bassEnergyProvider,
+              accentColor = palette.accent,
+              tealColor = palette.teal,
+              compact = compact,
+              onClick = { onSelectTab(PlayerSheetTab.LYRICS) }
+            )
+          }
+
+          // Meta Row: [Add to Playlist] — Centered Title / Artist — [Favorite]
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
       IconButton(
         onClick = onAddToPlaylist,
         enabled = track != null,
@@ -2530,10 +2597,11 @@ private fun CompactPlayerControlsDeck(
           imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
           contentDescription = if (isFavorite) "Unfavorite" else "Favorite",
           tint = if (isFavorite) FavoritePink else Color.White.copy(alpha = 0.85f),
-          modifier = Modifier.size(if (compact) 20.dp else 23.dp)
-        )
-      }
-    }
+            modifier = Modifier.size(if (compact) 20.dp else 23.dp)
+          )
+        }
+          }
+        }
 
     // Inline Rechord-style Volume Slider Row across Now Playing / Lyrics / Shuffle tabs
     InlineVolumeSliderRow(
@@ -2727,7 +2795,7 @@ private fun CompactPlayerControlsDeck(
       }
     }
 
-    // Bottom Center 3-Tab Pill Switcher: Playing / Lyrics / Shuffle
+    // Bottom Center 3-Tab Pill Switcher: Playing / Lyrics / Shuffle (instant highlight, no tab animation)
     Box(
       modifier = Modifier
         .fillMaxWidth()
@@ -2735,12 +2803,8 @@ private fun CompactPlayerControlsDeck(
       contentAlignment = Alignment.Center
     ) {
       val sheetTabs = PlayerSheetTab.entries
-      val sheetTabCount = sheetTabs.size
       val outerPad = 2.dp
       val gapDp = 2.dp
-      val slotLefts = remember(sheetTabCount) { FloatArray(sheetTabCount) }
-      val slotWidths = remember(sheetTabCount) { FloatArray(sheetTabCount) }
-      var boundsVersion by remember(sheetTabCount) { mutableIntStateOf(0) }
 
       Surface(
         shape = CircleShape,
@@ -2752,38 +2816,16 @@ private fun CompactPlayerControlsDeck(
           modifier = Modifier
             .padding(outerPad)
             .clip(CircleShape)
-            .drawBehind {
-              @Suppress("UNUSED_VARIABLE")
-              val ver = boundsVersion
-              drawPagerSlidingPill(
-                pagerState = playerPagerState,
-                tabCount = sheetTabCount,
-                wrapAround = true,
-                slotLefts = slotLefts,
-                slotWidths = slotWidths,
-                gapPx = gapDp.toPx(),
-                accentColor = palette.accent
-              )
-            }
         ) {
           Row(
             horizontalArrangement = Arrangement.spacedBy(gapDp),
             verticalAlignment = Alignment.CenterVertically
           ) {
-            sheetTabs.forEachIndexed { idx, tabItem ->
+            sheetTabs.forEach { tabItem ->
               PlayerSheetTabPillItem(
                 tabItem = tabItem,
-                tabIndex = idx,
-                tabCount = sheetTabCount,
-                pagerState = playerPagerState,
+                selected = tabItem == activeTab,
                 compact = compact,
-                onBoundsMeasured = { x, w ->
-                  if (slotLefts[idx] != x || slotWidths[idx] != w) {
-                    slotLefts[idx] = x
-                    slotWidths[idx] = w
-                    boundsVersion++
-                  }
-                },
                 onClick = { onSelectTab(tabItem) }
               )
             }
@@ -2797,32 +2839,17 @@ private fun CompactPlayerControlsDeck(
 @Composable
 private fun PlayerSheetTabPillItem(
   tabItem: PlayerSheetTab,
-  tabIndex: Int,
-  tabCount: Int,
-  pagerState: PagerState,
+  selected: Boolean,
   compact: Boolean,
-  onBoundsMeasured: (Float, Float) -> Unit,
   onClick: () -> Unit
 ) {
   val palette = LocalPlayerPalette.current
-  val selectionWeight by remember(tabIndex, tabCount, pagerState) {
-    derivedStateOf {
-      computePagerTabSelectionWeight(
-        tabIdx = tabIndex,
-        pagerState = pagerState,
-        tabCount = tabCount,
-        wrapAround = true
-      )
-    }
-  }
-  val textColor = lerp(Color.White.copy(alpha = 0.78f), palette.onAccent, selectionWeight)
+  val textColor = if (selected) palette.onAccent else Color.White.copy(alpha = 0.78f)
 
   Box(
     modifier = Modifier
-      .onPlaced { coords ->
-        onBoundsMeasured(coords.positionInParent().x, coords.size.width.toFloat())
-      }
       .clip(CircleShape)
+      .background(if (selected) palette.accent else Color.Transparent)
       .interactiveTap(onClick = onClick)
       .testTag("fs_tab_${tabItem.name.lowercase()}")
       .padding(
@@ -2836,7 +2863,7 @@ private fun PlayerSheetTabPillItem(
       style = TextStyle(
         fontSize = if (compact) 10.sp else 10.5.sp,
         lineHeight = if (compact) 12.sp else 13.sp,
-        fontWeight = if (selectionWeight >= 0.5f) FontWeight.Bold else FontWeight.SemiBold,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
         color = textColor,
         platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
       ),
@@ -2868,21 +2895,19 @@ private fun DynamicAmbientBackdropLayer(
     }
 
     Canvas(
-      modifier = Modifier
-        .fillMaxSize()
-        .blur(48.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+      modifier = Modifier.fillMaxSize()
     ) {
       val maxDim = size.maxDimension.coerceAtLeast(1f)
       val alphaScale = intensityAlpha.coerceIn(0f, 1f)
 
       // Upper-left primary bloom
       val c1 = Offset(size.width * 0.20f, size.height * 0.16f)
-      val r1 = maxDim * 0.72f
+      val r1 = maxDim * 0.78f
       drawCircle(
         brush = Brush.radialGradient(
           colorStops = arrayOf(
-            0.0f to ambientPalette.primary.copy(alpha = 0.66f * alphaScale),
-            0.42f to ambientPalette.primary.copy(alpha = 0.28f * alphaScale),
+            0.0f to ambientPalette.primary.copy(alpha = 0.72f * alphaScale),
+            0.45f to ambientPalette.primary.copy(alpha = 0.32f * alphaScale),
             1.0f to Color.Transparent
           ),
           center = c1,

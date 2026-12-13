@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -31,17 +32,46 @@ internal object YouTubeWebViewExtractor {
   private const val EXTRACT_TIMEOUT_MS = 6_200L
   private const val YT_ORIGIN = "https://www.youtube.com"
   private const val MWEB_ORIGIN = "https://m.youtube.com"
+  private const val FIRST_CRASH_COOLDOWN_MS = 180_000L
+  private const val REPEATED_CRASH_COOLDOWN_MS = 15 * 60_000L
+  private const val CRASH_WINDOW_MS = 15 * 60_000L
+
+  private val extractionLock = Any()
+
+  @Volatile private var lastRenderCrashAtMs = 0L
+  @Volatile private var renderCrashStreak = 0
+  @Volatile private var webViewCooldownUntilMs = 0L
+
+  internal fun shouldSkipWebViewDueToRecentCrash(nowMs: Long = System.currentTimeMillis()): Boolean {
+    return nowMs < webViewCooldownUntilMs
+  }
+
+  internal fun recordRenderProcessCrash(nowMs: Long = System.currentTimeMillis()) {
+    val withinWindow = lastRenderCrashAtMs > 0L && (nowMs - lastRenderCrashAtMs) <= CRASH_WINDOW_MS
+    val nextStreak = if (withinWindow) renderCrashStreak + 1 else 1
+    renderCrashStreak = nextStreak
+    lastRenderCrashAtMs = nowMs
+    val cooldown = if (nextStreak >= 2) REPEATED_CRASH_COOLDOWN_MS else FIRST_CRASH_COOLDOWN_MS
+    webViewCooldownUntilMs = nowMs + cooldown
+  }
+
+  internal fun resetRenderCrashCircuitBreaker() {
+    lastRenderCrashAtMs = 0L
+    renderCrashStreak = 0
+    webViewCooldownUntilMs = 0L
+  }
 
   private fun emptyInterceptResponse(): WebResourceResponse {
     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
   }
 
-  private fun destroyWebViewSafely(wv: WebView?) {
+  private fun destroyWebViewSafely(wv: WebView?, rendererAlreadyGone: Boolean = false) {
     if (wv == null) return
     runCatching {
-      wv.stopLoading()
-      wv.onPause()
-      wv.loadUrl("about:blank")
+      if (!rendererAlreadyGone) {
+        wv.stopLoading()
+        wv.onPause()
+      }
       (wv.parent as? ViewGroup)?.removeView(wv)
       wv.removeAllViews()
       wv.destroy()
@@ -58,7 +88,30 @@ internal object YouTubeWebViewExtractor {
     if (Looper.myLooper() == Looper.getMainLooper()) {
       return null to false
     }
+    if (Thread.currentThread().isInterrupted || shouldSkipWebViewDueToRecentCrash()) {
+      return null to false
+    }
 
+    return synchronized(extractionLock) {
+      if (Thread.currentThread().isInterrupted || shouldSkipWebViewDueToRecentCrash()) {
+        return@synchronized null to false
+      }
+      extractStreamBlockingSingleFlight(
+        context = context,
+        videoId = videoId,
+        quality = quality,
+        excludedUrls = excludedUrls
+      )
+    }
+  }
+
+  @SuppressLint("SetJavaScriptEnabled")
+  private fun extractStreamBlockingSingleFlight(
+    context: Context,
+    videoId: String,
+    quality: YouTubeAudioQuality,
+    excludedUrls: Set<String>
+  ): Pair<YouTubeResolvedAudioStream?, Boolean> {
     val latch = CountDownLatch(1)
     val finished = AtomicBoolean(false)
     val destroyed = AtomicBoolean(false)
@@ -69,34 +122,38 @@ internal object YouTubeWebViewExtractor {
     val botCheckDetected = AtomicBoolean(false)
     val webViewHolder = AtomicReference<WebView?>(null)
     val mainHandler = Handler(Looper.getMainLooper())
+    val callbackToken = Any()
 
     fun complete() {
       if (finished.compareAndSet(false, true)) {
+        mainHandler.removeCallbacksAndMessages(callbackToken)
         latch.countDown()
       }
     }
 
-    fun teardownHeldWebView() {
+    fun teardownHeldWebView(rendererAlreadyGone: Boolean = false) {
       if (destroyed.compareAndSet(false, true)) {
+        mainHandler.removeCallbacksAndMessages(callbackToken)
         val wv = webViewHolder.getAndSet(null)
-        destroyWebViewSafely(wv)
+        destroyWebViewSafely(wv, rendererAlreadyGone = rendererAlreadyGone)
       }
     }
 
     mainHandler.post {
+      if (finished.get() || destroyed.get()) {
+        complete()
+        return@post
+      }
       try {
         val wv = WebView(context.applicationContext)
         webViewHolder.set(wv)
         // Offscreen extractor WebView does not need GPU surface allocation
         wv.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
         wv.setWillNotDraw(true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-          wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
-        }
         val settings = wv.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        settings.mediaPlaybackRequiresUserGesture = false
+        settings.mediaPlaybackRequiresUserGesture = true
         settings.loadsImagesAutomatically = false
         settings.blockNetworkImage = true
         settings.cacheMode = WebSettings.LOAD_NO_CACHE
@@ -177,14 +234,14 @@ internal object YouTubeWebViewExtractor {
                   }
                   var v = document.querySelector('video');
                   var vSrc = v && v.currentSrc ? v.currentSrc : (v && v.src ? v.src : '');
-                  if (v) {
+                  if (!streams && v) {
                     v.muted = true;
                     v.volume = 0;
                     var p = v.play();
                     if (p && p.catch) p.catch(function(){});
+                    var playBtn = document.querySelector('button.ytp-large-play-button, button.ytp-play-button, .player-control-play-pause-icon');
+                    if (playBtn) playBtn.click();
                   }
-                  var playBtn = document.querySelector('button.ytp-large-play-button, button.ytp-play-button, .player-control-play-pause-icon');
-                  if (playBtn) playBtn.click();
                   return JSON.stringify({ status: st, reason: reason, streams: streams, videoSrc: vSrc });
                 } catch (e) {
                   return JSON.stringify({ status: '', reason: '', streams: null, videoSrc: '' });
@@ -214,7 +271,7 @@ internal object YouTubeWebViewExtractor {
                       }
                     } else {
                       fallbackCandidate.compareAndSet(null, parsed)
-                      mainHandler.postDelayed({
+                      mainHandler.postAtTime({
                         if (!finished.get() && !destroyed.get() && resolvedStream.get() == null) {
                           val base = fallbackCandidate.get()
                           if (base != null) {
@@ -224,7 +281,7 @@ internal object YouTubeWebViewExtractor {
                             }
                           }
                         }
-                      }, 750L)
+                      }, callbackToken, SystemClock.uptimeMillis() + 750L)
                     }
                   }
                 }
@@ -255,7 +312,7 @@ internal object YouTubeWebViewExtractor {
                     .firstOrNull { it.url !in excludedUrls }
                   if (picked != null) {
                     fallbackCandidate.compareAndSet(null, picked)
-                    mainHandler.postDelayed({
+                    mainHandler.postAtTime({
                       if (!finished.get() && !destroyed.get() && resolvedStream.get() == null) {
                         val base = fallbackCandidate.get()
                         if (base != null) {
@@ -265,7 +322,7 @@ internal object YouTubeWebViewExtractor {
                           }
                         }
                       }
-                    }, 900L)
+                    }, callbackToken, SystemClock.uptimeMillis() + 900L)
                   }
                 }
 
@@ -292,9 +349,11 @@ internal object YouTubeWebViewExtractor {
             view: WebView?,
             detail: RenderProcessGoneDetail?
           ): Boolean {
+            recordRenderProcessCrash()
             webViewHolder.compareAndSet(view, null)
             destroyed.set(true)
-            destroyWebViewSafely(view)
+            mainHandler.removeCallbacksAndMessages(callbackToken)
+            destroyWebViewSafely(view, rendererAlreadyGone = true)
             complete()
             return true
           }
@@ -303,7 +362,7 @@ internal object YouTubeWebViewExtractor {
         val initialUrl = if (triedMwebFallback.get()) {
           "$MWEB_ORIGIN/watch?v=$videoId"
         } else {
-          "$YT_ORIGIN/embed/$videoId?autoplay=1&mute=1"
+          "$YT_ORIGIN/embed/$videoId?autoplay=0&mute=1"
         }
         wv.loadUrl(initialUrl)
       } catch (_: Throwable) {

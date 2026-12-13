@@ -214,4 +214,26 @@ class YouTubeInnerTubeParserTest {
     assertEquals("$stripped&pot=Mln%2BAbC%2F123%3D%3D", withPot)
     assertEquals("Mln%2BAbC%2F123%3D%3D", com.example.data.youtube.YouTubeWebViewExtractor.extractRawQueryParam(withPot, "pot"))
   }
+
+  @Test
+  fun webViewRenderCrashCircuitBreakerCooldownAndReset() {
+    val extractor = com.example.data.youtube.YouTubeWebViewExtractor
+    extractor.resetRenderCrashCircuitBreaker()
+    try {
+      val t0 = 1_000_000L
+      assertFalse(extractor.shouldSkipWebViewDueToRecentCrash(t0))
+
+      // First renderer crash backs off for 3 minutes
+      extractor.recordRenderProcessCrash(t0)
+      assertTrue(extractor.shouldSkipWebViewDueToRecentCrash(t0 + 60_000L))
+      assertFalse(extractor.shouldSkipWebViewDueToRecentCrash(t0 + 185_000L))
+
+      // Second crash within 15 minutes extends cooldown to 15 minutes
+      extractor.recordRenderProcessCrash(t0 + 200_000L)
+      assertTrue(extractor.shouldSkipWebViewDueToRecentCrash(t0 + 200_000L + 10 * 60_000L))
+      assertFalse(extractor.shouldSkipWebViewDueToRecentCrash(t0 + 200_000L + 16 * 60_000L))
+    } finally {
+      extractor.resetRenderCrashCircuitBreaker()
+    }
+  }
 }

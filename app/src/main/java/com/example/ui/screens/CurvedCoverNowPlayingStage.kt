@@ -299,6 +299,8 @@ internal fun CurvedCoverPortraitStage(
   settings: AppSettings,
   ambientPalette: ArtworkAmbientPalette,
   artworkRevealProgress: Float,
+  centerLabelAlpha: Float = artworkRevealProgress,
+  metadataRevealProgress: Float = 1f,
   controlsRevealProgress: Float,
   topBarRevealProgress: Float,
   reportSharedLabelBounds: Boolean,
@@ -392,11 +394,6 @@ internal fun CurvedCoverPortraitStage(
           scaleY = 0.96f + 0.04f * artworkRevealProgress
         }
         .clip(heroShape)
-        .onGloballyPositioned { coords ->
-          if (reportSharedLabelBounds && isStageVisible) {
-            sharedTransition?.updateVinylCenterLabelBounds(coords)
-          }
-        }
         .pointerInput(track?.id) {
           detectHorizontalDragGestures(
             onDragEnd = {
@@ -433,7 +430,19 @@ internal fun CurvedCoverPortraitStage(
           .fillMaxWidth()
           .height(heroLeftYDp + 6.dp)
           .align(Alignment.TopCenter)
-          .graphicsLayer { translationX = swipeOffsetPx.value * 0.24f }
+          .onGloballyPositioned { coords ->
+            if (reportSharedLabelBounds && isStageVisible) {
+              sharedTransition?.updateVinylCenterLabelBounds(
+                coords = coords,
+                layout = NowPlayingLayout.CURVED_COVER,
+                isLandscape = false
+              )
+            }
+          }
+          .graphicsLayer {
+            translationX = swipeOffsetPx.value * 0.24f
+            alpha = centerLabelAlpha
+          }
       ) { (_, artPath) ->
         CoverArtImage(
           artworkPath = artPath,
@@ -570,11 +579,7 @@ internal fun CurvedCoverPortraitStage(
         .padding(
           top = heroLeftYDp + 12.dp,
           bottom = if (compact) 4.dp else 6.dp
-        )
-        .graphicsLayer {
-          alpha = controlsRevealProgress
-          translationY = (1f - controlsRevealProgress) * 26.dp.toPx()
-        },
+        ),
       verticalArrangement = Arrangement.SpaceBetween
     ) {
       // Middle Content Zone: Left (5-line lyrics on top -> Title/Artist/Playing from at bottom) + Right (6 vertical action circles)
@@ -590,7 +595,11 @@ internal fun CurvedCoverPortraitStage(
           modifier = Modifier
             .fillMaxHeight()
             .fillMaxWidth()
-            .padding(end = actionBtnSize + 12.dp),
+            .padding(end = actionBtnSize + 12.dp)
+            .graphicsLayer {
+              alpha = metadataRevealProgress
+              translationY = (1f - metadataRevealProgress) * 20.dp.toPx()
+            },
           verticalArrangement = Arrangement.SpaceBetween
         ) {
           CurvedLayoutInlineLyricsBlock(
@@ -668,7 +677,12 @@ internal fun CurvedCoverPortraitStage(
         val circleBorder = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.08f))
 
         Column(
-          modifier = Modifier.align(Alignment.BottomEnd),
+          modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .graphicsLayer {
+              alpha = controlsRevealProgress
+              translationY = (1f - controlsRevealProgress) * 28.dp.toPx()
+            },
           verticalArrangement = Arrangement.spacedBy(actionGap),
           horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -779,6 +793,10 @@ internal fun CurvedCoverPortraitStage(
         modifier = Modifier
           .fillMaxWidth()
           .padding(horizontal = (sidePadDp - 4.dp).coerceAtLeast(8.dp))
+          .graphicsLayer {
+            alpha = controlsRevealProgress
+            translationY = (1f - controlsRevealProgress) * 26.dp.toPx()
+          }
       ) {
         InlineVolumeSliderRow(
           volume = playbackState.volume,
@@ -795,7 +813,12 @@ internal fun CurvedCoverPortraitStage(
 
       // Bottom 3-icon navigation row + active audio output label ("This phone", etc.)
       Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .graphicsLayer {
+            alpha = controlsRevealProgress
+            translationY = (1f - controlsRevealProgress) * 22.dp.toPx()
+          },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
       ) {
@@ -837,6 +860,8 @@ internal fun CurvedCoverLandscapeStage(
   settings: AppSettings,
   ambientPalette: ArtworkAmbientPalette,
   artworkRevealProgress: Float,
+  centerLabelAlpha: Float = artworkRevealProgress,
+  metadataRevealProgress: Float = 1f,
   controlsRevealProgress: Float,
   topBarRevealProgress: Float,
   reportSharedLabelBounds: Boolean,
@@ -930,11 +955,6 @@ internal fun CurvedCoverLandscapeStage(
           scaleY = 0.96f + 0.04f * artworkRevealProgress
         }
         .clip(heroShape)
-        .onGloballyPositioned { coords ->
-          if (reportSharedLabelBounds && isStageVisible) {
-            sharedTransition?.updateVinylCenterLabelBounds(coords)
-          }
-        }
         .pointerInput(track?.id) {
           detectHorizontalDragGestures(
             onDragEnd = {
@@ -970,7 +990,19 @@ internal fun CurvedCoverLandscapeStage(
         modifier = Modifier
           .fillMaxHeight()
           .width(stageW * 0.48f)
-          .graphicsLayer { translationX = swipeOffsetPx.value * 0.22f }
+          .onGloballyPositioned { coords ->
+            if (reportSharedLabelBounds && isStageVisible) {
+              sharedTransition?.updateVinylCenterLabelBounds(
+                coords = coords,
+                layout = NowPlayingLayout.CURVED_COVER,
+                isLandscape = true
+              )
+            }
+          }
+          .graphicsLayer {
+            translationX = swipeOffsetPx.value * 0.22f
+            alpha = centerLabelAlpha
+          }
       ) { (_, artPath) ->
         CoverArtImage(
           artworkPath = artPath,
@@ -1098,6 +1130,10 @@ internal fun CurvedCoverLandscapeStage(
         modifier = Modifier
           .weight(1f)
           .fillMaxWidth()
+          .graphicsLayer {
+            alpha = metadataRevealProgress
+            translationY = (1f - metadataRevealProgress) * 16.dp.toPx()
+          }
           .testTag("fs_player_controls_body"),
         verticalArrangement = Arrangement.SpaceEvenly
       ) {
@@ -1173,7 +1209,12 @@ internal fun CurvedCoverLandscapeStage(
 
       // Centered 6-Button Horizontal Row + Inline Volume Slider + Bottom 3-Icon Nav
       Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .graphicsLayer {
+            alpha = controlsRevealProgress
+            translationY = (1f - controlsRevealProgress) * 24.dp.toPx()
+          },
         verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
       ) {
         BoxWithConstraints(

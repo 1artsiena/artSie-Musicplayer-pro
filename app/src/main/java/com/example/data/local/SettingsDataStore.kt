@@ -323,16 +323,8 @@ class SettingsDataStore(private val context: Context) {
         else p[Keys.COVER_DISC_SIZE_PERCENT] ?: d.coverDiscSizePercent
         ).coerceIn(60f, 130f),
       nowPlayingLayout = safeEnum(p[Keys.NOW_PLAYING_LAYOUT], d.nowPlayingLayout),
-      tabTransition = if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true || p[Keys.LYRICS_TAB_DEFAULT_V2_MIGRATED] != true) {
-        d.tabTransition
-      } else {
-        safeEnum(p[Keys.TAB_TRANSITION], d.tabTransition)
-      },
-      infiniteSwipe = if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true) {
-        d.infiniteSwipe
-      } else {
-        p[Keys.INFINITE_SWIPE] ?: d.infiniteSwipe
-      },
+      tabTransition = TabTransitionStyle.NONE,
+      infiniteSwipe = false,
       cornerRadiusDp = if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true) {
         d.cornerRadiusDp
       } else {

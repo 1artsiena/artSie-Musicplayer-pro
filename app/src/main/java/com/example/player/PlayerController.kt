@@ -1409,6 +1409,17 @@ class PlayerController(private val context: Context) {
     mediaController?.pause()
   }
 
+  fun isPlaybackActiveOrPending(): Boolean {
+    if (_playbackState.value.activeSource == PlaybackSource.MIDI) {
+      return midiSynth.isPlaying() || desiredPlaying
+    }
+    val controller = mediaController
+    return _playbackState.value.isPlaying ||
+      desiredPlaying ||
+      (controller?.isPlaying == true) ||
+      (controller?.playWhenReady == true)
+  }
+
   private fun effectiveVolume(): Float {
     if (isAudioBitPerfectActive()) return 1.0f
     return (userVolume * sleepFadeMultiplier * voiceDuckMultiplier).coerceIn(0f, 1f)

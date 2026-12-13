@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppSettings
 import com.example.model.CoverAnimStyle
+import com.example.model.NowPlayingLayout
 import com.example.model.Track
 import com.example.ui.theme.ArtworkAmbientPalette
 import kotlinx.coroutines.delay
@@ -131,13 +132,25 @@ fun VinylTurntableStage(
   val speed = settings.coverAnimSpeed.coerceIn(0.4f, 2.5f)
   val cycleMs = (14000f / speed).toInt().coerceAtLeast(2500)
 
-  val infinite = rememberInfiniteTransition(label = "discMotion")
-  val phase by infinite.animateFloat(
-    initialValue = 0f,
-    targetValue = 1f,
-    animationSpec = infiniteRepeatable(tween(cycleMs, easing = LinearEasing), AnimRepeatMode.Restart),
-    label = "discPhase"
-  )
+  var phase by remember { mutableFloatStateOf(0f) }
+  LaunchedEffect(
+    isPlaying,
+    isStageVisible,
+    platterRevealProgress > 0.01f,
+    cycleMs,
+    settings.coverAnim
+  ) {
+    if (!isPlaying || !isStageVisible || platterRevealProgress <= 0.01f || settings.coverAnim == CoverAnimStyle.NONE) {
+      return@LaunchedEffect
+    }
+    var lastFrameNanos = withFrameNanos { it }
+    while (true) {
+      val nowNanos = withFrameNanos { it }
+      val dtMs = ((nowNanos - lastFrameNanos) / 1_000_000f).coerceIn(0f, 100f)
+      lastFrameNanos = nowNanos
+      phase = (phase + dtMs / cycleMs.toFloat()) % 1f
+    }
+  }
 
   val latestTrack by rememberUpdatedState(track)
   val latestPrevTrack by rememberUpdatedState(prevTrack)
@@ -375,10 +388,10 @@ fun VinylTurntableStage(
 
   // Tonearm vertical cue lift (0f = seated gently on vinyl, 1f = lifted above vinyl)
   val targetLift = when {
-    isScrubbingTonearm -> 0.72f
+    isScrubbingTonearm -> 0.48f
     isDragging && abs(progressAnim.value) > 0.015f -> 1f
     isTransitionActive || isTonearmCueLifted -> 1f
-    !isPlaying -> 0.30f
+    !isPlaying -> PARKED_TONEARM_LIFT
     else -> 0f
   }
   val tonearmLift by animateFloatAsState(
@@ -579,9 +592,8 @@ fun VinylTurntableStage(
       if (fullBleedLandscape) stageWidthPx * 0.42f else stageWidthPx * 0.72f,
       with(localDensity) { 200.dp.toPx() }
     )
-    val middleHitRadiusPx = with(localDensity) { 40.dp.toPx() }
-    val wandHitRadiusPx = with(localDensity) { 30.dp.toPx() }
-    val arcHitRadiusPx = with(localDensity) { 22.dp.toPx() }
+    val middleHitRadiusPx = with(localDensity) { 42.dp.toPx() }
+    val wandHitRadiusPx = with(localDensity) { 34.dp.toPx() }
 
     val swipeGestureModifier = Modifier.pointerInput(dragReferencePx, fullBleedLandscape, stageWidthPx) {
       awaitEachGesture {
@@ -589,24 +601,15 @@ fun VinylTurntableStage(
         if (fullBleedLandscape && down.position.x > stageWidthPx * 0.54f) {
           return@awaitEachGesture
         }
-        val hitScrubArc = latestCanScrub && isPointOnTonearmScrubArc(
+        val hitTonearm = latestCanScrub && isPointOnTonearmScrubZone(
           pt = down.position,
           pivot = latestPivot,
-          arcSpec = latestScrubArcSpec,
-          hitHalfWidthPx = arcHitRadiusPx
+          needleTarget = latestNeedleTarget,
+          armLen = latestArmLen,
+          armAngleDeg = latestArmAngleDeg,
+          middleRadiusPx = middleHitRadiusPx,
+          wandRadiusPx = wandHitRadiusPx
         )
-        val hitTonearm = latestCanScrub && (
-          hitScrubArc ||
-            isPointOnTonearmScrubZone(
-              pt = down.position,
-              pivot = latestPivot,
-              needleTarget = latestNeedleTarget,
-              armLen = latestArmLen,
-              armAngleDeg = latestArmAngleDeg,
-              middleRadiusPx = middleHitRadiusPx,
-              wandRadiusPx = wandHitRadiusPx
-            )
-          )
 
         if (hitTonearm) {
           var scrubStarted = false
@@ -648,24 +651,6 @@ fun VinylTurntableStage(
             }
             isScrubbingTonearm = false
           } else {
-            val liftedOnArc = hitScrubArc && currentEvent.changes.any {
-              it.id == down.id && it.changedToUpIgnoreConsumed()
-            }
-            if (liftedOnArc && latestDurationMs > 0L) {
-              val tapProgress = computeTonearmScrubProgressFromPoint(
-                pointer = down.position,
-                pivot = latestPivot,
-                discCenter = latestDiscCenter,
-                outerAnchorPt = latestNeedleTarget,
-                armLen = latestArmLen,
-                outerStartR = latestOuterStartR,
-                innerEndR = latestInnerEndR
-              )
-              val tapMs = (tapProgress * latestDurationMs).toLong().coerceIn(0L, latestDurationMs)
-              pendingSeekProgress = tapProgress
-              pendingSeekAtMs = SystemClock.uptimeMillis()
-              latestOnSeekToMs(tapMs)
-            }
             isScrubbingTonearm = false
           }
           return@awaitEachGesture
@@ -724,11 +709,12 @@ fun VinylTurntableStage(
             (curP > 0.26f || (curP > 0.04f && vxNorm > 0.85f) || vxNorm > 1.75f)
 
           swipeAnimJob = scope.launch {
-            if (commitNext && targetNextTrack != null) {
+            if (commitNext) {
+              val nextTarget = targetNextTrack
               val incomingSlot = 1 - activeSlot
-              slotTracks[incomingSlot] = targetNextTrack
+              slotTracks[incomingSlot] = nextTarget
               lockedIncomingSlot = incomingSlot
-              pendingTrackId = targetNextTrack.id
+              pendingTrackId = nextTarget.id
               pendingSetAtMs = SystemClock.uptimeMillis()
               isTransitionActive = true
               isTonearmCueLifted = true
@@ -749,11 +735,12 @@ fun VinylTurntableStage(
               isTransitionActive = false
               delay(120L)
               isTonearmCueLifted = false
-            } else if (commitPrev && targetPrevTrack != null) {
+            } else if (commitPrev) {
+              val prevTarget = targetPrevTrack
               val incomingSlot = 1 - activeSlot
-              slotTracks[incomingSlot] = targetPrevTrack
+              slotTracks[incomingSlot] = prevTarget
               lockedIncomingSlot = incomingSlot
-              pendingTrackId = targetPrevTrack.id
+              pendingTrackId = prevTarget.id
               pendingSetAtMs = SystemClock.uptimeMillis()
               isTransitionActive = true
               isTonearmCueLifted = true
@@ -826,7 +813,11 @@ fun VinylTurntableStage(
             .size(labelDp)
             .onGloballyPositioned { coords ->
               if (reportSharedLabelBounds && coords.isAttached) {
-                sharedTransition?.updateVinylCenterLabelBounds(coords)
+                sharedTransition?.updateVinylCenterLabelBounds(
+                  coords = coords,
+                  layout = NowPlayingLayout.VINYL_TURNTABLE,
+                  isLandscape = fullBleedLandscape
+                )
               }
             }
         )
@@ -899,7 +890,7 @@ fun VinylTurntableStage(
             else -> 2f
           }
 
-          if (slotTrack != null && abs(normalizedU) <= 1.05f) {
+          if ((slotTrack != null || isActive) && abs(normalizedU) <= 1.05f) {
             val isSliding = abs(normalizedU) > 0.002f
             val tx = if (normalizedU < 0f) normalizedU * leftSpanPx else normalizedU * rightSpanPx
             val ty = (normalizedU * normalizedU) * arcDropPx
@@ -937,7 +928,7 @@ fun VinylTurntableStage(
                 isFullBleedVinyl = isFullBleedStage,
                 isPrimaryActive = isActive,
                 isPlaying = isPlaying,
-                phase = phase,
+                phaseProvider = { phase },
                 smoothedBass = smoothedBass,
                 bounceStrength = bounceStrength,
                 settings = settings,
@@ -1050,8 +1041,87 @@ fun VinylTurntableStage(
           center = cueEnd
         )
 
-        // Tiny curved scrub bar along the tonearm's middle sweep path (0% outer edge -> 100% label rim)
-        if (track != null && durationMs > 0L && abs(scrubArcSpec.sweepAngleDeg) > 0.5f) {
+        val wandWidth = if (isFullBleedStage) 5.5.dp.toPx() else (discRadiusPx * 0.032f).coerceIn(3.5.dp.toPx(), 5.2.dp.toPx())
+
+        // Stationary physical turntable tonearm placeholder (pedestal post + U-shaped cradle) at parked angle
+        val parkedLiftShift = Offset(-2.6.dp.toPx() * PARKED_TONEARM_LIFT, -6.0.dp.toPx() * PARKED_TONEARM_LIFT)
+        val parkedArmScale = 1f + 0.022f * PARKED_TONEARM_LIFT
+        val restSpec = computeTonearmRestSpec(
+          pivot = pivot,
+          outerAnchorPt = needleTarget,
+          armLen = armLen,
+          parkDeltaDeg = parkDeltaDeg,
+          liftShiftPx = parkedLiftShift,
+          armScale = parkedArmScale
+        )
+        val restCenter = restSpec.center
+        val restPerp = restSpec.perpDir
+        val restWandDir = restSpec.wandDir
+        val restPedestalRadius = (wandWidth * 1.95f).coerceIn(8.dp.toPx(), 12.5.dp.toPx())
+        val restCollarRadius = restPedestalRadius * 0.56f
+        val cradleHalfSpan = wandWidth * 1.18f
+        val isArmSeatedInRest = !isPlaying && tonearmEngage < 0.08f
+
+        // Pedestal drop shadow & circular dark turntable mount
+        drawCircle(
+          color = Color.Black.copy(alpha = 0.44f),
+          radius = restPedestalRadius * 1.14f,
+          center = restCenter + Offset(2.dp.toPx(), 5.dp.toPx())
+        )
+        drawCircle(
+          brush = Brush.radialGradient(
+            colors = listOf(Color(0xFF282C36), Color(0xFF13161D), Color(0xFF0A0B0F)),
+            center = restCenter,
+            radius = restPedestalRadius
+          ),
+          radius = restPedestalRadius,
+          center = restCenter
+        )
+        drawCircle(
+          color = Color.White.copy(alpha = if (isArmSeatedInRest) 0.22f else 0.14f),
+          radius = restPedestalRadius,
+          center = restCenter,
+          style = Stroke(width = 1.dp.toPx())
+        )
+        // Raised stem collar beneath cradle
+        drawCircle(
+          brush = Brush.linearGradient(
+            colors = listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0F172A)),
+            start = restCenter - restPerp * restCollarRadius,
+            end = restCenter + restPerp * restCollarRadius
+          ),
+          radius = restCollarRadius,
+          center = restCenter
+        )
+        // Open U-shaped rubberized saddle cradle perpendicular to parked wand
+        val cradleBaseLeft = restCenter - restPerp * cradleHalfSpan + restWandDir * 1.5.dp.toPx()
+        val cradleBaseRight = restCenter + restPerp * cradleHalfSpan + restWandDir * 1.5.dp.toPx()
+        val cradleTipLeft = restCenter - restPerp * (cradleHalfSpan * 0.92f) - restWandDir * (wandWidth * 0.85f)
+        val cradleTipRight = restCenter + restPerp * (cradleHalfSpan * 0.92f) - restWandDir * (wandWidth * 0.85f)
+        val cradlePath = Path().apply {
+          moveTo(cradleTipLeft.x, cradleTipLeft.y)
+          lineTo(cradleBaseLeft.x, cradleBaseLeft.y)
+          quadraticTo(
+            restCenter.x + restWandDir.x * (wandWidth * 0.72f),
+            restCenter.y + restWandDir.y * (wandWidth * 0.72f),
+            cradleBaseRight.x,
+            cradleBaseRight.y
+          )
+          lineTo(cradleTipRight.x, cradleTipRight.y)
+        }
+        drawPath(
+          path = cradlePath,
+          color = Color(0xFF0B0D12),
+          style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+          path = cradlePath,
+          color = if (isArmSeatedInRest) Color(0xFF94A3B8).copy(alpha = 0.78f) else Color(0xFF64748B).copy(alpha = 0.56f),
+          style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        // Tiny curved scrub bar along the tonearm needle path — visible ONLY while actively dragging
+        if (track != null && durationMs > 0L && scrubGlow > 0.01f && abs(scrubArcSpec.sweepAngleDeg) > 0.5f) {
           val arcRadius = scrubArcSpec.radiusPx
           val arcTopLeft = Offset(pivot.x - arcRadius, pivot.y - arcRadius)
           val arcSize = Size(arcRadius * 2f, arcRadius * 2f)
@@ -1062,26 +1132,26 @@ fun VinylTurntableStage(
 
           // Recessed track backing groove
           drawArc(
-            color = Color.Black.copy(alpha = 0.42f + 0.14f * scrubGlow),
+            color = Color.Black.copy(alpha = 0.54f * scrubGlow),
             startAngle = startDeg,
             sweepAngle = fullSweepDeg,
             useCenter = false,
             topLeft = arcTopLeft,
             size = arcSize,
-            style = Stroke(width = (5.4.dp + 1.4.dp * scrubGlow).toPx(), cap = StrokeCap.Round)
+            style = Stroke(width = (4.8.dp + 1.0.dp * scrubGlow).toPx(), cap = StrokeCap.Round)
           )
           // Subtle metallic rail background
           drawArc(
-            color = Color.White.copy(alpha = 0.20f + 0.14f * scrubGlow),
+            color = Color.White.copy(alpha = 0.34f * scrubGlow),
             startAngle = startDeg,
             sweepAngle = fullSweepDeg,
             useCenter = false,
             topLeft = arcTopLeft,
             size = arcSize,
-            style = Stroke(width = (2.4.dp + 0.8.dp * scrubGlow).toPx(), cap = StrokeCap.Round)
+            style = Stroke(width = (2.0.dp + 0.6.dp * scrubGlow).toPx(), cap = StrokeCap.Round)
           )
 
-          // Micro end-stop ticks marking 0% and 100% of the tonearm travel range
+          // Micro end-stop ticks marking 0% (outer groove) and 100% (label rim) of the needle path
           val startRad = Math.toRadians(startDeg.toDouble())
           val endRad = Math.toRadians((startDeg + fullSweepDeg).toDouble())
           val startPt = Offset(
@@ -1093,59 +1163,57 @@ fun VinylTurntableStage(
             pivot.y + (arcRadius * sin(endRad)).toFloat()
           )
           drawCircle(
-            color = Color.White.copy(alpha = 0.36f + 0.28f * scrubGlow),
+            color = Color.White.copy(alpha = 0.62f * scrubGlow),
             radius = 1.6.dp.toPx(),
             center = startPt
           )
           drawCircle(
-            color = Color.White.copy(alpha = 0.36f + 0.28f * scrubGlow),
+            color = Color.White.copy(alpha = 0.62f * scrubGlow),
             radius = 1.6.dp.toPx(),
             center = endPt
           )
 
           // Soft ambient glow + filled active progress arc
-          if (scrubGlow > 0.02f) {
-            drawArc(
-              color = c1.copy(alpha = 0.32f * scrubGlow),
-              startAngle = startDeg,
-              sweepAngle = curSweepDeg,
-              useCenter = false,
-              topLeft = arcTopLeft,
-              size = arcSize,
-              style = Stroke(width = 7.6.dp.toPx(), cap = StrokeCap.Round)
-            )
-          }
+          drawArc(
+            color = c1.copy(alpha = 0.34f * scrubGlow),
+            startAngle = startDeg,
+            sweepAngle = curSweepDeg,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = 7.2.dp.toPx(), cap = StrokeCap.Round)
+          )
           if (abs(curSweepDeg) > 0.15f) {
             drawArc(
-              color = activeColor.copy(alpha = 0.86f + 0.14f * scrubGlow),
+              color = activeColor.copy(alpha = 0.96f * scrubGlow),
               startAngle = startDeg,
               sweepAngle = curSweepDeg,
               useCenter = false,
               topLeft = arcTopLeft,
               size = arcSize,
-              style = Stroke(width = (2.6.dp + 0.9.dp * scrubGlow).toPx(), cap = StrokeCap.Round)
+              style = Stroke(width = (2.4.dp + 0.7.dp * scrubGlow).toPx(), cap = StrokeCap.Round)
             )
           }
 
-          // Precision thumb node sitting on the tiny scrub bar at the live/scrubbed progress angle
+          // Precision thumb node sitting on the needle path at the scrubbed progress angle
           val thumbRad = Math.toRadians((startDeg + curSweepDeg).toDouble())
           val thumbPt = Offset(
             pivot.x + (arcRadius * cos(thumbRad)).toFloat(),
             pivot.y + (arcRadius * sin(thumbRad)).toFloat()
           )
           drawCircle(
-            color = Color.Black.copy(alpha = 0.55f),
-            radius = (3.4.dp + 1.2.dp * scrubGlow).toPx(),
+            color = Color.Black.copy(alpha = 0.60f * scrubGlow),
+            radius = (3.3.dp + 1.0.dp * scrubGlow).toPx(),
             center = thumbPt
           )
           drawCircle(
-            color = activeColor,
-            radius = (2.6.dp + 1.1.dp * scrubGlow).toPx(),
+            color = activeColor.copy(alpha = scrubGlow),
+            radius = (2.5.dp + 0.9.dp * scrubGlow).toPx(),
             center = thumbPt
           )
           drawCircle(
-            color = Color.White.copy(alpha = 0.88f),
-            radius = (1.2.dp + 0.5.dp * scrubGlow).toPx(),
+            color = Color.White.copy(alpha = 0.92f * scrubGlow),
+            radius = (1.1.dp + 0.45.dp * scrubGlow).toPx(),
             center = thumbPt
           )
         }
@@ -1173,7 +1241,6 @@ fun VinylTurntableStage(
           val collarEnd = liftPt(pivot + u * (armLen * 0.906f) - n * (armLen * 0.008f))
           val headshellTip = liftPt(needleTarget)
 
-          val wandWidth = if (isFullBleedStage) 5.5.dp.toPx() else (discRadiusPx * 0.032f).coerceIn(3.5.dp.toPx(), 5.2.dp.toPx())
           val shadowOffset = Offset(
             (3.5f + 7.5f * tonearmLift).dp.toPx(),
             (7.0f + 12.0f * tonearmLift).dp.toPx()
@@ -1503,7 +1570,7 @@ private fun VinylRecordPlatter(
   isFullBleedVinyl: Boolean,
   isPrimaryActive: Boolean,
   isPlaying: Boolean,
-  phase: Float,
+  phaseProvider: () -> Float,
   smoothedBass: Float,
   bounceStrength: Float,
   settings: AppSettings,
@@ -1539,6 +1606,7 @@ private fun VinylRecordPlatter(
         .fillMaxSize()
         .graphicsLayer {
           if (isPlaying) {
+            val phase = phaseProvider()
             when (settings.coverAnim) {
               CoverAnimStyle.SPIN -> rotationZ = phase * 360f
               CoverAnimStyle.SWING -> rotationZ = sin(phase * 2f * PI.toFloat() * 2f) * 6f
@@ -1683,7 +1751,7 @@ private fun VinylRecordPlatter(
           1f + (smoothedBass.toDouble().pow(1.25).toFloat() * 0.065f * bounceStrength).coerceIn(0f, 0.11f)
         } else 1f
         val pulse = if (isPlaying && settings.coverAnim == CoverAnimStyle.PULSE) {
-          1f + 0.03f * sin(phase * 2f * PI.toFloat() * 4f)
+          1f + 0.03f * sin(phaseProvider() * 2f * PI.toFloat() * 4f)
         } else 1f
         scaleX = bounce * pulse
         scaleY = bounce * pulse
@@ -1868,6 +1936,58 @@ internal fun computeTonearmScrubProgressFromPoint(
   return ((outerStartR - rAtPointer) / radialSpan).coerceIn(0f, 1f)
 }
 
+internal const val PARKED_TONEARM_LIFT = 0.22f
+internal const val TONEARM_REST_WAND_FRACTION = 0.645f
+
+internal data class TonearmRestSpec(
+  val center: Offset,
+  val wandDir: Offset,
+  val perpDir: Offset
+)
+
+internal fun computeTonearmRestSpec(
+  pivot: Offset,
+  outerAnchorPt: Offset,
+  armLen: Float,
+  parkDeltaDeg: Float,
+  liftShiftPx: Offset = Offset.Zero,
+  armScale: Float = 1f
+): TonearmRestSpec {
+  val rawDx = outerAnchorPt.x - pivot.x
+  val rawDy = outerAnchorPt.y - pivot.y
+  val safeLen = armLen.coerceAtLeast(1f)
+  val baseHyp = hypot(rawDx.toDouble(), rawDy.toDouble()).toFloat().coerceAtLeast(1f)
+  val u = Offset(rawDx / baseHyp, rawDy / baseHyp)
+  val n = Offset(-u.y, u.x)
+  val bendSlope = 0.038f / 0.73f
+
+  val unscaledRest = pivot + u * (safeLen * TONEARM_REST_WAND_FRACTION) -
+    n * (safeLen * TONEARM_REST_WAND_FRACTION * bendSlope)
+  val distRatio = (hypot((unscaledRest.x - pivot.x).toDouble(), (unscaledRest.y - pivot.y).toDouble()).toFloat() / safeLen)
+    .coerceIn(0f, 1.1f)
+  val liftedLocal = pivot + (unscaledRest - pivot) * armScale + liftShiftPx * distRatio
+
+  val rad = Math.toRadians(parkDeltaDeg.toDouble())
+  val c = cos(rad).toFloat()
+  val s = sin(rad).toFloat()
+  val dx = liftedLocal.x - pivot.x
+  val dy = liftedLocal.y - pivot.y
+  val center = Offset(pivot.x + dx * c - dy * s, pivot.y + dx * s + dy * c)
+
+  val rawTan = u - n * bendSlope
+  val tanLen = hypot(rawTan.x.toDouble(), rawTan.y.toDouble()).toFloat().coerceAtLeast(1e-4f)
+  val tx = rawTan.x / tanLen
+  val ty = rawTan.y / tanLen
+  val rotWandDir = Offset(tx * c - ty * s, tx * s + ty * c)
+  val rotPerpDir = Offset(-rotWandDir.y, rotWandDir.x)
+
+  return TonearmRestSpec(
+    center = center,
+    wandDir = rotWandDir,
+    perpDir = rotPerpDir
+  )
+}
+
 internal data class TonearmScrubArcSpec(
   val radiusPx: Float,
   val startAngleDeg: Float,
@@ -1887,13 +2007,8 @@ internal fun computeTonearmScrubArcSpec(
   val rawDx = outerAnchorPt.x - pivot.x
   val rawDy = outerAnchorPt.y - pivot.y
   val safeLen = armLen.coerceAtLeast(1f)
-  val baseHyp = hypot(rawDx.toDouble(), rawDy.toDouble()).toFloat().coerceAtLeast(1f)
-  val u = Offset(rawDx / baseHyp, rawDy / baseHyp)
-  val n = Offset(-u.y, u.x)
-
-  val gripOffset = u * (safeLen * 0.50f) - n * (safeLen * 0.026f)
-  val radiusPx = hypot(gripOffset.x.toDouble(), gripOffset.y.toDouble()).toFloat().coerceAtLeast(1f)
-  val startAngleDeg = Math.toDegrees(atan2(gripOffset.y.toDouble(), gripOffset.x.toDouble())).toFloat()
+  val radiusPx = safeLen
+  val startAngleDeg = Math.toDegrees(atan2(rawDy.toDouble(), rawDx.toDouble())).toFloat()
   val sweepAngleDeg = computeTonearmSweepDeltaDeg(
     pivot = pivot,
     discCenter = discCenter,

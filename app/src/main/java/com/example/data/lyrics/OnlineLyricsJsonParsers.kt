@@ -326,4 +326,207 @@ object OnlineLyricsJsonParsers {
       isWordSynced = anyWordSynced
     )
   }
+
+  fun parseLrcRedPayload(raw: String): ParsedOnlineLyrics? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    if ((!trimmed.startsWith("{") && !trimmed.startsWith("[")) || OnlineLyricsParsers.hasSyncedTimestamps(trimmed)) {
+      return OnlineLyricsParsers.parseGenericLyricsText(trimmed)
+    }
+    val json = runCatching { JSONObject(trimmed) }.getOrNull()
+    if (json != null) {
+      val candidates = listOf(
+        optJsonString(json, "lrc"),
+        optJsonString(json, "syncedLyrics"),
+        optJsonString(json, "lyrics"),
+        json.optJSONObject("data")?.let { optJsonString(it, "lrc") }.orEmpty(),
+        json.optJSONObject("data")?.let { optJsonString(it, "lyrics") }.orEmpty(),
+        optJsonString(json, "plainLyrics")
+      )
+      for (c in candidates) {
+        if (c.isNotEmpty()) {
+          OnlineLyricsParsers.parseGenericLyricsText(c)?.let { return it }
+        }
+      }
+    }
+    val arr = runCatching { JSONArray(trimmed) }.getOrNull()
+    if (arr != null && arr.length() > 0) {
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val lrc = optJsonString(obj, "lrc").ifEmpty { optJsonString(obj, "syncedLyrics") }
+          .ifEmpty { optJsonString(obj, "lyrics") }
+        if (lrc.isNotEmpty()) {
+          OnlineLyricsParsers.parseGenericLyricsText(lrc)?.let { return it }
+        }
+      }
+    }
+    return null
+  }
+
+  fun parseKuGouSearchCandidate(jsonText: String, targetDurationMs: Long): Pair<String, String>? {
+    val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
+    val candidates = root.optJSONArray("candidates") ?: return null
+    if (candidates.length() == 0) return null
+    var bestPair: Pair<String, String>? = null
+    var bestDiff = Long.MAX_VALUE
+    for (i in 0 until candidates.length()) {
+      val item = candidates.optJSONObject(i) ?: continue
+      val id = optJsonString(item, "id")
+      val accessKey = optJsonString(item, "accesskey")
+      if (id.isEmpty() || accessKey.isEmpty()) continue
+      val durMs = item.optLong("duration", 0L)
+      val diff = if (targetDurationMs > 0L && durMs > 0L) abs(targetDurationMs - durMs) else i * 1_500L
+      if (diff < bestDiff) {
+        bestDiff = diff
+        bestPair = id to accessKey
+      }
+    }
+    return bestPair
+  }
+
+  fun parseKuGouDownloadPayload(jsonText: String): ParsedOnlineLyrics? {
+    val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
+    val encoded = optJsonString(root, "content")
+    if (encoded.isEmpty()) return null
+    val decoded = OnlineLyricsParsers.decodeBase64Utf8(encoded) ?: return null
+    return OnlineLyricsParsers.parseGenericLyricsText(decoded)
+  }
+
+  fun parseQqMusicSearchBestSongMid(jsonText: String): String? {
+    val cleaned = unwrapJsonp(jsonText) ?: return null
+    val root = runCatching { JSONObject(cleaned) }.getOrNull() ?: return null
+    val list = root.optJSONObject("data")?.optJSONObject("song")?.optJSONArray("list") ?: return null
+    for (i in 0 until list.length()) {
+      val item = list.optJSONObject(i) ?: continue
+      val mid = optJsonString(item, "songmid").ifEmpty { optJsonString(item, "mid") }
+      if (mid.isNotEmpty()) return mid
+    }
+    return null
+  }
+
+  fun parseQqMusicLyricPayload(rawResponse: String): ParsedOnlineLyrics? {
+    val cleaned = unwrapJsonp(rawResponse) ?: return null
+    val root = runCatching { JSONObject(cleaned) }.getOrNull() ?: return null
+    val rawLyric = optJsonString(root, "lyric")
+    if (rawLyric.isEmpty()) return null
+    val decodedText = if (OnlineLyricsParsers.hasSyncedTimestamps(rawLyric)) {
+      OnlineLyricsParsers.decodeHtmlEntities(rawLyric)
+    } else {
+      val b64 = OnlineLyricsParsers.decodeBase64Utf8(rawLyric)
+      OnlineLyricsParsers.decodeHtmlEntities(b64 ?: rawLyric)
+    }
+    return OnlineLyricsParsers.parseGenericLyricsText(decodedText)
+  }
+
+  fun parseTextylLyricsPayload(jsonText: String): ParsedOnlineLyrics? {
+    val trimmed = jsonText.trim()
+    if (!trimmed.startsWith("[")) return null
+    val arr = runCatching { JSONArray(trimmed) }.getOrNull() ?: return null
+    if (arr.length() == 0) return null
+    val cues = ArrayList<TimedLyricCue>(arr.length())
+    for (i in 0 until arr.length()) {
+      val item = arr.optJSONObject(i) ?: continue
+      val seconds = item.optDouble("seconds", -1.0)
+      val text = OnlineLyricsParsers.decodeHtmlEntities(optJsonString(item, "lyrics")).trim()
+      if (seconds >= 0.0 && text.isNotEmpty()) {
+        val startMs = (seconds * 1000.0).toLong()
+        cues.add(TimedLyricCue(startMs = startMs, endMs = startMs + 2_500L, text = text))
+      }
+    }
+    return OnlineLyricsParsers.timedCuesToLrc(cues, isWordSynced = false)
+  }
+
+  fun parseDeezerSearchBestMeta(jsonText: String): CleanTrackQuery? {
+    val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
+    val data = root.optJSONArray("data") ?: return null
+    if (data.length() == 0) return null
+    val first = data.optJSONObject(0) ?: return null
+    val title = optJsonString(first, "title")
+    val artist = first.optJSONObject("artist")?.let { optJsonString(it, "name") }.orEmpty()
+    val album = first.optJSONObject("album")?.let { optJsonString(it, "title") }.orEmpty()
+    val duration = first.optInt("duration", 0).coerceAtLeast(0)
+    if (title.isBlank()) return null
+    return CleanTrackQuery(
+      title = title,
+      artist = artist,
+      album = album,
+      durationSec = duration
+    )
+  }
+
+  fun parseLyricsOvhPayload(jsonText: String): ParsedOnlineLyrics? {
+    val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
+    val raw = optJsonString(root, "lyrics")
+    if (raw.isEmpty()) return null
+    return OnlineLyricsParsers.parseGenericLyricsText(raw)
+  }
+
+  fun parseGeniusSearchUrl(jsonText: String, targetTitle: String, targetArtist: String): String? {
+    val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
+    val sections = root.optJSONObject("response")?.optJSONArray("sections") ?: return null
+    val normalizedTargetTitle = targetTitle.lowercase().trim()
+    val normalizedTargetArtist = targetArtist.lowercase().trim()
+    var bestUrl: String? = null
+    var bestScore = Int.MIN_VALUE
+
+    for (s in 0 until sections.length()) {
+      val section = sections.optJSONObject(s) ?: continue
+      val hits = section.optJSONArray("hits") ?: continue
+      for (i in 0 until hits.length()) {
+        val hit = hits.optJSONObject(i) ?: continue
+        val type = optJsonString(hit, "type")
+        if (type.isNotEmpty() && !type.equals("song", ignoreCase = true)) continue
+        val result = hit.optJSONObject("result") ?: continue
+        val url = optJsonString(result, "url")
+        if (!url.startsWith("http")) continue
+        val hitTitle = optJsonString(result, "title").lowercase()
+        val hitArtist = optJsonString(result, "artist_names").lowercase()
+        var score = 0
+        if (normalizedTargetTitle.isNotEmpty() && hitTitle.contains(normalizedTargetTitle)) score += 100
+        if (normalizedTargetArtist.isNotEmpty() && hitArtist.contains(normalizedTargetArtist)) score += 80
+        score -= i * 5
+        if (score > bestScore) {
+          bestScore = score
+          bestUrl = url
+        }
+      }
+    }
+    return bestUrl
+  }
+
+  private val GENIUS_CONTAINER_REGEX = Regex(
+    """<div\b[^>]*data-lyrics-container="true"[^>]*>(.*?)</div>""",
+    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+  )
+  private val GENIUS_BR_REGEX = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
+  private val GENIUS_BLOCK_HEADER_REGEX = Regex("""<div\b[^>]*data-exclude-from-selection="true"[^>]*>.*?</div>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+  private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
+
+  fun extractGeniusLyricsFromHtml(html: String): ParsedOnlineLyrics? {
+    if (html.isBlank()) return null
+    val chunks = GENIUS_CONTAINER_REGEX.findAll(html).map { m ->
+      val body = m.groupValues[1]
+        .replace(GENIUS_BLOCK_HEADER_REGEX, "")
+        .replace(GENIUS_BR_REGEX, "\n")
+        .replace(HTML_TAG_REGEX, "")
+      OnlineLyricsParsers.decodeHtmlEntities(body).trim()
+    }.filter { it.isNotEmpty() }.toList()
+    if (chunks.isEmpty()) return null
+    val joined = chunks.joinToString("\n\n")
+      .replace(Regex("""\n{3,}"""), "\n\n")
+      .trim()
+    return OnlineLyricsParsers.parseGenericLyricsText(joined)
+  }
+
+  private fun unwrapJsonp(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) return trimmed
+    val open = trimmed.indexOf('(')
+    val close = trimmed.lastIndexOf(')')
+    if (open >= 0 && close > open) {
+      return trimmed.substring(open + 1, close).trim()
+    }
+    return null
+  }
 }

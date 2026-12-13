@@ -5,9 +5,11 @@ import androidx.compose.ui.graphics.Color
 import com.example.model.DuetPart
 import com.example.model.LyricLine
 import com.example.model.WordTiming
+import com.example.ui.components.TONEARM_REST_WAND_FRACTION
 import com.example.ui.components.buildNowPlayingKaraokeAnnotatedText
 import com.example.ui.components.computeKaraokeLineProgress
 import com.example.ui.components.computeTonearmParkDeltaDeg
+import com.example.ui.components.computeTonearmRestSpec
 import com.example.ui.components.computeTonearmScrubArcSpec
 import com.example.ui.components.computeTonearmScrubProgressFromPoint
 import com.example.ui.components.computeTonearmSweepDeltaDeg
@@ -299,7 +301,7 @@ class VinylTonearmTrackingTest {
   }
 
   @Test
-  fun tiny_tonearm_scrub_arc_aligns_with_middle_path_and_hit_testing() {
+  fun tiny_tonearm_scrub_arc_aligns_with_needle_path_and_hit_testing() {
     val width = 412f
     val discRadius = (width * 1.48f) / 2f
     val discCenter = Offset(x = width * 0.87f - discRadius, y = discRadius - 14f)
@@ -314,9 +316,6 @@ class VinylTonearmTrackingTest {
     val rawDx = outerAnchor.x - pivot.x
     val rawDy = outerAnchor.y - pivot.y
     val armLen = hypot(rawDx.toDouble(), rawDy.toDouble()).toFloat()
-    val u = Offset(rawDx / armLen, rawDy / armLen)
-    val n = Offset(-u.y, u.x)
-    val unrotatedMidGrip = pivot + u * (armLen * 0.50f) - n * (armLen * 0.026f)
 
     val arcSpec = computeTonearmScrubArcSpec(
       pivot = pivot,
@@ -328,23 +327,24 @@ class VinylTonearmTrackingTest {
       playbackProgress = 0.6f
     )
 
+    assertEquals("Needle-path scrub arc radius must equal tonearm length", armLen, arcSpec.radiusPx, 0.5f)
     assertTrue("Sweep angle must span positively inward", arcSpec.sweepAngleDeg > 10f)
     assertTrue(
       "Current delta must track inside [0, sweepAngleDeg]",
       arcSpec.currentDeltaDeg in 0f..arcSpec.sweepAngleDeg
     )
 
-    // Midpoint point computed along the arc must match rotated unrotatedMidGrip at currentDeltaDeg
+    // Thumb point computed along the arc must match rotated stylus needle position at currentDeltaDeg
     val thumbRad = Math.toRadians((arcSpec.startAngleDeg + arcSpec.currentDeltaDeg).toDouble())
     val arcThumbPt = Offset(
       pivot.x + (arcSpec.radiusPx * cos(thumbRad)).toFloat(),
       pivot.y + (arcSpec.radiusPx * sin(thumbRad)).toFloat()
     )
-    val expectedThumbPt = rotateOffsetAround(unrotatedMidGrip, pivot, arcSpec.currentDeltaDeg)
-    assertEquals(expectedThumbPt.x, arcThumbPt.x, 0.5f)
-    assertEquals(expectedThumbPt.y, arcThumbPt.y, 0.5f)
+    val expectedNeedlePt = rotateOffsetAround(outerAnchor, pivot, arcSpec.currentDeltaDeg)
+    assertEquals(expectedNeedlePt.x, arcThumbPt.x, 0.5f)
+    assertEquals(expectedNeedlePt.y, arcThumbPt.y, 0.5f)
 
-    // Points along the tiny arc register as hits; center vinyl platter does not
+    // Points along the needle scrub arc register as hits; center vinyl platter does not
     assertTrue(
       isPointOnTonearmScrubArc(
         pt = arcThumbPt,
@@ -361,6 +361,52 @@ class VinylTonearmTrackingTest {
         hitHalfWidthPx = 22f
       )
     )
+  }
+
+  @Test
+  fun tonearm_rest_placeholder_aligns_with_parked_wand_and_stays_in_bounds() {
+    val width = 412f
+    val discRadius = (width * 1.48f) / 2f
+    val discCenter = Offset(x = width * 0.87f - discRadius, y = discRadius - 14f)
+    val pivot = Offset(x = width * 0.905f, y = 48f + width * 0.082f)
+    val outerStartR = discRadius * 0.945f
+    val grooveAngleRad = Math.toRadians(32.0)
+    val outerAnchor = Offset(
+      x = discCenter.x + (outerStartR * cos(grooveAngleRad)).toFloat(),
+      y = discCenter.y + (outerStartR * sin(grooveAngleRad)).toFloat()
+    )
+    val rawDx = outerAnchor.x - pivot.x
+    val rawDy = outerAnchor.y - pivot.y
+    val armLen = hypot(rawDx.toDouble(), rawDy.toDouble()).toFloat()
+    val u = Offset(rawDx / armLen, rawDy / armLen)
+    val n = Offset(-u.y, u.x)
+
+    val parkDelta = computeTonearmParkDeltaDeg(
+      pivot = pivot,
+      discCenter = discCenter,
+      outerAnchorPt = outerAnchor,
+      armLen = armLen,
+      discRadiusPx = discRadius,
+      viewportWidthPx = width,
+      rightMarginPx = 26f
+    )
+    val restSpec = computeTonearmRestSpec(
+      pivot = pivot,
+      outerAnchorPt = outerAnchor,
+      armLen = armLen,
+      parkDeltaDeg = parkDelta
+    )
+
+    val bendSlope = 0.038f / 0.73f
+    val localWandAnchor = pivot + u * (armLen * TONEARM_REST_WAND_FRACTION) -
+      n * (armLen * TONEARM_REST_WAND_FRACTION * bendSlope)
+    val expectedRestPt = rotateOffsetAround(localWandAnchor, pivot, parkDelta)
+
+    assertEquals(expectedRestPt.x, restSpec.center.x, 0.5f)
+    assertEquals(expectedRestPt.y, restSpec.center.y, 0.5f)
+    val distFromCenter = hypot((restSpec.center.x - discCenter.x).toDouble(), (restSpec.center.y - discCenter.y).toDouble()).toFloat()
+    assertTrue("Tonearm placeholder must sit outside the vinyl platter rim", distFromCenter > discRadius)
+    assertTrue("Tonearm placeholder must sit inside screen width", restSpec.center.x in 0f..width)
   }
 
   @Test

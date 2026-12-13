@@ -7,7 +7,8 @@ enum class MainTab(val title: String) {
   PLAYLISTS("Playlists"),
   SONGS("Songs"),
   ARTISTS("Artists"),
-  FOLDERS("Folders")
+  FOLDERS("Folders"),
+  SETTINGS("Settings")
 }
 
 enum class PlaylistSubTab(val title: String) {
@@ -398,7 +399,7 @@ data class AppSettings(
   val coverDiscSizePercent: Float = 100f,
   val nowPlayingLayout: NowPlayingLayout = NowPlayingLayout.CURVED_COVER,
   val tabTransition: TabTransitionStyle = TabTransitionStyle.NONE,
-  val infiniteSwipe: Boolean = true,
+  val infiniteSwipe: Boolean = false,
   val cornerRadiusDp: Float = 15f,
   val autoSyncOnStart: Boolean = true,
   val pruneDeletedOnSync: Boolean = false,

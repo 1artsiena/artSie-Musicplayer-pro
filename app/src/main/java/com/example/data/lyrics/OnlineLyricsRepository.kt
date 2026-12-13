@@ -1,16 +1,24 @@
 package com.example.data.lyrics
 
 import android.content.Context
+import com.example.data.youtube.InnerTubeClient
 import com.example.model.Track
+import com.example.model.youTubeVideoId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -27,6 +35,7 @@ class OnlineLyricsRepository private constructor(context: Context) {
   private val cacheDir = File(context.applicationContext.filesDir, "online_lyrics").apply { mkdirs() }
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val inFlightTrackJobs = ConcurrentHashMap<String, Job>()
+  private val manualProviderJobs = ConcurrentHashMap<String, Job>()
   private val diskLock = Any()
   private var prefetchJob: Job? = null
 
@@ -36,8 +45,12 @@ class OnlineLyricsRepository private constructor(context: Context) {
   companion object {
     @Volatile private var instance: OnlineLyricsRepository? = null
 
+    private const val CACHE_SCHEMA_VERSION = 3
     private const val LRCLIB_GET_ENDPOINT = "https://lrclib.net/api/get"
+    private const val LRCLIB_SEARCH_ENDPOINT = "https://lrclib.net/api/search"
     internal const val APP_USER_AGENT = "artSie Music pro/1.0 (https://github.com/artsie/artsie-music-pro)"
+    private const val BROWSER_USER_AGENT =
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
     fun getInstance(context: Context): OnlineLyricsRepository {
       return instance ?: synchronized(this) {
@@ -63,6 +76,18 @@ class OnlineLyricsRepository private constructor(context: Context) {
       return "$LRCLIB_GET_ENDPOINT?${params.joinToString("&")}"
     }
 
+    internal fun buildLrclibSearchUrl(
+      title: String,
+      artist: String,
+      q: String? = null
+    ): String {
+      return if (!q.isNullOrBlank()) {
+        "$LRCLIB_SEARCH_ENDPOINT?q=${urlEncode(q)}"
+      } else {
+        "$LRCLIB_SEARCH_ENDPOINT?track_name=${urlEncode(title)}&artist_name=${urlEncode(artist)}"
+      }
+    }
+
     private fun urlEncode(raw: String): String = URLEncoder.encode(raw, "UTF-8")
   }
 
@@ -71,21 +96,18 @@ class OnlineLyricsRepository private constructor(context: Context) {
   fun ensureAutoLyrics(track: Track, forceRefresh: Boolean = false) {
     val sig = track.signature
     if (sig.isBlank()) return
+
+    val autoProviders = LyricsProvider.entries.filter { it.autoRaceDefault }
     if (!forceRefresh) {
-      val mem = _states.value[sig]
-      if (mem != null) {
-        val lrclibEntry = mem.entries[LyricsProvider.LRCLIB]
-        if (mem.isAutoSearching || lrclibEntry?.state == ProviderFetchState.FOUND || lrclibEntry?.state == ProviderFetchState.NOT_FOUND) {
-          return
-        }
+      val existingState = _states.value[sig] ?: readFromDiskCache(sig)?.also { disk ->
+        updateTrackState(sig) { prev -> prev ?: disk }
       }
-      val disk = readFromDiskCache(sig)
-      if (disk != null) {
-        updateTrackState(sig) { disk }
-        val diskLrc = disk.entries[LyricsProvider.LRCLIB]
-        if (diskLrc?.state == ProviderFetchState.FOUND || diskLrc?.state == ProviderFetchState.NOT_FOUND) {
-          return
+      if (existingState != null) {
+        val pendingCount = autoProviders.count { p ->
+          val st = existingState.entries[p]?.state
+          st == null || st == ProviderFetchState.NOT_FETCHED
         }
+        if (existingState.isAutoSearching || pendingCount == 0) return
       }
       if (inFlightTrackJobs[sig]?.isActive == true) return
     } else {
@@ -94,7 +116,7 @@ class OnlineLyricsRepository private constructor(context: Context) {
 
     val job = scope.launch {
       try {
-        queryLrclibOnly(track, forceRefresh)
+        raceProviders(track, autoProviders, forceRefresh = forceRefresh)
       } finally {
         inFlightTrackJobs.remove(sig)
       }
@@ -113,24 +135,32 @@ class OnlineLyricsRepository private constructor(context: Context) {
     val nextTargets = upNextTracks
       .asSequence()
       .filter { !hasLocalLyricsFor(it) }
-      .take(2)
+      .take(3)
       .toList()
     prefetchJob?.cancel()
     if (nextTargets.isEmpty()) return
 
     prefetchJob = scope.launch {
-      for (nextTrack in nextTargets) {
-        val sig = nextTrack.signature
-        val mem = _states.value[sig]
-        val memLrc = mem?.entries?.get(LyricsProvider.LRCLIB)
-        if (memLrc?.state == ProviderFetchState.FOUND || memLrc?.state == ProviderFetchState.NOT_FOUND) continue
-        val disk = readFromDiskCache(sig)
-        if (disk != null) {
-          updateTrackState(sig) { disk }
-          val diskLrc = disk.entries[LyricsProvider.LRCLIB]
-          if (diskLrc?.state == ProviderFetchState.FOUND || diskLrc?.state == ProviderFetchState.NOT_FOUND) continue
-        }
-        queryLrclibOnly(nextTrack, forceRefresh = false)
+      supervisorScope {
+        nextTargets.map { nextTrack ->
+          async {
+            val sig = nextTrack.signature
+            val mem = _states.value[sig] ?: readFromDiskCache(sig)?.also { disk ->
+              updateTrackState(sig) { prev -> prev ?: disk }
+            }
+            val alreadyLoaded = mem != null && (mem.activeLyrics != null || LyricsProvider.entries.all { p ->
+              val st = mem.entries[p]?.state
+              st == ProviderFetchState.FOUND || st == ProviderFetchState.NOT_FOUND
+            })
+            if (!alreadyLoaded) {
+              raceProviders(
+                track = nextTrack,
+                providers = LyricsProvider.entries.filter { it.autoRaceDefault },
+                forceRefresh = false
+              )
+            }
+          }
+        }.awaitAll()
       }
     }
   }
@@ -140,98 +170,186 @@ class OnlineLyricsRepository private constructor(context: Context) {
     if (sig.isBlank()) return
     val current = _states.value[sig] ?: readFromDiskCache(sig) ?: TrackOnlineLyricsState(trackSignature = sig)
 
-    // Non-LRCLIB providers never perform network requests; tapping marks "Lyrics not found • Tap to retry".
-    if (provider != LyricsProvider.LRCLIB) {
-      updateTrackState(sig) { prev ->
-        val base = prev ?: current
-        val nextEntries = base.entries.toMutableMap()
-        nextEntries[provider] = ProviderLyricsEntry(provider, ProviderFetchState.NOT_FOUND, null)
-        base.copy(entries = nextEntries)
-      }
-      _states.value[sig]?.let(::writeToDiskCache)
-      return
-    }
-
-    val existing = current.entries[LyricsProvider.LRCLIB]
+    val existing = current.entries[provider]
     if (existing?.state == ProviderFetchState.FOUND && existing.lyrics != null) {
-      val updated = current.copy(activeProvider = LyricsProvider.LRCLIB, manualOverride = true)
+      val updated = current.copy(activeProvider = provider, manualOverride = true)
       updateTrackState(sig) { updated }
       writeToDiskCache(updated)
       return
     }
     if (existing?.state == ProviderFetchState.FETCHING) return
 
-    inFlightTrackJobs.remove(sig)?.cancel()
+    val manualKey = "${sig}::${provider.name}"
+    manualProviderJobs.remove(manualKey)?.cancel()
     val job = scope.launch {
       try {
-        queryLrclibOnly(track, forceRefresh = true, manualSelect = true)
+        updateTrackState(sig) { prev ->
+          val base = prev ?: current
+          val nextEntries = base.entries.toMutableMap()
+          nextEntries[provider] = ProviderLyricsEntry(provider, ProviderFetchState.FETCHING, null)
+          base.copy(entries = nextEntries)
+        }
+        val cleaned = cleanTrackMeta(track)
+        val fetched = withTimeoutOrNull(7_000L) {
+          val vidAsync = async(start = CoroutineStart.LAZY) { resolveVideoId(track, cleaned) }
+          fetchFromProvider(provider, track, cleaned, vidAsync)?.takeIf { it.rawLrc.isNotBlank() }
+        }
+        updateTrackState(sig) { prev ->
+          val base = prev ?: TrackOnlineLyricsState(trackSignature = sig)
+          val nextEntries = base.entries.toMutableMap()
+          if (fetched != null) {
+            nextEntries[provider] = ProviderLyricsEntry(provider, ProviderFetchState.FOUND, fetched)
+            base.copy(
+              activeProvider = provider,
+              manualOverride = true,
+              entries = nextEntries
+            )
+          } else {
+            nextEntries[provider] = ProviderLyricsEntry(provider, ProviderFetchState.NOT_FOUND, null)
+            base.copy(entries = nextEntries)
+          }
+        }
+        _states.value[sig]?.let(::writeToDiskCache)
       } finally {
-        inFlightTrackJobs.remove(sig)
+        manualProviderJobs.remove(manualKey)
       }
     }
-    inFlightTrackJobs[sig] = job
+    manualProviderJobs[manualKey] = job
   }
 
-  private suspend fun queryLrclibOnly(
+  private suspend fun raceProviders(
     track: Track,
-    forceRefresh: Boolean,
-    manualSelect: Boolean = false
+    providers: List<LyricsProvider>,
+    forceRefresh: Boolean
   ) {
     val sig = track.signature
-    updateTrackState(sig) { prev ->
-      val base = prev ?: readFromDiskCache(sig) ?: TrackOnlineLyricsState(trackSignature = sig)
-      val nextEntries = if (forceRefresh) {
-        base.entries.toMutableMap()
-      } else {
-        base.entries.toMutableMap()
+    val seed = _states.value[sig] ?: readFromDiskCache(sig) ?: TrackOnlineLyricsState(trackSignature = sig)
+    val toFetch = if (forceRefresh) {
+      providers
+    } else {
+      providers.filter { p ->
+        val st = seed.entries[p]?.state
+        st == null || st == ProviderFetchState.NOT_FETCHED
       }
-      nextEntries[LyricsProvider.LRCLIB] = ProviderLyricsEntry(
-        provider = LyricsProvider.LRCLIB,
-        state = ProviderFetchState.FETCHING,
-        lyrics = null
-      )
+    }
+    if (toFetch.isEmpty()) {
+      updateTrackState(sig) { prev ->
+        val base = prev ?: seed
+        val best = base.activeProvider ?: LyricsQualityRanker.pickBestProvider(base.entries)
+        base.copy(activeProvider = best, isAutoSearching = false)
+      }
+      return
+    }
+
+    updateTrackState(sig) { prev ->
+      val base = prev ?: seed
+      val nextEntries = base.entries.toMutableMap()
+      for (p in toFetch) {
+        nextEntries[p] = ProviderLyricsEntry(
+          provider = p,
+          state = ProviderFetchState.FETCHING,
+          lyrics = if (forceRefresh) null else base.entries[p]?.lyrics
+        )
+      }
       base.copy(
         isAutoSearching = true,
-        activeProvider = if (forceRefresh && base.activeProvider == LyricsProvider.LRCLIB) null else base.activeProvider,
+        activeProvider = if (forceRefresh) null else base.activeProvider,
+        manualOverride = if (forceRefresh) false else base.manualOverride,
         entries = nextEntries
       )
     }
 
-    val fetched = withTimeoutOrNull(7_000L) { fetchLrclib(track) }
-    val valid = fetched?.takeIf { it.rawLrc.isNotBlank() }
+    val cleaned = cleanTrackMeta(track)
+    try {
+      withTimeoutOrNull(4_500L) {
+        supervisorScope {
+          val sharedVideoIdAsync = async(start = CoroutineStart.LAZY) {
+            resolveVideoId(track, cleaned)
+          }
+          toFetch.map { provider ->
+            async {
+              val timeoutMs = when (provider) {
+                LyricsProvider.YOUTUBE_SUBTITLES,
+                LyricsProvider.YOUTUBE_MUSIC,
+                LyricsProvider.YOUTUBE_AUTO_CAPTIONS,
+                LyricsProvider.KUGOU,
+                LyricsProvider.NETEASE,
+                LyricsProvider.QQ_MUSIC,
+                LyricsProvider.GENIUS -> 4_200L
+                else -> 3_800L
+              }
+              val parsed = try {
+                withTimeoutOrNull(timeoutMs) {
+                  fetchFromProvider(provider, track, cleaned, sharedVideoIdAsync)
+                    ?.takeIf { it.rawLrc.isNotBlank() }
+                }
+              } catch (ce: CancellationException) {
+                throw ce
+              } catch (_: Throwable) {
+                null
+              }
 
-    updateTrackState(sig) { prev ->
-      val base = prev ?: TrackOnlineLyricsState(trackSignature = sig)
-      val nextEntries = base.entries.toMutableMap()
-      if (valid != null) {
-        nextEntries[LyricsProvider.LRCLIB] = ProviderLyricsEntry(
-          provider = LyricsProvider.LRCLIB,
-          state = ProviderFetchState.FOUND,
-          lyrics = valid
-        )
+              updateTrackState(sig) { prev ->
+                val base = prev ?: TrackOnlineLyricsState(trackSignature = sig)
+                val nextEntries = base.entries.toMutableMap()
+                if (parsed != null) {
+                  nextEntries[provider] = ProviderLyricsEntry(provider, ProviderFetchState.FOUND, parsed)
+                  val nextActive = chooseActiveProvider(
+                    base = base,
+                    candidate = provider,
+                    candidateLyrics = parsed,
+                    entries = nextEntries
+                  )
+                  base.copy(activeProvider = nextActive, entries = nextEntries)
+                } else {
+                  nextEntries[provider] = ProviderLyricsEntry(provider, ProviderFetchState.NOT_FOUND, null)
+                  base.copy(entries = nextEntries)
+                }
+              }
+              if (parsed != null) {
+                _states.value[sig]?.let(::writeToDiskCache)
+              }
+            }
+          }.awaitAll()
+        }
+      }
+    } finally {
+      updateTrackState(sig) { prev ->
+        val base = prev ?: TrackOnlineLyricsState(trackSignature = sig)
+        val cleanedEntries = base.entries.mapValues { (p, entry) ->
+          if (entry.state == ProviderFetchState.FETCHING) {
+            ProviderLyricsEntry(p, ProviderFetchState.NOT_FOUND, entry.lyrics)
+          } else entry
+        }
+        val active = base.activeProvider?.takeIf { cleanedEntries[it]?.lyrics != null }
+          ?: LyricsQualityRanker.pickBestProvider(cleanedEntries)
         base.copy(
-          activeProvider = LyricsProvider.LRCLIB,
-          manualOverride = manualSelect || base.manualOverride,
+          activeProvider = active,
           isAutoSearching = false,
-          entries = nextEntries
-        )
-      } else {
-        nextEntries[LyricsProvider.LRCLIB] = ProviderLyricsEntry(
-          provider = LyricsProvider.LRCLIB,
-          state = ProviderFetchState.NOT_FOUND,
-          lyrics = null
-        )
-        base.copy(
-          activeProvider = if (base.activeProvider == LyricsProvider.LRCLIB) null else base.activeProvider,
-          isAutoSearching = false,
-          entries = nextEntries
+          entries = cleanedEntries
         )
       }
+      _states.value[sig]?.let(::writeToDiskCache)
     }
-    _states.value[sig]?.let(::writeToDiskCache)
   }
 
-  private fun fetchLrclib(track: Track): ParsedOnlineLyrics? {
+  private fun chooseActiveProvider(
+    base: TrackOnlineLyricsState,
+    candidate: LyricsProvider,
+    candidateLyrics: ParsedOnlineLyrics,
+    entries: Map<LyricsProvider, ProviderLyricsEntry>
+  ): LyricsProvider {
+    if (base.manualOverride && base.activeProvider != null && entries[base.activeProvider]?.lyrics != null) {
+      return base.activeProvider
+    }
+    val curProvider = base.activeProvider ?: return candidate
+    val curLyrics = entries[curProvider]?.lyrics ?: return candidate
+    val newScore = LyricsQualityRanker.score(candidateLyrics, candidate)
+    val oldScore = LyricsQualityRanker.score(curLyrics, curProvider)
+    return if (newScore > oldScore) candidate else curProvider
+  }
+
+  private fun cleanTrackMeta(track: Track): CleanTrackQuery {
     val cleaned = OnlineLyricsParsers.cleanTrackQuery(
       rawTitle = track.title,
       rawArtist = track.artist,
@@ -239,35 +357,253 @@ class OnlineLyricsRepository private constructor(context: Context) {
       durationMs = track.durationMs
     )
     val title = cleaned.title.ifBlank { track.title.trim() }
-    if (title.isBlank()) return null
     val artist = cleaned.artist.ifBlank { track.artist.trim() }
     val album = cleaned.album.ifBlank { track.album.trim() }
     val durationSec = cleaned.durationSec.takeIf { it > 0 } ?: (track.durationMs / 1000L).toInt().coerceAtLeast(0)
+    return CleanTrackQuery(title = title, artist = artist, album = album, durationSec = durationSec)
+  }
 
-    val url = buildLrclibGetUrl(
-      title = title,
-      artist = artist,
-      album = album,
-      durationSec = durationSec
+  private suspend fun resolveVideoId(track: Track, cleaned: CleanTrackQuery): String? {
+    track.youTubeVideoId?.let { return it }
+    val query = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ").trim()
+    if (query.isBlank()) return null
+    return withTimeoutOrNull(4_000L) {
+      InnerTubeClient.searchFirstVideoId(query)
+    }
+  }
+
+  private suspend fun fetchFromProvider(
+    provider: LyricsProvider,
+    track: Track,
+    cleaned: CleanTrackQuery,
+    sharedVideoIdAsync: Deferred<String?>
+  ): ParsedOnlineLyrics? {
+    if (cleaned.title.isBlank()) return null
+    return when (provider) {
+      LyricsProvider.YOULY_PLUS -> fetchLyricsPlus(cleaned, sources = null)
+      LyricsProvider.BETTER_LYRICS -> fetchBetterLyrics(cleaned)
+      LyricsProvider.LRC_RED -> fetchLrcRed(cleaned)
+      LyricsProvider.SIMP_MUSIC -> fetchSimpMusic(cleaned, sharedVideoIdAsync)
+      LyricsProvider.LRCLIB -> fetchLrclib(cleaned)
+      LyricsProvider.DEEZER -> fetchDeezerBacked(cleaned)
+      LyricsProvider.YOUTUBE_SUBTITLES -> {
+        val vid = sharedVideoIdAsync.await() ?: return null
+        InnerTubeClient.fetchYouTubeCaptionsLyrics(vid, autoGenerated = false)
+      }
+      LyricsProvider.YOUTUBE_MUSIC -> {
+        val vid = sharedVideoIdAsync.await() ?: return null
+        InnerTubeClient.fetchYouTubeMusicLyrics(vid)
+      }
+      LyricsProvider.NETEASE -> fetchNetEase(cleaned, track.durationMs)
+      LyricsProvider.QQ_MUSIC -> fetchQqMusic(cleaned)
+      LyricsProvider.KUGOU -> fetchKuGou(cleaned, track.durationMs)
+      LyricsProvider.YOUTUBE_AUTO_CAPTIONS -> {
+        val vid = sharedVideoIdAsync.await() ?: return null
+        InnerTubeClient.fetchYouTubeCaptionsLyrics(vid, autoGenerated = true)
+      }
+      LyricsProvider.BINI_LYRICS -> fetchLyricsPlus(cleaned, sources = "musixmatch,spotify,netease")
+        ?: fetchLyricsOvh(cleaned)
+      LyricsProvider.BETTER_LYRICS_PORTATO -> fetchLyricsPlus(cleaned, sources = "apple,lyricsplus")
+        ?: fetchBetterLyrics(cleaned)
+      LyricsProvider.UNISON -> fetchUnison(cleaned)
+      LyricsProvider.GENIUS -> fetchGenius(cleaned)
+    }
+  }
+
+  private fun fetchLyricsPlus(cleaned: CleanTrackQuery, sources: String?): ParsedOnlineLyrics? {
+    val hosts = listOf(
+      "https://lyricsplus.binimum.org/v2/lyrics/get",
+      "https://lyricsplus-seven.vercel.app/v2/lyrics/get"
     )
-    val body = httpGet(url = url, userAgent = APP_USER_AGENT, timeoutMs = 4_500) ?: return null
-    return OnlineLyricsJsonParsers.parseLrclibPayload(body, durationSec)
+    for (host in hosts) {
+      val params = ArrayList<String>(5)
+      params.add("title=${urlEncode(cleaned.title)}")
+      if (cleaned.artist.isNotBlank()) params.add("artist=${urlEncode(cleaned.artist)}")
+      if (cleaned.album.isNotBlank()) params.add("album=${urlEncode(cleaned.album)}")
+      if (cleaned.durationSec > 0) params.add("duration=${cleaned.durationSec}")
+      if (!sources.isNullOrBlank()) params.add("source=${urlEncode(sources)}")
+      val body = httpGet("$host?${params.joinToString("&")}", APP_USER_AGENT, timeoutMs = 3_500) ?: continue
+      OnlineLyricsJsonParsers.parseYouLyPlusPayload(body)?.let { return it }
+    }
+    return null
+  }
+
+  private fun fetchBetterLyrics(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
+    val params = ArrayList<String>(4)
+    params.add("s=${urlEncode(cleaned.title)}")
+    if (cleaned.artist.isNotBlank()) params.add("a=${urlEncode(cleaned.artist)}")
+    if (cleaned.album.isNotBlank()) params.add("al=${urlEncode(cleaned.album)}")
+    if (cleaned.durationSec > 0) params.add("d=${cleaned.durationSec}")
+    val url = "https://lyrics-api.boidu.dev/getLyrics?${params.joinToString("&")}"
+    val body = httpGet(url, APP_USER_AGENT, timeoutMs = 3_500)
+    if (body != null) {
+      OnlineLyricsJsonParsers.parseBetterLyricsPayload(body)?.let { return it }
+    }
+    return null
+  }
+
+  private fun fetchLrcRed(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
+    val params = ArrayList<String>(3)
+    params.add("title=${urlEncode(cleaned.title)}")
+    if (cleaned.artist.isNotBlank()) params.add("artist=${urlEncode(cleaned.artist)}")
+    if (cleaned.album.isNotBlank()) params.add("album=${urlEncode(cleaned.album)}")
+    val qs = params.joinToString("&")
+    val urls = listOf(
+      "https://api.lrc.cx/lyrics?$qs",
+      "https://lrc.red/api/lyrics?$qs"
+    )
+    for (u in urls) {
+      val body = httpGet(u, APP_USER_AGENT, timeoutMs = 3_200) ?: continue
+      OnlineLyricsJsonParsers.parseLrcRedPayload(body)?.let { return it }
+    }
+    return null
+  }
+
+  private suspend fun fetchSimpMusic(
+    cleaned: CleanTrackQuery,
+    sharedVideoIdAsync: Deferred<String?>
+  ): ParsedOnlineLyrics? {
+    val vid = trackVideoIdQuickOrShared(sharedVideoIdAsync)
+    if (!vid.isNullOrBlank()) {
+      val byIdUrl = "https://api-lyrics.simpmusic.org/v1/${urlEncode(vid)}"
+      val byIdBody = httpGet(byIdUrl, APP_USER_AGENT, timeoutMs = 3_200)
+      if (byIdBody != null) {
+        OnlineLyricsJsonParsers.parseSimpMusicPayload(byIdBody, cleaned.durationSec)?.let { return it }
+      }
+    }
+    val query = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
+    val searchUrl = "https://api-lyrics.simpmusic.org/v1/search?q=${urlEncode(query)}"
+    val searchBody = httpGet(searchUrl, APP_USER_AGENT, timeoutMs = 3_400) ?: return null
+    return OnlineLyricsJsonParsers.parseSimpMusicPayload(searchBody, cleaned.durationSec)
+  }
+
+  private suspend fun trackVideoIdQuickOrShared(sharedVideoIdAsync: Deferred<String?>): String? {
+    return withTimeoutOrNull(2_000L) { sharedVideoIdAsync.await() }
+  }
+
+  private fun fetchLrclib(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
+    val exactUrl = buildLrclibGetUrl(
+      title = cleaned.title,
+      artist = cleaned.artist,
+      album = cleaned.album,
+      durationSec = cleaned.durationSec
+    )
+    val exactBody = httpGet(exactUrl, APP_USER_AGENT, timeoutMs = 3_400)
+    if (exactBody != null) {
+      OnlineLyricsJsonParsers.parseLrclibPayload(exactBody, cleaned.durationSec)?.let { return it }
+    }
+    val searchUrl = buildLrclibSearchUrl(cleaned.title, cleaned.artist)
+    val searchBody = httpGet(searchUrl, APP_USER_AGENT, timeoutMs = 3_400)
+    if (searchBody != null) {
+      OnlineLyricsJsonParsers.parseLrclibPayload(searchBody, cleaned.durationSec)?.let { return it }
+    }
+    val q = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
+    val fuzzyUrl = buildLrclibSearchUrl(cleaned.title, cleaned.artist, q = q)
+    val fuzzyBody = httpGet(fuzzyUrl, APP_USER_AGENT, timeoutMs = 3_200) ?: return null
+    return OnlineLyricsJsonParsers.parseLrclibPayload(fuzzyBody, cleaned.durationSec)
+  }
+
+  private fun fetchDeezerBacked(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
+    val query = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
+    val dzUrl = "https://api.deezer.com/search?q=${urlEncode(query)}&limit=3"
+    val dzBody = httpGet(dzUrl, APP_USER_AGENT, timeoutMs = 3_000)
+    val canonical = dzBody?.let { OnlineLyricsJsonParsers.parseDeezerSearchBestMeta(it) } ?: cleaned
+    val canonicalQuery = listOf(canonical.title, canonical.artist).filter { it.isNotBlank() }.joinToString(" ")
+    val textylUrl = "https://api.textyl.co/api/lyrics?q=${urlEncode(canonicalQuery)}"
+    httpGet(textylUrl, APP_USER_AGENT, timeoutMs = 3_200)?.let { body ->
+      OnlineLyricsJsonParsers.parseTextylLyricsPayload(body)?.let { return it }
+    }
+    if (canonical != cleaned) {
+      val searchUrl = buildLrclibSearchUrl(canonical.title, canonical.artist)
+      httpGet(searchUrl, APP_USER_AGENT, timeoutMs = 3_000)?.let { body ->
+        OnlineLyricsJsonParsers.parseLrclibPayload(body, canonical.durationSec)?.let { return it }
+      }
+    }
+    return null
+  }
+
+  private fun fetchNetEase(cleaned: CleanTrackQuery, durationMs: Long): ParsedOnlineLyrics? {
+    val q = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
+    val searchUrl = "https://music.163.com/api/search/get?s=${urlEncode(q)}&type=1&limit=5"
+    val headers = mapOf("Referer" to "https://music.163.com/")
+    val searchBody = httpGet(searchUrl, BROWSER_USER_AGENT, timeoutMs = 3_400, headers = headers) ?: return null
+    val songId = OnlineLyricsJsonParsers.parseNetEaseSearchBestSongId(searchBody, durationMs) ?: return null
+    val lyricUrl = "https://music.163.com/api/song/lyric?id=$songId&lv=1&kv=1&tv=-1&yv=1"
+    val lyricBody = httpGet(lyricUrl, BROWSER_USER_AGENT, timeoutMs = 3_400, headers = headers) ?: return null
+    return OnlineLyricsJsonParsers.parseNetEaseLyricPayload(lyricBody)
+  }
+
+  private fun fetchQqMusic(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
+    val q = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
+    val headers = mapOf("Referer" to "https://y.qq.com/")
+    val searchUrl = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=${urlEncode(q)}&format=json&n=5"
+    val searchBody = httpGet(searchUrl, BROWSER_USER_AGENT, timeoutMs = 3_400, headers = headers) ?: return null
+    val mid = OnlineLyricsJsonParsers.parseQqMusicSearchBestSongMid(searchBody) ?: return null
+    val lyricUrl =
+      "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${urlEncode(mid)}&format=json&nobase64=1"
+    val lyricBody = httpGet(lyricUrl, BROWSER_USER_AGENT, timeoutMs = 3_400, headers = headers) ?: return null
+    return OnlineLyricsJsonParsers.parseQqMusicLyricPayload(lyricBody)
+  }
+
+  private fun fetchKuGou(cleaned: CleanTrackQuery, durationMs: Long): ParsedOnlineLyrics? {
+    val keyword = listOf(cleaned.artist, cleaned.title).filter { it.isNotBlank() }.joinToString(" - ")
+    val durParam = if (durationMs > 0L) "&duration=$durationMs" else ""
+    val searchUrl = "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword=${urlEncode(keyword)}$durParam"
+    val searchBody = httpGet(searchUrl, BROWSER_USER_AGENT, timeoutMs = 3_400) ?: return null
+    val (id, accessKey) = OnlineLyricsJsonParsers.parseKuGouSearchCandidate(searchBody, durationMs) ?: return null
+    val dlUrl =
+      "https://lyrics.kugou.com/download?ver=1&client=pc&id=${urlEncode(id)}&accesskey=${urlEncode(accessKey)}&fmt=lrc&charset=utf8"
+    val dlBody = httpGet(dlUrl, BROWSER_USER_AGENT, timeoutMs = 3_400) ?: return null
+    return OnlineLyricsJsonParsers.parseKuGouDownloadPayload(dlBody)
+  }
+
+  private fun fetchUnison(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
+    val q = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
+    val textylUrl = "https://api.textyl.co/api/lyrics?q=${urlEncode(q)}"
+    httpGet(textylUrl, APP_USER_AGENT, timeoutMs = 3_200)?.let { body ->
+      OnlineLyricsJsonParsers.parseTextylLyricsPayload(body)?.let { return it }
+    }
+    return fetchLyricsOvh(cleaned)
+  }
+
+  private fun fetchLyricsOvh(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
+    if (cleaned.artist.isBlank() || cleaned.title.isBlank()) return null
+    val artistEnc = urlEncode(cleaned.artist).replace("+", "%20")
+    val titleEnc = urlEncode(cleaned.title).replace("+", "%20")
+    val url = "https://api.lyrics.ovh/v1/$artistEnc/$titleEnc"
+    val body = httpGet(url, APP_USER_AGENT, timeoutMs = 3_200) ?: return null
+    return OnlineLyricsJsonParsers.parseLyricsOvhPayload(body)
+  }
+
+  private fun fetchGenius(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
+    val q = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
+    val searchUrl = "https://genius.com/api/search/song?per_page=5&q=${urlEncode(q)}"
+    val searchBody = httpGet(searchUrl, BROWSER_USER_AGENT, timeoutMs = 3_500) ?: return null
+    val songUrl = OnlineLyricsJsonParsers.parseGeniusSearchUrl(searchBody, cleaned.title, cleaned.artist) ?: return null
+    val html = httpGet(songUrl, BROWSER_USER_AGENT, timeoutMs = 2_600, accept = "text/html,application/xhtml+xml")
+      ?: return null
+    return OnlineLyricsJsonParsers.extractGeniusLyricsFromHtml(html)
   }
 
   private fun httpGet(
     url: String,
     userAgent: String,
-    timeoutMs: Int = 4_500
+    timeoutMs: Int = 2_400,
+    accept: String = "application/json, text/plain, */*",
+    headers: Map<String, String> = emptyMap()
   ): String? {
     var conn: HttpURLConnection? = null
     return try {
       conn = (URL(url).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
         connectTimeout = timeoutMs
-        readTimeout = timeoutMs + 500
+        readTimeout = timeoutMs + 600
         instanceFollowRedirects = true
-        setRequestProperty("Accept", "application/json, text/plain, */*")
+        setRequestProperty("Accept", accept)
         setRequestProperty("User-Agent", userAgent)
+        for ((k, v) in headers) {
+          setRequestProperty(k, v)
+        }
       }
       if (conn.responseCode !in 200..299) return null
       BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
@@ -302,10 +638,10 @@ class OnlineLyricsRepository private constructor(context: Context) {
     return synchronized(diskLock) {
       runCatching {
         val obj = JSONObject(file.readText(Charsets.UTF_8))
+        val schemaVersion = obj.optInt("schemaVersion", 1)
         val activeName = obj.optString("activeProvider").takeIf { it.isNotBlank() }
         val activeProvider = activeName?.let { name -> LyricsProvider.entries.find { it.name == name } }
         val manualOverride = obj.optBoolean("manualOverride", false)
-        val schemaVersion = obj.optInt("schemaVersion", 1)
         val entriesObj = obj.optJSONObject("entries") ?: JSONObject()
         val entries = LinkedHashMap<LyricsProvider, ProviderLyricsEntry>()
         for (p in LyricsProvider.entries) {
@@ -314,6 +650,9 @@ class OnlineLyricsRepository private constructor(context: Context) {
           val stateName = e.optString("state")
           val state = ProviderFetchState.entries.find { it.name == stateName } ?: continue
           if (state == ProviderFetchState.FETCHING) continue
+          if (schemaVersion < CACHE_SCHEMA_VERSION && p != LyricsProvider.LRCLIB && state == ProviderFetchState.NOT_FOUND) {
+            continue
+          }
           val rawLrc = e.optString("rawLrc")
           val parsed = if (state == ProviderFetchState.FOUND && rawLrc.isNotBlank()) {
             ParsedOnlineLyrics(
@@ -325,8 +664,8 @@ class OnlineLyricsRepository private constructor(context: Context) {
           entries[p] = ProviderLyricsEntry(p, state, parsed)
         }
         val effectiveActive = activeProvider?.takeIf { p ->
-          p == LyricsProvider.LRCLIB && entries[p]?.state == ProviderFetchState.FOUND && entries[p]?.lyrics != null
-        }
+          entries[p]?.state == ProviderFetchState.FOUND && entries[p]?.lyrics != null
+        } ?: LyricsQualityRanker.pickBestProvider(entries)
         TrackOnlineLyricsState(
           trackSignature = trackSignature,
           activeProvider = effectiveActive,
@@ -359,7 +698,7 @@ class OnlineLyricsRepository private constructor(context: Context) {
           )
         }
         val root = JSONObject().apply {
-          put("schemaVersion", 2)
+          put("schemaVersion", CACHE_SCHEMA_VERSION)
           state.activeProvider?.let { put("activeProvider", it.name) }
           put("manualOverride", state.manualOverride)
           put("entries", entriesObj)

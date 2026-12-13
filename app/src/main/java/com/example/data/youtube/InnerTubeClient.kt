@@ -362,7 +362,8 @@ object InnerTubeClient {
           quality = quality,
           verifyPlayback = true,
           fallbackTitle = fallbackTitle,
-          fallbackArtist = fallbackArtist
+          fallbackArtist = fallbackArtist,
+          allowWebViewFallback = false
         )
       }
     }
@@ -778,7 +779,8 @@ object InnerTubeClient {
     excludedUrls: Set<String> = emptySet(),
     verifyPlayback: Boolean = true,
     fallbackTitle: String = "",
-    fallbackArtist: String = ""
+    fallbackArtist: String = "",
+    allowWebViewFallback: Boolean = true
   ): YouTubeResolvedAudioStream? {
     val cacheKey = "${videoId}_${quality.name}"
     val effectiveExcludedUrls = excludedUrls + getActiveFailedUrls(videoId)
@@ -845,7 +847,8 @@ object InnerTubeClient {
           excludedUrls = emptySet(),
           verifyPlayback = verifyPlayback,
           fallbackTitle = fallbackTitle,
-          fallbackArtist = fallbackArtist
+          fallbackArtist = fallbackArtist,
+          allowWebViewFallback = allowWebViewFallback
         )
         ownFuture.complete(result)
         result
@@ -864,7 +867,8 @@ object InnerTubeClient {
       excludedUrls = effectiveExcludedUrls,
       verifyPlayback = verifyPlayback,
       fallbackTitle = fallbackTitle,
-      fallbackArtist = fallbackArtist
+      fallbackArtist = fallbackArtist,
+      allowWebViewFallback = allowWebViewFallback
     )
   }
 
@@ -1030,7 +1034,8 @@ object InnerTubeClient {
     excludedUrls: Set<String>,
     verifyPlayback: Boolean,
     fallbackTitle: String,
-    fallbackArtist: String
+    fallbackArtist: String,
+    allowWebViewFallback: Boolean = true
   ): YouTubeResolvedAudioStream? {
     warmUpConfigAsync()
     val rankedProfiles = orderedPlayerProfiles()
@@ -1120,31 +1125,13 @@ object InnerTubeClient {
       tier1Winner.get()?.let { return saveWin(it) }
     }
 
-    // Tier 2: Parallel resilient fallback race (remaining/all profiles + mirrors + WebView + alternate song sources)
+    // Tier 2: Parallel resilient fallback race (remaining/all profiles + mirrors + alternate song sources)
     val hint = YouTubeStreamCache.getTrackHint(videoId)
     val effectiveTitle = fallbackTitle.ifBlank { hint?.title.orEmpty() }
     val effectiveArtist = fallbackArtist.ifBlank { hint?.artist.orEmpty() }
     val remainingProfiles = if (skipTier1FastProfiles) rankedProfiles else rankedProfiles.drop(3)
 
     val tier2Tasks = ArrayList<() -> YouTubeResolvedAudioStream?>()
-    appContext?.let { ctx ->
-      tier2Tasks.add {
-        val (wvStream, wvBotCheck) = YouTubeWebViewExtractor.extractStreamBlocking(
-          context = ctx,
-          videoId = videoId,
-          quality = quality,
-          excludedUrls = excludedUrls
-        )
-        if (wvStream != null && wvStream.url !in excludedUrls && probeStreamUrl(wvStream).first) {
-          wvStream.copy(sourceProfileKey = "WEBVIEW")
-        } else {
-          if (wvBotCheck && !isSignedIn()) {
-            failureRef.set("Sign-in / bot check (LOGIN_REQUIRED)")
-          }
-          null
-        }
-      }
-    }
     if (effectiveTitle.isNotBlank()) {
       tier2Tasks.add {
         OnlineMusicFallbackResolver.resolveOpenSongFallback(
@@ -1212,6 +1199,24 @@ object InnerTubeClient {
     }
 
     tier2Winner.get()?.let { return saveWin(it) }
+
+    // Tier 3: Last-resort single-flight headless WebView fallback (never run for background prewarming)
+    if (allowWebViewFallback) {
+      val ctx = appContext
+      if (ctx != null) {
+        val (wvStream, wvBotCheck) = YouTubeWebViewExtractor.extractStreamBlocking(
+          context = ctx,
+          videoId = videoId,
+          quality = quality,
+          excludedUrls = excludedUrls
+        )
+        if (wvStream != null && wvStream.url !in excludedUrls && probeStreamUrl(wvStream).first) {
+          return saveWin(wvStream.copy(sourceProfileKey = "WEBVIEW"))
+        } else if (wvBotCheck && !isSignedIn()) {
+          failureRef.set("Sign-in / bot check (LOGIN_REQUIRED)")
+        }
+      }
+    }
 
     lastFailureByVideoId[videoId] = failureRef.get() ?: "Unable to resolve playable audio stream"
     return null

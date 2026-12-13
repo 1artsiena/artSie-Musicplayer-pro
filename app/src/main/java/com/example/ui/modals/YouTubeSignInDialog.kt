@@ -71,6 +71,7 @@ fun YouTubeSignInDialog(
   var isLoading by remember { mutableStateOf(true) }
   var deliveredAuth by remember { mutableStateOf(false) }
   var renderCrashed by remember { mutableStateOf(false) }
+  var useSoftwareLayer by remember { mutableStateOf(false) }
   var webViewReloadToken by remember { mutableIntStateOf(0) }
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
@@ -113,12 +114,13 @@ fun YouTubeSignInDialog(
       cookie.contains("__Secure-1PAPISID=")
   }
 
-  fun destroySignInWebView(wv: WebView?) {
+  fun destroySignInWebView(wv: WebView?, rendererAlreadyGone: Boolean = false) {
     if (wv == null) return
     runCatching {
-      wv.stopLoading()
-      wv.onPause()
-      wv.loadUrl("about:blank")
+      if (!rendererAlreadyGone) {
+        wv.stopLoading()
+        wv.onPause()
+      }
       (wv.parent as? ViewGroup)?.removeView(wv)
       wv.removeAllViews()
       wv.destroy()
@@ -279,6 +281,9 @@ fun YouTubeSignInDialog(
                       ViewGroup.LayoutParams.MATCH_PARENT,
                       ViewGroup.LayoutParams.MATCH_PARENT
                     )
+                    if (useSoftwareLayer) {
+                      setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
+                    }
                     runCatching { resumeTimers() }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                       setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -317,10 +322,11 @@ fun YouTubeSignInDialog(
                       ): Boolean {
                         isLoading = false
                         renderCrashed = true
+                        useSoftwareLayer = true
                         if (webViewRef === view) {
                           webViewRef = null
                         }
-                        destroySignInWebView(view)
+                        destroySignInWebView(view, rendererAlreadyGone = true)
                         return true
                       }
                     }
