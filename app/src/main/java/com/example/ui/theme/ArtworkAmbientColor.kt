@@ -28,15 +28,37 @@ import kotlin.math.roundToInt
 data class ArtworkAmbientPaletteArgb(
   val primaryArgb: Int,
   val secondaryArgb: Int,
-  val deepBaseArgb: Int
+  val deepBaseArgb: Int,
+  val onAmbientPrimaryArgb: Int = 0xFFEDE7E7.toInt(),
+  val onAmbientSecondaryArgb: Int = 0xFFB09E9E.toInt()
 )
 
 @Immutable
 data class ArtworkAmbientPalette(
   val primary: Color,
   val secondary: Color,
-  val deepBase: Color
+  val deepBase: Color,
+  val onAmbientPrimary: Color = Color(0xFFEDE7E7),
+  val onAmbientSecondary: Color = Color(0xFFB09E9E)
 )
+
+fun computeOnAmbientTextColorsArgb(seedArgb: Int): Pair<Int, Int> {
+  val hsl = rgbToHsl(seedArgb)
+  val chromatic = hsl[1] >= 0.08f
+  val primarySat = if (chromatic) (hsl[1] * 0.52f).coerceIn(0.22f, 0.48f) else 0.04f
+  val secondarySat = if (chromatic) (hsl[1] * 0.36f).coerceIn(0.14f, 0.34f) else 0.04f
+  val onPrimary = hslToArgb(
+    hueDeg = hsl[0],
+    saturation = primarySat,
+    lightness = if (chromatic) 0.85f else 0.91f
+  )
+  val onSecondary = hslToArgb(
+    hueDeg = hsl[0],
+    saturation = secondarySat,
+    lightness = 0.62f
+  )
+  return onPrimary to onSecondary
+}
 
 private fun rgbToHsl(argb: Int): FloatArray {
   val r = ((argb ushr 16) and 0xFF) / 255f
@@ -173,10 +195,13 @@ fun computeArtworkAmbientPaletteArgb(
   if (argbPixels.isEmpty()) {
     val pHsl = rgbToHsl(fallbackPrimaryArgb)
     val sHsl = rgbToHsl(fallbackSecondaryArgb)
+    val (onPrimary, onSecondary) = computeOnAmbientTextColorsArgb(fallbackPrimaryArgb)
     return ArtworkAmbientPaletteArgb(
       primaryArgb = hslToArgb(pHsl[0], pHsl[1].coerceIn(0.46f, 0.80f), pHsl[2].coerceIn(0.40f, 0.56f)),
       secondaryArgb = hslToArgb(sHsl[0], sHsl[1].coerceIn(0.42f, 0.78f), sHsl[2].coerceIn(0.36f, 0.52f)),
-      deepBaseArgb = buildDeepBase(fallbackPrimaryArgb)
+      deepBaseArgb = buildDeepBase(fallbackPrimaryArgb),
+      onAmbientPrimaryArgb = onPrimary,
+      onAmbientSecondaryArgb = onSecondary
     )
   }
 
@@ -237,10 +262,13 @@ fun computeArtworkAmbientPaletteArgb(
   if (bestBucket < 0 || bestWeight <= 0.05f) {
     val pHsl = rgbToHsl(fallbackPrimaryArgb)
     val sHsl = rgbToHsl(fallbackSecondaryArgb)
+    val (onPrimary, onSecondary) = computeOnAmbientTextColorsArgb(fallbackPrimaryArgb)
     return ArtworkAmbientPaletteArgb(
       primaryArgb = hslToArgb(pHsl[0], pHsl[1].coerceIn(0.46f, 0.80f), pHsl[2].coerceIn(0.40f, 0.56f)),
       secondaryArgb = hslToArgb(sHsl[0], sHsl[1].coerceIn(0.42f, 0.78f), sHsl[2].coerceIn(0.36f, 0.52f)),
-      deepBaseArgb = buildDeepBase(fallbackPrimaryArgb)
+      deepBaseArgb = buildDeepBase(fallbackPrimaryArgb),
+      onAmbientPrimaryArgb = onPrimary,
+      onAmbientSecondaryArgb = onSecondary
     )
   }
 
@@ -292,10 +320,13 @@ fun computeArtworkAmbientPaletteArgb(
     )
   }
 
+  val (onPrimary, onSecondary) = computeOnAmbientTextColorsArgb(rawPrimary)
   return ArtworkAmbientPaletteArgb(
     primaryArgb = tunedPrimary,
     secondaryArgb = tunedSecondary,
-    deepBaseArgb = buildDeepBase(rawPrimary)
+    deepBaseArgb = buildDeepBase(rawPrimary),
+    onAmbientPrimaryArgb = onPrimary,
+    onAmbientSecondaryArgb = onSecondary
   )
 }
 
@@ -426,6 +457,10 @@ fun rememberNowPlayingAmbientPalette(
     val hsl = rgbToHsl(fallbackPrimaryArgb)
     Color(hslToArgb(hsl[0], hsl[1].coerceIn(0.28f, 0.54f), 0.10f))
   }
+  val (defaultOnPrimary, defaultOnSecondary) = remember(fallbackPrimaryArgb) {
+    val (p, s) = computeOnAmbientTextColorsArgb(fallbackPrimaryArgb)
+    Color(p) to Color(s)
+  }
   val cleanKey = remember(artworkPath) {
     artworkPath?.trim()?.takeIf { it.isNotEmpty() }
   }
@@ -487,6 +522,12 @@ fun rememberNowPlayingAmbientPalette(
   val targetDeepBase = remember(extractedPalette, defaultDeepBase) {
     extractedPalette?.let { Color(it.deepBaseArgb) } ?: defaultDeepBase
   }
+  val targetOnPrimary = remember(extractedPalette, defaultOnPrimary) {
+    extractedPalette?.let { Color(it.onAmbientPrimaryArgb) } ?: defaultOnPrimary
+  }
+  val targetOnSecondary = remember(extractedPalette, defaultOnSecondary) {
+    extractedPalette?.let { Color(it.onAmbientSecondaryArgb) } ?: defaultOnSecondary
+  }
 
   val animPrimary by animateColorAsState(
     targetValue = targetPrimary,
@@ -503,12 +544,24 @@ fun rememberNowPlayingAmbientPalette(
     animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing),
     label = "nowPlayingAmbientDeepBase"
   )
+  val animOnPrimary by animateColorAsState(
+    targetValue = targetOnPrimary,
+    animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing),
+    label = "nowPlayingAmbientOnPrimary"
+  )
+  val animOnSecondary by animateColorAsState(
+    targetValue = targetOnSecondary,
+    animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing),
+    label = "nowPlayingAmbientOnSecondary"
+  )
 
-  return remember(animPrimary, animSecondary, animDeepBase) {
+  return remember(animPrimary, animSecondary, animDeepBase, animOnPrimary, animOnSecondary) {
     ArtworkAmbientPalette(
       primary = animPrimary,
       secondary = animSecondary,
-      deepBase = animDeepBase
+      deepBase = animDeepBase,
+      onAmbientPrimary = animOnPrimary,
+      onAmbientSecondary = animOnSecondary
     )
   }
 }

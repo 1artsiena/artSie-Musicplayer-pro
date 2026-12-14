@@ -57,7 +57,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import com.example.ui.icons.AppIcons
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
@@ -136,6 +135,7 @@ import com.example.ui.components.isTvDevice
 import com.example.ui.components.rememberSharedArtworkTransitionState
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.modals.ConfirmTrackActionDialog
+import com.example.ui.modals.CoverArtSearchDialog
 import com.example.ui.modals.DonationDialog
 import com.example.ui.modals.EditTrackDialog
 import com.example.ui.modals.LyricsEditorDialog
@@ -300,8 +300,7 @@ fun MainShellScreen(
     val containerMaxWidth = maxWidth
     val containerMaxHeight = maxHeight
     val isTv = remember(context) { isTvDevice(context) }
-    val isWideTablet = maxWidth >= 840.dp || isTv
-    val isLandscape = maxWidth > maxHeight || isWideTablet
+    val isLandscape = maxWidth > maxHeight
     val showBackdrop = (bgImageModel != null || bgVideoFile != null) && (!isLandscape || themeConfig.showBgInLandscape)
 
     val sharedArtworkTransition = rememberSharedArtworkTransitionState()
@@ -360,24 +359,33 @@ fun MainShellScreen(
         if (activeVideoFile != null) {
           BackgroundVideoPlayer(
             videoFile = activeVideoFile,
-            isPlayingAllowed = isWideTablet || !isCompactSheetCovering,
+            isPlayingAllowed = !isCompactSheetCovering,
             blurDp = themeConfig.bgBlurDp,
             modifier = Modifier.fillMaxSize()
           )
         }
       }
       val dimOverlayModifier = when {
+        palette.isDark && themeConfig.bgDimAlpha <= 0.01f -> Modifier.background(
+          androidx.compose.ui.graphics.Brush.verticalGradient(
+            colorStops = arrayOf(
+              0.0f to Color.Black.copy(alpha = 0.50f),
+              0.48f to Color.Black.copy(alpha = 0.36f),
+              1.0f to Color.Black.copy(alpha = 0.54f)
+            )
+          )
+        )
         palette.isDark -> Modifier.background(Color.Black.copy(alpha = themeConfig.bgDimAlpha.coerceIn(0f, 0.85f)))
         themeConfig.bgDimAlpha <= 0.01f -> Modifier.background(
           androidx.compose.ui.graphics.Brush.verticalGradient(
             colorStops = arrayOf(
-              0.0f to Color.White.copy(alpha = 0.56f),
-              0.32f to Color.White.copy(alpha = 0.14f),
-              1.0f to Color.Transparent
+              0.0f to Color.White.copy(alpha = 0.78f),
+              0.48f to Color.White.copy(alpha = 0.68f),
+              1.0f to Color.White.copy(alpha = 0.76f)
             )
           )
         )
-        else -> Modifier.background(Color.White.copy(alpha = (0.30f + themeConfig.bgDimAlpha * 0.62f).coerceIn(0.24f, 0.88f)))
+        else -> Modifier.background(Color.White.copy(alpha = (0.42f + themeConfig.bgDimAlpha * 0.52f).coerceIn(0.42f, 0.90f)))
       }
       Box(
         modifier = Modifier
@@ -437,129 +445,7 @@ fun MainShellScreen(
       val tvHPadding = if (isTv) 24.dp else 0.dp
       val tvVPadding = if (isTv) 16.dp else 0.dp
 
-      if (isWideTablet) {
-        // Adaptive Split-Pane Layout for Tablets / Landscape / Android TV
-        Row(
-          modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = tvHPadding, vertical = tvVPadding)
-        ) {
-          if (!uiState.isLibraryPaneHidden) {
-            Column(
-              modifier = Modifier
-                .weight(0.44f)
-                .fillMaxHeight()
-                .padding(
-                  start = (cutoutStartDp + navStartDp + 16.dp - landscapeLeftReduction).coerceAtLeast(4.dp),
-                  end = 8.dp,
-                  top = (statusTopDp - 13.dp).coerceAtLeast(2.dp),
-                  bottom = navBottomDp + 12.dp
-                ),
-              verticalArrangement = Arrangement.spacedBy(if (isLandscape) 7.dp else 10.dp)
-            ) {
-              AppHeaderSection(
-                songCount = tracks.size,
-                isImporting = uiState.isImporting,
-                importDone = uiState.importDone,
-                importTotal = uiState.importTotal,
-                importLabel = uiState.importLabel,
-                voiceState = voiceState,
-                isLandscape = isLandscape,
-                onMicTap = onMicTap,
-                onOpenDonation = { viewModel.setShowDonationModal(true) },
-                onOpenPolicy = { viewModel.setShowPolicyModal(true) }
-              )
-              if (uiState.syncPermissionDenied && tracks.isEmpty()) {
-                PermissionFallbackBanner(
-                  onLinkFolder = onPickFolderTree,
-                  onRetryPermission = onRequestAudioPermission
-                )
-              }
-              if (!uiState.isSplashVisible || uiState.isInitialDataReady) {
-                LibraryPagerContent(
-                  pagerState = pagerState,
-                  cornerRadiusDp = appSettings.cornerRadiusDp,
-                  isLandscape = isLandscape,
-                  isSplitPane = true,
-                  viewModel = viewModel,
-                  onPickAudioFiles = onPickAudioFiles,
-                  onLinkFolder = onPickFolderTree,
-                  onRequestAudioPermission = onRequestAudioPermission,
-                  onPickSoundFont = onPickSoundFont,
-                  onPickLyricsFont = onPickLyricsFont,
-                  onPickWallpaperImage = onPickWallpaperImage,
-                  onPickFallbackCoverImage = onPickFallbackCoverImage,
-                  onPickBgVideo = onPickBgVideo,
-                  modifier = Modifier.weight(1f)
-                )
-              } else {
-                Spacer(modifier = Modifier.weight(1f))
-              }
-              MainBottomTabBar(
-                activeTab = uiState.activeTab,
-                isLandscape = isLandscape,
-                applyNavigationBarsPadding = false,
-                onSelectTab = { viewModel.selectTab(it) }
-              )
-            }
-          }
-
-          Box(
-            modifier = Modifier
-              .weight(if (uiState.isLibraryPaneHidden) 1f else 0.56f)
-              .fillMaxHeight()
-          ) {
-            if (!uiState.isSplashVisible || uiState.isInitialDataReady) {
-              FullScreenPlayerSheetSection(
-                viewModel = viewModel,
-                track = currentTrack,
-                prevTrack = prevTrack,
-                nextTrack = nextTrack,
-                allTracks = tracks,
-                upNextTracks = upNextTracks,
-                lyrics = activeTrackLyrics,
-                isFavorite = currentTrack?.let { favorites.contains(it.signature) } == true,
-                favoriteCount = favorites.size,
-                activeTab = uiState.activePlayerTab,
-                isSplitPane = true,
-                isLandscape = isLandscape,
-                isBackdropVideoVisible = false,
-                sleepTimerRemainingSec = uiState.sleepTimerRemainingSec,
-                sleepTimerEndOfTrack = uiState.sleepTimerEndOfTrack,
-                themeConfig = themeConfig,
-                settings = appSettings,
-                voiceState = voiceState,
-                onMicTap = onMicTap,
-                onClose = { viewModel.toggleLibraryPaneHidden() },
-                onPickLrcFile = { onPickLrcFile(null) },
-                onPickAudioFiles = onPickAudioFiles
-              )
-            }
-
-            // Split-pane collapse/expand toggle pill
-            Surface(
-              shape = CircleShape,
-              color = Color.Black.copy(alpha = 0.45f),
-              border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-              modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 6.dp)
-                .clip(CircleShape)
-                .tvFocusHighlight(shape = CircleShape)
-                .clickable { viewModel.toggleLibraryPaneHidden() }
-                .testTag("toggle_library_pane_button")
-            ) {
-              Icon(
-                imageVector = if (uiState.isLibraryPaneHidden) AppIcons.ChevronRight else AppIcons.ChevronLeft,
-                contentDescription = if (uiState.isLibraryPaneHidden) "Show library" else "Hide library",
-                tint = Color.White,
-                modifier = Modifier.padding(4.dp).size(20.dp)
-              )
-            }
-          }
-        }
-      } else {
-        // Mobile Portrait / Compact Layout with finger-following Now Playing vinyl morph sheet
+        // Unified Layout across Portrait, Landscape & Tablets with finger-following Now Playing sheet
         val density = LocalDensity.current
         val fullWidthPx = with(density) { containerMaxWidth.toPx() }.coerceAtLeast(1f)
         val fullHeightPx = with(density) { containerMaxHeight.toPx() }.coerceAtLeast(1f)
@@ -631,7 +517,11 @@ fun MainShellScreen(
           }
         }
 
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = tvHPadding, vertical = tvVPadding)
+        ) {
           Column(
             modifier = Modifier
               .weight(1f)
@@ -646,7 +536,6 @@ fun MainShellScreen(
             verticalArrangement = Arrangement.spacedBy(if (isLandscape) 7.dp else 10.dp)
           ) {
             AppHeaderSection(
-              songCount = tracks.size,
               isImporting = uiState.isImporting,
               importDone = uiState.importDone,
               importTotal = uiState.importTotal,
@@ -828,7 +717,10 @@ fun MainShellScreen(
             if (useSharedVinylMorph && targetVinylBounds != null && p in 0.002f..0.992f) {
               val morphP = FastOutSlowInEasing.transform(p)
               val morphedRect = lerpRect(startArtBounds, targetVinylBounds, morphP)
-              val targetCornerPx = if (appSettings.nowPlayingLayout == NowPlayingLayout.CURVED_COVER) {
+              val targetCornerPx = if (
+                appSettings.nowPlayingLayout == NowPlayingLayout.CURVED_COVER ||
+                appSettings.nowPlayingLayout == NowPlayingLayout.DEFAULT
+              ) {
                 0f
               } else {
                 minOf(targetVinylBounds.width, targetVinylBounds.height) / 2f
@@ -876,14 +768,13 @@ fun MainShellScreen(
                   artworkPath = morphArtworkPath,
                   contentDescription = currentTrack?.title ?: "Morphing album artwork",
                   showTextInEmblem = false,
-                  thumbnailSizeDp = 240.dp,
+                  highQuality = true,
                   modifier = Modifier.fillMaxSize()
                 )
               }
             }
           }
         }
-      }
     }
 
     val isVoiceBannerVisible = voiceState.mode == VoiceListeningMode.ONE_SHOT ||
@@ -1052,6 +943,19 @@ fun MainShellScreen(
       )
     }
 
+    uiState.coverSearchTrack?.let { searchTrack ->
+      val coverSearchState by viewModel.coverSearchState.collectAsStateWithLifecycle()
+      CoverArtSearchDialog(
+        track = searchTrack,
+        state = coverSearchState,
+        onQueryChange = { viewModel.updateCoverSearchQuery(it) },
+        onSelectFilter = { viewModel.setCoverSearchFilter(it) },
+        onSearch = { viewModel.executeCoverArtSearch() },
+        onSaveCandidate = { candidate -> viewModel.saveCoverArtFromYouTube(searchTrack, candidate) },
+        onDismiss = { viewModel.openCoverSearchModal(null) }
+      )
+    }
+
     uiState.lyricsEditorTrack?.let { lrcTrack ->
       LyricsEditorDialog(
         track = lrcTrack,
@@ -1164,7 +1068,6 @@ fun MainShellScreen(
 
 @Composable
 private fun AppHeaderSection(
-  songCount: Int,
   isImporting: Boolean,
   importDone: Int,
   importTotal: Int,
@@ -1219,42 +1122,29 @@ private fun AppHeaderSection(
 
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
       ) {
-        Surface(
-          shape = CircleShape,
-          color = if (isVoiceActive) palette.accent else palette.elevatedSurfaceTop,
-          border = BorderStroke(
-            width = if (isVoiceActive) 1.2.dp else 1.dp,
-            color = if (isVoiceActive) palette.accent else palette.glassBorder
-          ),
-          shadowElevation = if (isVoiceActive) 4.dp else if (palette.isDark) 0.dp else 2.dp,
+        Box(
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
+            .background(if (isVoiceActive) palette.accent else Color.Transparent)
             .tvFocusHighlight(shape = CircleShape)
             .clickable(onClick = onMicTap)
             .testTag("header_voice_mic_button")
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+          contentAlignment = Alignment.Center
         ) {
-          Box(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
-          ) {
-            Icon(
-              imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
-              contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
-              tint = if (isVoiceActive) palette.onAccent else palette.text,
-              modifier = Modifier.size(15.dp)
-            )
-          }
+          Icon(
+            imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
+            contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
+            tint = if (isVoiceActive) palette.onAccent else palette.text,
+            modifier = Modifier.size(17.dp)
+          )
         }
 
         val donationCd = stringResource(R.string.donation_button_cd)
-        Surface(
-          shape = CircleShape,
-          color = palette.elevatedSurfaceTop,
-          border = BorderStroke(1.dp, palette.glassBorder),
-          shadowElevation = if (palette.isDark || palette.isGlassActive) 0.dp else 2.dp,
+        Box(
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
@@ -1262,84 +1152,34 @@ private fun AppHeaderSection(
             .clickable(onClick = onOpenDonation)
             .semantics { contentDescription = donationCd }
             .testTag("header_donation_button")
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+          contentAlignment = Alignment.Center
         ) {
-          Box(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
-          ) {
-            Text(
-              text = "☕",
-              style = TextStyle(
-                fontSize = 13.sp,
-                lineHeight = 15.sp,
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-              )
+          Text(
+            text = "☕",
+            style = TextStyle(
+              fontSize = 14.sp,
+              lineHeight = 16.sp,
+              platformStyle = PlatformTextStyle(includeFontPadding = false)
             )
-          }
+          )
         }
 
-        Surface(
-          shape = CircleShape,
-          color = palette.elevatedSurfaceTop,
-          border = BorderStroke(1.dp, palette.glassBorder),
-          shadowElevation = if (palette.isDark || palette.isGlassActive) 0.dp else 2.dp,
+        Box(
           modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
             .tvFocusHighlight(shape = CircleShape)
             .clickable(onClick = onOpenPolicy)
             .testTag("header_policy_button")
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+          contentAlignment = Alignment.Center
         ) {
-          Box(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
-          ) {
-            Icon(
-              imageVector = AppIcons.Policy,
-              contentDescription = "Privacy Policy and Terms",
-              tint = palette.text,
-              modifier = Modifier.size(15.dp)
-            )
-          }
-        }
-      }
-    }
-
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically
-    ) {
-      // Status Pill
-      Surface(
-        shape = CircleShape,
-        color = palette.elevatedSurfaceTop,
-        border = BorderStroke(1.dp, palette.glassBorder),
-        shadowElevation = if (palette.isDark || palette.isGlassActive) 0.dp else 1.5.dp
-      ) {
-        Row(
-          modifier = Modifier.padding(
-            horizontal = if (isLandscape) 8.dp else 11.dp,
-            vertical = if (isLandscape) 2.5.dp else 6.dp
-          ),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 4.dp else 6.dp)
-        ) {
-          Box(
-            modifier = Modifier
-              .size(if (isLandscape) 5.5.dp else 7.dp)
-              .clip(CircleShape)
-              .background(palette.teal)
-          )
-          Text(
-            text = "$songCount song${if (songCount == 1) "" else "s"}",
-            style = TextStyle(
-              fontSize = if (isLandscape) 10.sp else 11.5.sp,
-              lineHeight = if (isLandscape) 11.sp else 14.sp,
-              fontWeight = FontWeight.SemiBold,
-              color = palette.muted,
-              platformStyle = PlatformTextStyle(includeFontPadding = false)
-            )
+          Icon(
+            imageVector = AppIcons.Policy,
+            contentDescription = "Privacy Policy and Terms",
+            tint = palette.text,
+            modifier = Modifier.size(17.dp)
           )
         }
       }
@@ -1369,41 +1209,34 @@ private fun PermissionFallbackBanner(
   onRetryPermission: () -> Unit
 ) {
   val palette = LocalPlayerPalette.current
-  Surface(
-    shape = RoundedCornerShape(14.dp),
-    color = palette.glassCardSurface,
-    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.4f)),
-    modifier = Modifier.fillMaxWidth()
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 6.dp, vertical = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp)
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 11.dp, vertical = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Text(
+      text = "Device scan access wasn't granted. Link a music folder or retry.",
+      fontSize = 11.sp,
+      color = palette.text,
+      lineHeight = 14.sp,
+      modifier = Modifier.weight(1f)
+    )
+    PillButton(
+      onClick = onLinkFolder,
+      primary = true,
+      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+      modifier = Modifier.testTag("fallback_link_folder_button")
     ) {
-      Text(
-        text = "Device scan access wasn't granted. Link a music folder or retry.",
-        fontSize = 11.sp,
-        color = palette.text,
-        lineHeight = 14.sp,
-        modifier = Modifier.weight(1f)
-      )
-      PillButton(
-        onClick = onLinkFolder,
-        primary = true,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-        modifier = Modifier.testTag("fallback_link_folder_button")
-      ) {
-        Text("Link Folder", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-      }
-      PillButton(
-        onClick = onRetryPermission,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-        modifier = Modifier.testTag("fallback_retry_permission_button")
-      ) {
-        Text("Retry", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-      }
+      Text("Link Folder", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+    }
+    PillButton(
+      onClick = onRetryPermission,
+      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+      modifier = Modifier.testTag("fallback_retry_permission_button")
+    ) {
+      Text("Retry", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
     }
   }
 }
@@ -1416,20 +1249,13 @@ private fun MainBottomTabBar(
   onSelectTab: (MainTab) -> Unit
 ) {
   val palette = LocalPlayerPalette.current
-  val barBrush = remember(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom) {
-    androidx.compose.ui.graphics.Brush.verticalGradient(
-      listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom)
-    )
-  }
 
   Column(
     modifier = Modifier
       .fillMaxWidth()
-      .background(barBrush)
       .then(if (applyNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
       .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
   ) {
-    HorizontalDivider(color = palette.glassBorder.copy(alpha = 0.65f), thickness = 0.8.dp)
     Row(
       modifier = Modifier
         .fillMaxWidth()
@@ -1690,6 +1516,7 @@ private fun FullScreenPlayerSheetSection(
     onCycleRepeat = { viewModel.cycleRepeat() },
     onToggleFavorite = { track?.let { viewModel.toggleFavorite(it) } },
     onEditTrack = { track?.let { viewModel.openEditTrackModal(it) } },
+    onSearchCoverArt = { track?.let { viewModel.openCoverSearchModal(it) } },
     onEditLyrics = { track?.let { viewModel.openLyricsEditor(it) } },
     onImportLrc = onPickLrcFile,
     onAddToPlaylist = { track?.let { viewModel.openPlaylistPicker(it) } },
@@ -1715,13 +1542,16 @@ private fun FullScreenPlayerSheetSection(
     onOpenLyricsProvider = { viewModel.setShowLyricsProviderModal(true) },
     onSwitchNowPlayingLayout = {
       viewModel.updateSettings { current ->
-        val nextLayout = if (current.nowPlayingLayout == NowPlayingLayout.CURVED_COVER) {
-          NowPlayingLayout.VINYL_TURNTABLE
-        } else {
-          NowPlayingLayout.CURVED_COVER
+        val nextLayout = when (current.nowPlayingLayout) {
+          NowPlayingLayout.DEFAULT -> NowPlayingLayout.VINYL_TURNTABLE
+          NowPlayingLayout.VINYL_TURNTABLE -> NowPlayingLayout.CURVED_COVER
+          NowPlayingLayout.CURVED_COVER -> NowPlayingLayout.DEFAULT
         }
         current.copy(nowPlayingLayout = nextLayout)
       }
+    },
+    onSelectNowPlayingLayout = { chosen ->
+      viewModel.updateSettings { current -> current.copy(nowPlayingLayout = chosen) }
     },
     lyricsOffsetMs = lyricsOffsetMs,
     onOpenAlbum = { track?.let { viewModel.openAlbumForTrack(it) } },
@@ -1772,16 +1602,14 @@ private fun LibraryPagerContent(
       .distinctUntilChanged()
   }.collectAsStateWithLifecycle(initialValue = null to false)
 
-  val cardShape = RoundedCornerShape(cornerRadiusDp.coerceAtLeast(14f).dp)
   val tabs = MainTab.entries
   val tabCount = tabs.size
 
   HorizontalPager(
     state = pagerState,
     beyondViewportPageCount = 1,
-    modifier = modifier
-      .fillMaxWidth()
-      .clip(cardShape)
+    userScrollEnabled = false,
+    modifier = modifier.fillMaxWidth()
   ) { pageIdx ->
     val tab = tabs[pageIdx.coerceIn(0, tabCount - 1)]
 

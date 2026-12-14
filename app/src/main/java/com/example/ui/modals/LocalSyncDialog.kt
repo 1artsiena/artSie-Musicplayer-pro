@@ -167,51 +167,52 @@ internal fun LazyListScope.localSyncSettingsItems(
       else -> "Device scan off"
     }
 
-    Surface(
-      shape = RoundedCornerShape((settings.cornerRadiusDp * 0.6f).coerceAtLeast(6f).dp),
-      color = palette.bg,
-      border = BorderStroke(1.dp, palette.border),
-      modifier = Modifier.fillMaxWidth()
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(vertical = 4.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-      Column(
-        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
       ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(
-              text = "$deviceScanStatus • ${linkedFolders.size} Folder${if (linkedFolders.size == 1) "" else "s"}",
-              fontSize = 12.5.sp,
-              fontWeight = FontWeight.Bold,
-              color = palette.text,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis
-            )
-            Text(lastSyncLabel, fontSize = 10.5.sp, color = palette.muted)
-          }
-          PillButton(
-            onClick = onSyncNow,
-            primary = true,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
-            modifier = Modifier.testTag("sync_now_button")
-          ) {
-            Text("Sync Now", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-          }
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+          Text(
+            text = "$deviceScanStatus • ${linkedFolders.size} Folder${if (linkedFolders.size == 1) "" else "s"}",
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          Text(lastSyncLabel, fontSize = 10.5.sp, color = palette.muted)
         }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        PillButton(
+          onClick = onSyncNow,
+          primary = true,
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+          modifier = Modifier.testTag("sync_now_button")
         ) {
-          StatTile("$trackCount", "In Library", palette.accent, Modifier.weight(1f))
-          StatTile("${linkedFolders.size}", "Folders", palette.teal, Modifier.weight(1f))
-          StatTile(settings.lastSyncDiff, "Last Diff", palette.text, Modifier.weight(1f))
+          Text("Sync Now", fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
       }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        StatTile("$trackCount", "In Library", palette.accent, Modifier.weight(1f))
+        StatTile("${linkedFolders.size}", "Folders", palette.teal, Modifier.weight(1f))
+        StatTile(settings.lastSyncDiff, "Last Diff", palette.text, Modifier.weight(1f))
+      }
+
+      HorizontalDivider(
+        color = palette.subtleBorder.copy(alpha = 0.35f),
+        thickness = 0.75.dp,
+        modifier = Modifier.padding(top = 4.dp)
+      )
     }
   }
 
@@ -267,33 +268,26 @@ internal fun LazyListScope.localSyncSettingsItems(
       }
 
       if (!hasAudioPermission) {
-        Surface(
-          shape = RoundedCornerShape(9.dp),
-          color = palette.accentSoft,
-          border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.35f)),
-          modifier = Modifier.fillMaxWidth()
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
         ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 9.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+          Text(
+            text = "Grant audio permission to scan device storage automatically",
+            fontSize = 10.5.sp,
+            color = palette.text,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+          )
+          PillButton(
+            onClick = onRequestAudioPermission,
+            primary = true,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("sync_grant_audio_permission_button")
           ) {
-            Text(
-              text = "Grant audio permission to scan device storage automatically",
-              fontSize = 10.5.sp,
-              color = palette.text,
-              modifier = Modifier.weight(1f).padding(end = 8.dp)
-            )
-            PillButton(
-              onClick = onRequestAudioPermission,
-              primary = true,
-              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-              modifier = Modifier.testTag("sync_grant_audio_permission_button")
-            ) {
-              Text("Grant", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-            }
+            Text("Grant", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
           }
         }
       }
@@ -326,69 +320,62 @@ internal fun LazyListScope.localSyncSettingsItems(
         )
       } else {
         linkedFolders.forEach { folder ->
-          Surface(
-            shape = RoundedCornerShape(9.dp),
-            color = palette.card,
-            border = BorderStroke(1.dp, palette.border),
-            modifier = Modifier.fillMaxWidth()
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-              Icon(
-                imageVector = AppIcons.Folder,
-                contentDescription = null,
-                tint = Color(0xFFF59E0B),
-                modifier = Modifier.size(17.dp)
+            Icon(
+              imageVector = AppIcons.Folder,
+              contentDescription = null,
+              tint = Color(0xFFF59E0B),
+              modifier = Modifier.size(17.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = folder.name,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
               )
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = folder.name,
-                  fontSize = 12.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = palette.text,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                  text = SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(folder.addedAt)),
-                  fontSize = 10.sp,
-                  color = palette.muted
-                )
-              }
+              Text(
+                text = SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(folder.addedAt)),
+                fontSize = 10.sp,
+                color = palette.muted
+              )
+            }
 
-              if (folder.hasPermission) {
-                Box(
-                  modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color(0xFF10B981).copy(alpha = 0.14f))
-                    .border(1.dp, Color(0xFF10B981).copy(alpha = 0.45f), CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                  Text("Active", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF059669))
-                }
-              } else {
-                PillButton(
-                  onClick = onReauthorizeFolder,
-                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
-                  modifier = Modifier.testTag("reauthorize_folder_${folder.id}")
-                ) {
-                  Text("Re-auth", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = palette.accent)
-                }
-              }
-
-              IconButton(
-                onClick = { onUnlinkFolder(folder.id) },
+            if (folder.hasPermission) {
+              Box(
                 modifier = Modifier
-                  .size(26.dp)
-                  .testTag("unlink_folder_${folder.id}")
+                  .clip(CircleShape)
+                  .background(Color(0xFF10B981).copy(alpha = 0.14f))
+                  .border(1.dp, Color(0xFF10B981).copy(alpha = 0.45f), CircleShape)
+                  .padding(horizontal = 8.dp, vertical = 2.dp)
               ) {
-                Icon(Icons.Rounded.Close, contentDescription = "Unlink folder", tint = DangerRed, modifier = Modifier.size(14.dp))
+                Text("Active", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF059669))
               }
+            } else {
+              PillButton(
+                onClick = onReauthorizeFolder,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+                modifier = Modifier.testTag("reauthorize_folder_${folder.id}")
+              ) {
+                Text("Re-auth", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = palette.accent)
+              }
+            }
+
+            IconButton(
+              onClick = { onUnlinkFolder(folder.id) },
+              modifier = Modifier
+                .size(26.dp)
+                .testTag("unlink_folder_${folder.id}")
+            ) {
+              Icon(Icons.Rounded.Close, contentDescription = "Unlink folder", tint = DangerRed, modifier = Modifier.size(14.dp))
             }
           }
         }
@@ -463,19 +450,12 @@ private fun StatTile(
   modifier: Modifier = Modifier
 ) {
   val palette = LocalPlayerPalette.current
-  Surface(
-    shape = RoundedCornerShape(9.dp),
-    color = palette.card,
-    border = BorderStroke(1.dp, palette.border),
-    modifier = modifier
+  Column(
+    modifier = modifier.padding(vertical = 4.dp, horizontal = 4.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(1.dp)
   ) {
-    Column(
-      modifier = Modifier.padding(vertical = 5.dp, horizontal = 4.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(1.dp)
-    ) {
-      Text(value, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = valueColor)
-      Text(label, fontSize = 9.5.sp, fontWeight = FontWeight.Medium, color = palette.muted)
-    }
+    Text(value, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = valueColor)
+    Text(label, fontSize = 9.5.sp, fontWeight = FontWeight.Medium, color = palette.muted)
   }
 }

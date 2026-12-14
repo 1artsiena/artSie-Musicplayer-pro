@@ -20,6 +20,9 @@ interface MusicDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertTrack(track: TrackEntity)
 
+  @Query("UPDATE tracks SET artworkPath = :artworkPath WHERE id = :trackId")
+  suspend fun updateTrackArtwork(trackId: String, artworkPath: String?)
+
   @Query("DELETE FROM tracks WHERE id = :trackId")
   suspend fun deleteTrackById(trackId: String)
 

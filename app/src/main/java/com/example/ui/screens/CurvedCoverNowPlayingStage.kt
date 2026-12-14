@@ -46,25 +46,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -86,29 +75,22 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.model.AppSettings
 import com.example.model.BitPerfectStatus
 import com.example.model.LyricLine
-import com.example.model.LyricsAnimStyle
 import com.example.model.NowPlayingLayout
 import com.example.model.PlaybackSource
 import com.example.model.PlayerSheetTab
@@ -116,23 +98,14 @@ import com.example.model.Track
 import com.example.player.PlaybackUiState
 import com.example.ui.components.CoverArtImage
 import com.example.ui.components.LocalSharedArtworkTransition
-import com.example.ui.components.buildNowPlayingKaraokeAnnotatedText
-import com.example.ui.components.interactiveTap
-import com.example.ui.icons.AppIcons
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
 import com.example.ui.theme.ArtworkAmbientPalette
-import com.example.ui.theme.FavoritePink
-import com.example.ui.theme.LocalPlayerPalette
-import com.example.ui.theme.resolveLyricsFontFamily
-import com.example.util.LyricsOffsetMath
+import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.viewmodel.ActiveLyricsSourceMeta
-import com.example.voice.VoiceListeningMode
 import com.example.voice.VoiceUiState
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.max
 import kotlin.math.roundToInt
 
 internal data class QuadraticBezierSpec(
@@ -319,6 +292,7 @@ internal fun CurvedCoverPortraitStage(
   onToggleFavorite: () -> Unit,
   onToggleShuffle: () -> Unit,
   onEditTrack: () -> Unit,
+  onSearchCoverArt: () -> Unit = {},
   onEditLyrics: () -> Unit,
   onOpenLyricsProvider: () -> Unit,
   onImportLrc: () -> Unit,
@@ -337,12 +311,11 @@ internal fun CurvedCoverPortraitStage(
   onRequestRemoveFromLibrary: () -> Unit = {},
   onRequestDeleteFromDevice: () -> Unit = {}
 ) {
-  val palette = LocalPlayerPalette.current
   val density = LocalDensity.current
   val sharedTransition = LocalSharedArtworkTransition.current
   val scope = rememberCoroutineScope()
-  val isVoiceActive = voiceState.mode == VoiceListeningMode.ONE_SHOT
   val audioOutputLabel = rememberAudioOutputDeviceLabel(bitPerfectStatus)
+  val audioSpecLine = rememberAudioSpecSummary(track = track, bitPerfectStatus = bitPerfectStatus)
 
   val durationMs = playbackState.durationMs.takeIf { it > 0L } ?: track?.durationMs ?: 0L
   val liveProgress = rememberSmoothPlaybackProgress(
@@ -359,6 +332,30 @@ internal fun CurvedCoverPortraitStage(
   val latestOnSwipePrev by rememberUpdatedState(onSwipePrev)
   val latestOnSeekTo by rememberUpdatedState(onSeekTo)
   val latestDurationMs by rememberUpdatedState(durationMs)
+
+  val primaryTint = ambientPalette.onAmbientPrimary
+  val secondaryTint = ambientPalette.onAmbientSecondary
+  val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "Playing from $it" }
+    ?: "Playing from Songs"
+
+  val activeLyricIndex by remember(lyrics, lyricsClockSecState) {
+    derivedStateOf { findActiveLyricIndex(lyrics, lyricsClockSecState.value) }
+  }
+  val posterHeadlineRaw = remember(lyrics, activeLyricIndex, track?.title, lyricsMeta.isAutoSearching) {
+    when {
+      lyrics.isNotEmpty() -> lyrics.getOrNull(activeLyricIndex)?.text?.trim().orEmpty()
+        .ifEmpty { track?.title ?: "No track selected" }
+      lyricsMeta.isAutoSearching -> "Searching lyrics…"
+      else -> track?.title ?: "No track selected"
+    }
+  }
+  val posterHeadlineAnnotated = remember(posterHeadlineRaw, compact) {
+    buildEditorialHeadlineAnnotated(
+      text = posterHeadlineRaw,
+      primarySizeSp = if (compact) 25f else 30f,
+      secondarySizeSp = if (compact) 17f else 20f
+    )
+  }
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val stageW = maxWidth
@@ -448,6 +445,7 @@ internal fun CurvedCoverPortraitStage(
           artworkPath = artPath,
           contentDescription = track?.title ?: "Album art",
           cacheOnly = deferUncachedRemoteArtwork,
+          highQuality = true,
           modifier = Modifier.fillMaxSize()
         )
       }
@@ -475,7 +473,9 @@ internal fun CurvedCoverPortraitStage(
       progress01 = displayedProgress,
       isScrubbing = isScrubbing,
       hitTolerancePx = hitTolerancePx,
-      accent = palette.accent,
+      accent = ambientPalette.primary,
+      activeStrokeColor = primaryTint,
+      trackStrokeColor = secondaryTint.copy(alpha = 0.36f),
       onScrubStart = { p ->
         isScrubbing = true
         scrubProgress = p
@@ -490,6 +490,35 @@ internal fun CurvedCoverPortraitStage(
       onScrubCancel = { isScrubbing = false }
     )
 
+    // Arc endpoint timestamps ("0:00" on left end, "5:10" on right end)
+    val arcStartPt = arcPoints.firstOrNull()
+    val arcEndPt = arcPoints.lastOrNull()
+    val currentTimeMs = (displayedProgress * durationMs).toLong()
+    if (arcStartPt != null && arcEndPt != null) {
+      val leftTimeY = (arcStartPt.y + with(density) { 5.dp.toPx() }).roundToInt()
+      val rightTimeY = (arcEndPt.y + with(density) { 5.dp.toPx() }).roundToInt()
+      Text(
+        text = formatSimpleDuration(currentTimeMs),
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.Medium,
+        color = secondaryTint,
+        modifier = Modifier
+          .align(Alignment.TopStart)
+          .offset { IntOffset(with(density) { 6.dp.roundToPx() }, leftTimeY) }
+          .graphicsLayer { alpha = metadataRevealProgress }
+      )
+      Text(
+        text = formatSimpleDuration(durationMs),
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.Medium,
+        color = secondaryTint,
+        modifier = Modifier
+          .align(Alignment.TopEnd)
+          .offset { IntOffset(-with(density) { 8.dp.roundToPx() }, rightTimeY) }
+          .graphicsLayer { alpha = metadataRevealProgress }
+      )
+    }
+
     // Floating time preview pill while dragging along the curved progress arc
     AnimatedVisibility(
       visible = isScrubbing && durationMs > 0L,
@@ -503,73 +532,51 @@ internal fun CurvedCoverPortraitStage(
       Surface(
         shape = CircleShape,
         color = Color.Black.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+        border = BorderStroke(1.dp, primaryTint.copy(alpha = 0.28f))
       ) {
         Text(
           text = "${formatSimpleDuration(previewMs)} / ${formatSimpleDuration(durationMs)}",
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
-          color = Color.White,
+          color = primaryTint,
           modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
         )
       }
     }
 
-    // 3. Top-center collapse pill handle & subtle top-left voice mic button
+    // 3. Top-center collapse pill handle only
     Box(
       modifier = Modifier
         .align(Alignment.TopCenter)
-        .fillMaxWidth()
         .statusBarsPadding()
-        .padding(top = 4.dp, start = sidePadDp, end = sidePadDp)
+        .padding(top = 4.dp)
         .graphicsLayer {
           alpha = topBarRevealProgress
           translationY = -(1f - topBarRevealProgress) * 16.dp.toPx()
         }
     ) {
-      IconButton(
-        onClick = onMicTap,
-        modifier = Modifier
-          .align(Alignment.CenterStart)
-          .minimumInteractiveComponentSize()
-          .size(32.dp)
-          .clip(CircleShape)
-          .background(if (isVoiceActive) palette.accent else Color.Black.copy(alpha = 0.22f))
-          .then(if (isVoiceActive) Modifier.border(1.5.dp, Color.White, CircleShape) else Modifier)
-          .testTag("fs_voice_mic_button")
-      ) {
-        Icon(
-          imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
-          contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
-          tint = Color.White.copy(alpha = if (isVoiceActive) 1f else 0.76f),
-          modifier = Modifier.size(16.dp)
-        )
-      }
-
       Box(
         modifier = Modifier
-          .align(Alignment.TopCenter)
           .minimumInteractiveComponentSize()
           .clip(CircleShape)
           .clickable(onClick = onClose)
           .semantics { contentDescription = "Minimize player" }
           .testTag("fs_collapse_button")
-          .padding(horizontal = 18.dp, vertical = 8.dp),
+          .padding(horizontal = 20.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
       ) {
         Box(
           modifier = Modifier
             .size(width = 36.dp, height = 3.5.dp)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.42f))
+            .background(primaryTint.copy(alpha = 0.45f))
         )
       }
     }
 
-    // 4. Lower Stage: Inline 5-Line Lyrics + Vertical 6 Action Circles + Metadata + Volume + Bottom 3-Icon Tabs
+    // 4. Lower Stage: Left Editorial Kinetic Lockup + Bottom Metadata, Right 6 Action Circles, Spec + Volume + 3-Icon Tabs
     val actionBtnSize = if (compact || stageH < 680.dp) 36.dp else 42.dp
     val actionGap = if (compact || stageH < 680.dp) 5.5.dp else 7.5.dp
-    val actionIconSize = (actionBtnSize * 0.50f).coerceIn(17.dp, 21.dp)
 
     Column(
       modifier = Modifier
@@ -577,12 +584,11 @@ internal fun CurvedCoverPortraitStage(
         .navigationBarsPadding()
         .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
         .padding(
-          top = heroLeftYDp + 12.dp,
+          top = heroLeftYDp + 24.dp,
           bottom = if (compact) 4.dp else 6.dp
         ),
       verticalArrangement = Arrangement.SpaceBetween
     ) {
-      // Middle Content Zone: Left (5-line lyrics on top -> Title/Artist/Playing from at bottom) + Right (6 vertical action circles)
       Box(
         modifier = Modifier
           .weight(1f)
@@ -590,35 +596,30 @@ internal fun CurvedCoverPortraitStage(
           .padding(horizontal = sidePadDp)
           .testTag("fs_player_controls_body")
       ) {
-        // Left Column: 5-line synchronized lyrics + bottom-anchored Track Metadata
+        // Left Column: Bold Editorial Headline / Lyric Lockup + Bottom-Anchored Track Metadata
         Column(
           modifier = Modifier
             .fillMaxHeight()
             .fillMaxWidth()
-            .padding(end = actionBtnSize + 12.dp)
+            .padding(end = actionBtnSize + 14.dp, bottom = 4.dp)
             .graphicsLayer {
               alpha = metadataRevealProgress
               translationY = (1f - metadataRevealProgress) * 20.dp.toPx()
             },
           verticalArrangement = Arrangement.SpaceBetween
         ) {
-          CurvedLayoutInlineLyricsBlock(
-            lyrics = lyrics,
-            curSecState = lyricsClockSecState,
-            lyricsMeta = lyricsMeta,
-            settings = settings,
-            maxVisibleLines = if (compact || stageH < 680.dp) 4 else 5,
-            fontSizeSp = if (compact || stageH < 680.dp) 13.5f else 14.5f,
-            accentColor = palette.accent,
-            tealColor = palette.teal,
-            onSeekToMs = { lineMs ->
-              onSeekTo(LyricsOffsetMath.computeLineSeekTargetMs(lineMs / 1000f, lyricsOffsetMs))
-            },
-            onOpenFullLyrics = { onSelectTab(PlayerSheetTab.LYRICS) },
+          Text(
+            text = posterHeadlineAnnotated,
+            color = primaryTint,
+            lineHeight = if (compact) 28.sp else 34.sp,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-              .weight(1f)
               .fillMaxWidth()
-              .padding(bottom = 8.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .clickable { onSelectTab(PlayerSheetTab.LYRICS) }
+              .padding(top = 6.dp, bottom = 4.dp)
+              .testTag("fs_now_playing_lyrics_ribbon")
           )
 
           Column(
@@ -627,9 +628,10 @@ internal fun CurvedCoverPortraitStage(
           ) {
             Text(
               text = track?.title ?: "No track selected",
-              fontSize = if (compact) 19.sp else 21.5.sp,
+              fontFamily = PlusJakartaFontFamily,
+              fontSize = if (compact) 17.5.sp else 19.5.sp,
               fontWeight = FontWeight.Bold,
-              color = Color.White,
+              color = primaryTint,
               maxLines = 1,
               modifier = Modifier.basicMarquee(
                 iterations = Int.MAX_VALUE,
@@ -640,9 +642,9 @@ internal fun CurvedCoverPortraitStage(
             )
             Text(
               text = track?.artist ?: "Load local audio files to begin",
-              fontSize = if (compact) 12.5.sp else 14.sp,
+              fontSize = if (compact) 12.sp else 13.5.sp,
               fontWeight = FontWeight.Normal,
-              color = Color.White.copy(alpha = 0.72f),
+              color = secondaryTint,
               maxLines = 1,
               modifier = Modifier.basicMarquee(
                 iterations = Int.MAX_VALUE,
@@ -651,194 +653,74 @@ internal fun CurvedCoverPortraitStage(
                 velocity = 36.dp
               )
             )
-            val albumSubtitle = track?.album?.takeIf { it.isNotBlank() }?.let { "Playing from $it" } ?: ""
-            if (albumSubtitle.isNotEmpty()) {
-              Text(
-                text = albumSubtitle,
-                fontSize = if (compact) 10.5.sp else 11.5.sp,
-                color = Color.White.copy(alpha = 0.56f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-              )
-            }
-            if (bitPerfectStatus.nowPlayingBadgeText.isNotEmpty()) {
-              Spacer(modifier = Modifier.height(2.dp))
-              BitPerfectNowPlayingBadge(
-                status = bitPerfectStatus,
-                compact = true,
-                onClick = onOpenAudioSettings
-              )
-            }
+            Text(
+              text = playingFromLabel,
+              fontSize = if (compact) 10.5.sp else 11.sp,
+              color = secondaryTint,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
           }
         }
 
-        // Right Edge Vertical Column of 6 Circular Action Buttons: [Shuffle] [...] [Favorite] [Prev] [Play/Pause] [Next]
-        val circleBg = Color.White.copy(alpha = 0.14f)
-        val circleBorder = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.08f))
-
-        Column(
+        // Right Edge Vertical Column of 6 Circular Ambient Action Buttons: [Layout] [...] [Heart] [<<] [Play/Pause] [>>]
+        RechordRightActionColumn(
+          track = track,
+          playbackState = playbackState,
+          isFavorite = isFavorite,
+          compact = compact,
+          buttonSize = actionBtnSize,
+          gap = actionGap,
+          currentLayout = NowPlayingLayout.CURVED_COVER,
+          ambientPalette = ambientPalette,
+          showMoreMenu = showMoreMenu,
+          onShowMoreMenuChange = onShowMoreMenuChange,
+          onOpenLayoutPicker = onSwitchLayout,
+          onToggleFavorite = onToggleFavorite,
+          onPrev = onPrev,
+          onTogglePlayPause = onTogglePlayPause,
+          onNext = onNext,
+          onEditTrack = onEditTrack,
+          onSearchCoverArt = onSearchCoverArt,
+          onEditLyrics = onEditLyrics,
+          onOpenLyricsProvider = onOpenLyricsProvider,
+          onImportLrc = onImportLrc,
+          onAddToPlaylist = onAddToPlaylist,
+          onOpenSleepTimer = onOpenSleepTimer,
+          onOpenSettings = onOpenSettings,
+          lyricsOffsetMs = lyricsOffsetMs,
+          onOpenAlbum = onOpenAlbum,
+          onOpenArtist = onOpenArtist,
+          onOpenSongInfo = onOpenSongInfo,
+          onOpenLyricsOffset = onOpenLyricsOffset,
+          onCopyLog = onCopyLog,
+          onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+          onRequestDeleteFromDevice = onRequestDeleteFromDevice,
           modifier = Modifier
             .align(Alignment.BottomEnd)
             .graphicsLayer {
               alpha = controlsRevealProgress
               translationY = (1f - controlsRevealProgress) * 28.dp.toPx()
-            },
-          verticalArrangement = Arrangement.spacedBy(actionGap),
-          horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-          CurvedCircleActionButton(
-            size = actionBtnSize,
-            containerColor = if (playbackState.shuffleEnabled) palette.accent.copy(alpha = 0.28f) else circleBg,
-            border = if (playbackState.shuffleEnabled) BorderStroke(1.dp, palette.accent.copy(alpha = 0.65f)) else circleBorder,
-            onClick = onToggleShuffle,
-            modifier = Modifier.testTag("fs_shuffle_button")
-          ) {
-            Icon(
-              imageVector = AppIcons.Shuffle,
-              contentDescription = "Shuffle",
-              tint = if (playbackState.shuffleEnabled) Color.White else Color.White.copy(alpha = 0.90f),
-              modifier = Modifier.size(actionIconSize)
-            )
-          }
-
-          FullScreenMoreMenuButton(
-            track = track,
-            compact = compact,
-            showMoreMenu = showMoreMenu,
-            onShowMoreMenuChange = onShowMoreMenuChange,
-            onEditTrack = onEditTrack,
-            onEditLyrics = onEditLyrics,
-            onOpenLyricsProvider = onOpenLyricsProvider,
-            onImportLrc = onImportLrc,
-            onAddToPlaylist = onAddToPlaylist,
-            onOpenSleepTimer = onOpenSleepTimer,
-            onOpenSettings = onOpenSettings,
-            lyricsOffsetMs = lyricsOffsetMs,
-            onOpenAlbum = onOpenAlbum,
-            onOpenArtist = onOpenArtist,
-            onOpenSongInfo = onOpenSongInfo,
-            onOpenLyricsOffset = onOpenLyricsOffset,
-            onCopyLog = onCopyLog,
-            onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
-            onRequestDeleteFromDevice = onRequestDeleteFromDevice,
-            currentLayout = settings.nowPlayingLayout,
-            onSwitchNowPlayingLayout = onSwitchLayout,
-            buttonSizeDp = actionBtnSize,
-            containerColor = circleBg,
-            border = circleBorder
-          )
-
-          CurvedCircleActionButton(
-            size = actionBtnSize,
-            containerColor = circleBg,
-            border = circleBorder,
-            onClick = onToggleFavorite,
-            modifier = Modifier.testTag("fs_favorite_button")
-          ) {
-            Icon(
-              imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-              contentDescription = if (isFavorite) "Unfavorite" else "Favorite",
-              tint = if (isFavorite) FavoritePink else Color.White,
-              modifier = Modifier.size(actionIconSize)
-            )
-          }
-
-          CurvedCircleActionButton(
-            size = actionBtnSize,
-            containerColor = circleBg,
-            border = circleBorder,
-            onClick = onPrev,
-            modifier = Modifier.testTag("fs_prev_button")
-          ) {
-            Icon(
-              imageVector = AppIcons.SkipPrevious,
-              contentDescription = "Previous",
-              tint = Color.White,
-              modifier = Modifier.size(actionIconSize)
-            )
-          }
-
-          CurvedPlayPauseCircleButton(
-            size = actionBtnSize,
-            iconSize = (actionIconSize * 1.12f).coerceAtMost(24.dp),
-            isPlaying = playbackState.isPlaying,
-            isBuffering = playbackState.isBuffering,
-            trackId = track?.id,
-            containerColor = circleBg,
-            border = circleBorder,
-            onClick = onTogglePlayPause
-          )
-
-          CurvedCircleActionButton(
-            size = actionBtnSize,
-            containerColor = circleBg,
-            border = circleBorder,
-            onClick = onNext,
-            modifier = Modifier.testTag("fs_next_button")
-          ) {
-            Icon(
-              imageVector = AppIcons.SkipNext,
-              contentDescription = "Next",
-              tint = Color.White,
-              modifier = Modifier.size(actionIconSize)
-            )
-          }
-        }
-      }
-
-      Spacer(modifier = Modifier.height(if (compact) 4.dp else 8.dp))
-
-      // Full-Width Inline Volume Slider
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = (sidePadDp - 4.dp).coerceAtLeast(8.dp))
-          .graphicsLayer {
-            alpha = controlsRevealProgress
-            translationY = (1f - controlsRevealProgress) * 26.dp.toPx()
-          }
-      ) {
-        InlineVolumeSliderRow(
-          volume = playbackState.volume,
-          isVolumeLocked = bitPerfectStatus.isBitPerfectActive && playbackState.activeSource == PlaybackSource.AUDIO,
-          onVolumeChange = onSetVolume,
-          onLockedVolumeAttempt = onLockedVolumeAttempt,
-          compact = compact,
-          accent = palette.accent,
-          teal = palette.teal
+            }
         )
       }
 
-      Spacer(modifier = Modifier.height(if (compact) 2.dp else 4.dp))
+      Spacer(modifier = Modifier.height(if (compact) 6.dp else 10.dp))
 
-      // Bottom 3-icon navigation row + active audio output label ("This phone", etc.)
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .graphicsLayer {
-            alpha = controlsRevealProgress
-            translationY = (1f - controlsRevealProgress) * 22.dp.toPx()
-          },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-      ) {
-        LandscapeBottomTabIconRow(
-          activeTab = PlayerSheetTab.NOW_PLAYING,
-          onSelectTab = onSelectTab,
-          modifier = Modifier.fillMaxWidth()
-        )
-        Text(
-          text = audioOutputLabel,
-          fontSize = 11.sp,
-          fontWeight = FontWeight.Medium,
-          color = Color.White.copy(alpha = 0.54f),
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier
-            .padding(bottom = 2.dp)
-            .testTag("fs_audio_output_label")
-        )
-      }
+      RechordPlayerFooter(
+        audioSpecLine = audioSpecLine,
+        audioOutputLabel = audioOutputLabel,
+        volume = playbackState.volume,
+        isVolumeLocked = bitPerfectStatus.isBitPerfectActive && playbackState.activeSource == PlaybackSource.AUDIO,
+        compact = compact,
+        sidePadDp = (sidePadDp - 4.dp).coerceAtLeast(8.dp),
+        ambientPalette = ambientPalette,
+        controlsRevealProgress = controlsRevealProgress,
+        activeTab = PlayerSheetTab.NOW_PLAYING,
+        onVolumeChange = onSetVolume,
+        onLockedVolumeAttempt = onLockedVolumeAttempt,
+        onSelectTab = onSelectTab
+      )
     }
   }
 }
@@ -853,7 +735,7 @@ internal fun CurvedCoverLandscapeStage(
   lyricsClockSecState: State<Float>,
   lyricsMeta: ActiveLyricsSourceMeta,
   bitPerfectStatus: BitPerfectStatus,
-  voiceState: VoiceUiState,
+  @Suppress("UNUSED_PARAMETER") voiceState: VoiceUiState,
   isFavorite: Boolean,
   compact: Boolean,
   sidePadDp: Dp,
@@ -869,7 +751,7 @@ internal fun CurvedCoverLandscapeStage(
   showMoreMenu: Boolean,
   onShowMoreMenuChange: (Boolean) -> Unit,
   onClose: () -> Unit,
-  onMicTap: () -> Unit,
+  @Suppress("UNUSED_PARAMETER") onMicTap: () -> Unit,
   onTogglePlayPause: () -> Unit,
   onPrev: () -> Unit,
   onSwipePrev: () -> Unit,
@@ -878,8 +760,9 @@ internal fun CurvedCoverLandscapeStage(
   onSetVolume: (Float) -> Unit,
   onLockedVolumeAttempt: () -> Unit,
   onToggleFavorite: () -> Unit,
-  onToggleShuffle: () -> Unit,
+  @Suppress("UNUSED_PARAMETER") onToggleShuffle: () -> Unit,
   onEditTrack: () -> Unit,
+  onSearchCoverArt: () -> Unit = {},
   onEditLyrics: () -> Unit,
   onOpenLyricsProvider: () -> Unit,
   onImportLrc: () -> Unit,
@@ -898,11 +781,34 @@ internal fun CurvedCoverLandscapeStage(
   onRequestRemoveFromLibrary: () -> Unit = {},
   onRequestDeleteFromDevice: () -> Unit = {}
 ) {
-  val palette = LocalPlayerPalette.current
   val density = LocalDensity.current
   val sharedTransition = LocalSharedArtworkTransition.current
   val scope = rememberCoroutineScope()
-  val isVoiceActive = voiceState.mode == VoiceListeningMode.ONE_SHOT
+  val audioSpecLine = rememberAudioSpecSummary(track = track, bitPerfectStatus = bitPerfectStatus)
+
+  val primaryTint = ambientPalette.onAmbientPrimary
+  val secondaryTint = ambientPalette.onAmbientSecondary
+  val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "Playing from $it" }
+    ?: "Playing from Songs"
+
+  val activeLyricIndex by remember(lyrics, lyricsClockSecState) {
+    derivedStateOf { findActiveLyricIndex(lyrics, lyricsClockSecState.value) }
+  }
+  val posterHeadlineRaw = remember(lyrics, activeLyricIndex, track?.title, lyricsMeta.isAutoSearching) {
+    when {
+      lyrics.isNotEmpty() -> lyrics.getOrNull(activeLyricIndex)?.text?.trim().orEmpty()
+        .ifEmpty { track?.title ?: "No track selected" }
+      lyricsMeta.isAutoSearching -> "Searching lyrics…"
+      else -> track?.title ?: "No track selected"
+    }
+  }
+  val posterHeadlineAnnotated = remember(posterHeadlineRaw, compact) {
+    buildEditorialHeadlineAnnotated(
+      text = posterHeadlineRaw,
+      primarySizeSp = if (compact) 25f else 28f,
+      secondarySizeSp = if (compact) 16.5f else 19f
+    )
+  }
 
   val durationMs = playbackState.durationMs.takeIf { it > 0L } ?: track?.durationMs ?: 0L
   val liveProgress = rememberSmoothPlaybackProgress(
@@ -942,7 +848,7 @@ internal fun CurvedCoverLandscapeStage(
     val hitTolerancePx = with(density) { 26.dp.toPx() }
     val heroShape = remember { landscapeCurvedHeroShape() }
 
-    val rightPaneStartPad = stageW * 0.488f
+    val rightPaneStartPad = stageW * 0.496f
     val rightPaneEndPad = sidePadDp + 6.dp
 
     // 1. Full-bleed Left Curved Album Art Hero
@@ -1008,6 +914,7 @@ internal fun CurvedCoverLandscapeStage(
           artworkPath = artPath,
           contentDescription = track?.title ?: "Album art",
           cacheOnly = deferUncachedRemoteArtwork,
+          highQuality = true,
           modifier = Modifier.fillMaxSize()
         )
       }
@@ -1020,7 +927,9 @@ internal fun CurvedCoverLandscapeStage(
       progress01 = displayedProgress,
       isScrubbing = isScrubbing,
       hitTolerancePx = hitTolerancePx,
-      accent = palette.accent,
+      accent = ambientPalette.primary,
+      activeStrokeColor = primaryTint,
+      trackStrokeColor = secondaryTint.copy(alpha = 0.36f),
       onScrubStart = { p ->
         isScrubbing = true
         scrubProgress = p
@@ -1034,6 +943,40 @@ internal fun CurvedCoverLandscapeStage(
       },
       onScrubCancel = { isScrubbing = false }
     )
+
+    // Arc endpoint timestamps ("5:10" at top of arc, "0:00" at bottom of arc)
+    val arcStartPt = arcPoints.firstOrNull()
+    val arcEndPt = arcPoints.lastOrNull()
+    val currentTimeMs = (displayedProgress * durationMs).toLong()
+    if (arcStartPt != null && arcEndPt != null) {
+      val topTimeX = (arcStartPt.x + with(density) { 8.dp.toPx() }).roundToInt()
+      val topTimeY = (arcStartPt.y - with(density) { 14.dp.toPx() }).roundToInt()
+        .coerceAtLeast(with(density) { 6.dp.roundToPx() })
+      val bottomTimeX = (arcEndPt.x + with(density) { 8.dp.toPx() }).roundToInt()
+      val bottomTimeY = (arcEndPt.y - with(density) { 2.dp.toPx() }).roundToInt()
+        .coerceAtMost((heightPx - with(density) { 18.dp.toPx() }).roundToInt().coerceAtLeast(0))
+
+      Text(
+        text = formatSimpleDuration(durationMs),
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Medium,
+        color = secondaryTint,
+        modifier = Modifier
+          .align(Alignment.TopStart)
+          .offset { IntOffset(topTimeX, topTimeY) }
+          .graphicsLayer { alpha = metadataRevealProgress }
+      )
+      Text(
+        text = formatSimpleDuration(currentTimeMs),
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Medium,
+        color = secondaryTint,
+        modifier = Modifier
+          .align(Alignment.TopStart)
+          .offset { IntOffset(bottomTimeX, bottomTimeY) }
+          .graphicsLayer { alpha = metadataRevealProgress }
+      )
+    }
 
     // Floating scrub timestamp pill during landscape arc drag
     AnimatedVisibility(
@@ -1049,19 +992,19 @@ internal fun CurvedCoverLandscapeStage(
       Surface(
         shape = CircleShape,
         color = Color.Black.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+        border = BorderStroke(1.dp, primaryTint.copy(alpha = 0.28f))
       ) {
         Text(
           text = "${formatSimpleDuration(previewMs)} / ${formatSimpleDuration(durationMs)}",
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
-          color = Color.White,
+          color = primaryTint,
           modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
         )
       }
     }
 
-    // 3. Right Pane: Collapse Pill, Metadata, Multi-line Lyrics, 6-Button Row, Volume Slider, 3-Icon Nav
+    // 3. Right Pane: Top Collapse Pill, Metadata + Editorial Headline, 6-Button Row, Spec + Volume + 3-Icon Nav
     Column(
       modifier = Modifier
         .fillMaxSize()
@@ -1073,20 +1016,16 @@ internal fun CurvedCoverLandscapeStage(
           end = rightPaneEndPad,
           top = if (compact) 4.dp else 8.dp,
           bottom = if (compact) 4.dp else 8.dp
-        )
-        .graphicsLayer {
-          alpha = controlsRevealProgress
-          translationY = (1f - controlsRevealProgress) * 18.dp.toPx()
-        },
+        ),
       verticalArrangement = Arrangement.SpaceBetween
     ) {
-      // Top-left collapse handle pill & subtle top-right voice mic button
-      Row(
+      // Subtle top-left collapse handle pill only
+      Box(
         modifier = Modifier
-          .fillMaxWidth()
-          .graphicsLayer { alpha = topBarRevealProgress },
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+          .graphicsLayer {
+            alpha = topBarRevealProgress
+            translationY = -(1f - topBarRevealProgress) * 14.dp.toPx()
+          }
       ) {
         Box(
           modifier = Modifier
@@ -1102,30 +1041,12 @@ internal fun CurvedCoverLandscapeStage(
             modifier = Modifier
               .size(width = 34.dp, height = 3.5.dp)
               .clip(CircleShape)
-              .background(Color.White.copy(alpha = 0.36f))
-          )
-        }
-
-        IconButton(
-          onClick = onMicTap,
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(30.dp)
-            .clip(CircleShape)
-            .background(if (isVoiceActive) palette.accent else Color.White.copy(alpha = 0.08f))
-            .then(if (isVoiceActive) Modifier.border(1.5.dp, Color.White, CircleShape) else Modifier)
-            .testTag("fs_voice_mic_button")
-        ) {
-          Icon(
-            imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
-            contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
-            tint = Color.White.copy(alpha = if (isVoiceActive) 1f else 0.70f),
-            modifier = Modifier.size(15.dp)
+              .background(primaryTint.copy(alpha = 0.42f))
           )
         }
       }
 
-      // Middle Section: Title / Artist / Playing from + Multi-line Lyrics
+      // Upper-middle Metadata & Bold Editorial Headline / Lyric Lockup
       Column(
         modifier = Modifier
           .weight(1f)
@@ -1135,7 +1056,7 @@ internal fun CurvedCoverLandscapeStage(
             translationY = (1f - metadataRevealProgress) * 16.dp.toPx()
           }
           .testTag("fs_player_controls_body"),
-        verticalArrangement = Arrangement.SpaceEvenly
+        verticalArrangement = Arrangement.Top
       ) {
         Column(
           modifier = Modifier.fillMaxWidth(),
@@ -1143,9 +1064,10 @@ internal fun CurvedCoverLandscapeStage(
         ) {
           Text(
             text = track?.title ?: "No track selected",
-            fontSize = if (compact) 19.sp else 22.sp,
+            fontFamily = PlusJakartaFontFamily,
+            fontSize = if (compact) 18.sp else 20.sp,
             fontWeight = FontWeight.Bold,
-            color = Color.White,
+            color = primaryTint,
             maxLines = 1,
             modifier = Modifier.basicMarquee(
               iterations = Int.MAX_VALUE,
@@ -1156,9 +1078,9 @@ internal fun CurvedCoverLandscapeStage(
           )
           Text(
             text = track?.artist ?: "Load local audio files to begin",
-            fontSize = if (compact) 12.5.sp else 13.5.sp,
+            fontSize = if (compact) 12.sp else 13.sp,
             fontWeight = FontWeight.Normal,
-            color = Color.White.copy(alpha = 0.72f),
+            color = secondaryTint,
             maxLines = 1,
             modifier = Modifier.basicMarquee(
               iterations = Int.MAX_VALUE,
@@ -1167,16 +1089,13 @@ internal fun CurvedCoverLandscapeStage(
               velocity = 36.dp
             )
           )
-          val albumSubtitle = track?.album?.takeIf { it.isNotBlank() }?.let { "Playing from $it" } ?: ""
-          if (albumSubtitle.isNotEmpty()) {
-            Text(
-              text = albumSubtitle,
-              fontSize = if (compact) 10.5.sp else 11.5.sp,
-              color = Color.White.copy(alpha = 0.56f),
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis
-            )
-          }
+          Text(
+            text = playingFromLabel,
+            fontSize = if (compact) 10.5.sp else 11.sp,
+            color = secondaryTint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
           if (bitPerfectStatus.nowPlayingBadgeText.isNotEmpty()) {
             Spacer(modifier = Modifier.height(1.dp))
             BitPerfectNowPlayingBadge(
@@ -1187,27 +1106,24 @@ internal fun CurvedCoverLandscapeStage(
           }
         }
 
-        CurvedLayoutInlineLyricsBlock(
-          lyrics = lyrics,
-          curSecState = lyricsClockSecState,
-          lyricsMeta = lyricsMeta,
-          settings = settings,
-          maxVisibleLines = if (compact) 3 else 4,
-          fontSizeSp = if (compact) 13.5f else 15f,
-          accentColor = palette.accent,
-          tealColor = palette.teal,
-          onSeekToMs = { lineMs ->
-            onSeekTo(LyricsOffsetMath.computeLineSeekTargetMs(lineMs / 1000f, lyricsOffsetMs))
-          },
-          onOpenFullLyrics = { onSelectTab(PlayerSheetTab.LYRICS) },
+        Spacer(modifier = Modifier.height(if (compact) 8.dp else 12.dp))
+
+        Text(
+          text = posterHeadlineAnnotated,
+          color = primaryTint,
+          lineHeight = if (compact) 27.sp else 31.sp,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
           modifier = Modifier
-            .weight(1f, fill = false)
             .fillMaxWidth()
-            .padding(vertical = if (compact) 4.dp else 6.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onSelectTab(PlayerSheetTab.LYRICS) }
+            .padding(vertical = 2.dp)
+            .testTag("fs_now_playing_lyrics_ribbon")
         )
       }
 
-      // Centered 6-Button Horizontal Row + Inline Volume Slider + Bottom 3-Icon Nav
+      // Centered 6-Button Row + Audio Spec Summary + Inline Volume Slider + Bottom 3-Icon Nav
       Column(
         modifier = Modifier
           .fillMaxWidth()
@@ -1215,120 +1131,55 @@ internal fun CurvedCoverLandscapeStage(
             alpha = controlsRevealProgress
             translationY = (1f - controlsRevealProgress) * 24.dp.toPx()
           },
-        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
+        verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
       ) {
-        BoxWithConstraints(
-          modifier = Modifier.fillMaxWidth(),
-          contentAlignment = Alignment.Center
-        ) {
-          val gap = if (compact) 7.dp else 10.dp
-          val btnSize = ((maxWidth - gap * 5) / 6f).coerceIn(33.dp, 43.dp)
-          val iconSize = (btnSize * 0.52f).coerceIn(16.dp, 21.dp)
-          val circleBg = Color.White.copy(alpha = 0.14f)
-          val circleBorder = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.08f))
+        LandscapeRechordActionRow(
+          track = track,
+          playbackState = playbackState,
+          isFavorite = isFavorite,
+          compact = compact,
+          currentLayout = settings.nowPlayingLayout,
+          ambientPalette = ambientPalette,
+          showMoreMenu = showMoreMenu,
+          onShowMoreMenuChange = onShowMoreMenuChange,
+          onPrev = onPrev,
+          onTogglePlayPause = onTogglePlayPause,
+          onNext = onNext,
+          onToggleFavorite = onToggleFavorite,
+          onSwitchLayout = onSwitchLayout,
+          onEditTrack = onEditTrack,
+          onSearchCoverArt = onSearchCoverArt,
+          onEditLyrics = onEditLyrics,
+          onOpenLyricsProvider = onOpenLyricsProvider,
+          onImportLrc = onImportLrc,
+          onAddToPlaylist = onAddToPlaylist,
+          onOpenSleepTimer = onOpenSleepTimer,
+          onOpenSettings = onOpenSettings,
+          lyricsOffsetMs = lyricsOffsetMs,
+          onOpenAlbum = onOpenAlbum,
+          onOpenArtist = onOpenArtist,
+          onOpenSongInfo = onOpenSongInfo,
+          onOpenLyricsOffset = onOpenLyricsOffset,
+          onCopyLog = onCopyLog,
+          onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+          onRequestDeleteFromDevice = onRequestDeleteFromDevice,
+          modifier = Modifier.fillMaxWidth()
+        )
 
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            CurvedCircleActionButton(
-              size = btnSize,
-              containerColor = circleBg,
-              border = circleBorder,
-              onClick = onPrev,
-              modifier = Modifier.testTag("fs_prev_button")
-            ) {
-              Icon(
-                imageVector = AppIcons.SkipPrevious,
-                contentDescription = "Previous",
-                tint = Color.White,
-                modifier = Modifier.size(iconSize)
-              )
-            }
-
-            CurvedPlayPauseCircleButton(
-              size = btnSize,
-              iconSize = (iconSize * 1.12f).coerceAtMost(24.dp),
-              isPlaying = playbackState.isPlaying,
-              isBuffering = playbackState.isBuffering,
-              trackId = track?.id,
-              containerColor = circleBg,
-              border = circleBorder,
-              onClick = onTogglePlayPause
-            )
-
-            CurvedCircleActionButton(
-              size = btnSize,
-              containerColor = circleBg,
-              border = circleBorder,
-              onClick = onNext,
-              modifier = Modifier.testTag("fs_next_button")
-            ) {
-              Icon(
-                imageVector = AppIcons.SkipNext,
-                contentDescription = "Next",
-                tint = Color.White,
-                modifier = Modifier.size(iconSize)
-              )
-            }
-
-            CurvedCircleActionButton(
-              size = btnSize,
-              containerColor = circleBg,
-              border = circleBorder,
-              onClick = onToggleFavorite,
-              modifier = Modifier.testTag("fs_favorite_button")
-            ) {
-              Icon(
-                imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                contentDescription = if (isFavorite) "Unfavorite" else "Favorite",
-                tint = if (isFavorite) FavoritePink else Color.White,
-                modifier = Modifier.size(iconSize)
-              )
-            }
-
-            FullScreenMoreMenuButton(
-              track = track,
-              compact = compact,
-              showMoreMenu = showMoreMenu,
-              onShowMoreMenuChange = onShowMoreMenuChange,
-              onEditTrack = onEditTrack,
-              onEditLyrics = onEditLyrics,
-              onOpenLyricsProvider = onOpenLyricsProvider,
-              onImportLrc = onImportLrc,
-              onAddToPlaylist = onAddToPlaylist,
-              onOpenSleepTimer = onOpenSleepTimer,
-              onOpenSettings = onOpenSettings,
-              lyricsOffsetMs = lyricsOffsetMs,
-              onOpenAlbum = onOpenAlbum,
-              onOpenArtist = onOpenArtist,
-              onOpenSongInfo = onOpenSongInfo,
-              onOpenLyricsOffset = onOpenLyricsOffset,
-              onCopyLog = onCopyLog,
-              onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
-              onRequestDeleteFromDevice = onRequestDeleteFromDevice,
-              currentLayout = settings.nowPlayingLayout,
-              onSwitchNowPlayingLayout = onSwitchLayout,
-              buttonSizeDp = btnSize,
-              containerColor = circleBg,
-              border = circleBorder
-            )
-
-            CurvedCircleActionButton(
-              size = btnSize,
-              containerColor = if (playbackState.shuffleEnabled) palette.accent.copy(alpha = 0.28f) else circleBg,
-              border = if (playbackState.shuffleEnabled) BorderStroke(1.dp, palette.accent.copy(alpha = 0.65f)) else circleBorder,
-              onClick = onToggleShuffle,
-              modifier = Modifier.testTag("fs_shuffle_button")
-            ) {
-              Icon(
-                imageVector = AppIcons.Shuffle,
-                contentDescription = "Shuffle",
-                tint = if (playbackState.shuffleEnabled) Color.White else Color.White.copy(alpha = 0.90f),
-                modifier = Modifier.size(iconSize)
-              )
-            }
-          }
+        if (audioSpecLine.isNotBlank()) {
+          Text(
+            text = audioSpecLine,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = secondaryTint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("fs_audio_spec_line")
+          )
         }
 
         InlineVolumeSliderRow(
@@ -1337,87 +1188,22 @@ internal fun CurvedCoverLandscapeStage(
           onVolumeChange = onSetVolume,
           onLockedVolumeAttempt = onLockedVolumeAttempt,
           compact = compact,
-          accent = palette.accent,
-          teal = palette.teal
+          accent = ambientPalette.primary,
+          teal = ambientPalette.secondary,
+          primaryTint = primaryTint,
+          secondaryTint = secondaryTint
         )
 
         LandscapeBottomTabIconRow(
           activeTab = PlayerSheetTab.NOW_PLAYING,
           onSelectTab = onSelectTab,
+          activeTint = primaryTint,
+          inactiveTint = secondaryTint.copy(alpha = 0.78f),
+          showIndicator = false,
           modifier = Modifier.fillMaxWidth()
         )
       }
     }
-  }
-}
-
-@Composable
-private fun CurvedCircleActionButton(
-  size: Dp,
-  containerColor: Color,
-  border: BorderStroke,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-  content: @Composable BoxScope.() -> Unit
-) {
-  Box(
-    modifier = modifier
-      .size(size)
-      .clip(CircleShape)
-      .background(containerColor)
-      .border(border, CircleShape)
-      .interactiveTap(focusShape = CircleShape, onClick = onClick),
-    contentAlignment = Alignment.Center,
-    content = content
-  )
-}
-
-@Composable
-private fun CurvedPlayPauseCircleButton(
-  size: Dp,
-  iconSize: Dp,
-  isPlaying: Boolean,
-  isBuffering: Boolean,
-  trackId: String?,
-  containerColor: Color,
-  border: BorderStroke,
-  onClick: () -> Unit
-) {
-  val isWaitingForBuffer = isBuffering && !isPlaying
-  var showPlayButtonProgress by remember { mutableStateOf(false) }
-  LaunchedEffect(isWaitingForBuffer, trackId) {
-    if (isWaitingForBuffer) {
-      showPlayButtonProgress = false
-      delay(280L)
-      showPlayButtonProgress = true
-    } else {
-      showPlayButtonProgress = false
-    }
-  }
-  CurvedCircleActionButton(
-    size = size,
-    containerColor = containerColor,
-    border = border,
-    onClick = onClick,
-    modifier = Modifier.testTag("fs_play_pause_button")
-  ) {
-    if (showPlayButtonProgress) {
-      CircularProgressIndicator(
-        color = Color.White,
-        trackColor = Color.White.copy(alpha = 0.22f),
-        strokeWidth = 2.dp,
-        modifier = Modifier
-          .matchParentSize()
-          .padding(2.dp)
-          .testTag("fs_play_buffering_line")
-      )
-    }
-    Icon(
-      imageVector = if (isPlaying) AppIcons.Pause else Icons.Rounded.PlayArrow,
-      contentDescription = if (isPlaying) "Pause" else "Play",
-      tint = Color.White,
-      modifier = Modifier.size(iconSize)
-    )
   }
 }
 
@@ -1428,6 +1214,8 @@ private fun CurvedArcScrubOverlay(
   isScrubbing: Boolean,
   hitTolerancePx: Float,
   accent: Color,
+  activeStrokeColor: Color = Color.White,
+  trackStrokeColor: Color = Color.White.copy(alpha = 0.22f),
   onScrubStart: (Float) -> Unit,
   onScrubMove: (Float) -> Unit,
   onScrubEnd: (Float) -> Unit,
@@ -1493,7 +1281,7 @@ private fun CurvedArcScrubOverlay(
       val baseStrokePx = 2.3.dp.toPx() * smoothStrokeScale
       drawPath(
         path = trackPath,
-        color = Color.White.copy(alpha = if (isScrubbing) 0.30f else 0.22f),
+        color = trackStrokeColor,
         style = Stroke(width = baseStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
       )
 
@@ -1511,7 +1299,7 @@ private fun CurvedArcScrubOverlay(
         }
         drawPath(
           path = activePath,
-          color = Color.White.copy(alpha = if (isScrubbing) 1f else 0.90f),
+          color = activeStrokeColor.copy(alpha = if (isScrubbing) 1f else 0.90f),
           style = Stroke(width = baseStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
 
@@ -1522,7 +1310,7 @@ private fun CurvedArcScrubOverlay(
             center = endPt
           )
           drawCircle(
-            color = Color.White,
+            color = activeStrokeColor,
             radius = 5.dp.toPx(),
             center = endPt
           )
@@ -1532,190 +1320,7 @@ private fun CurvedArcScrubOverlay(
   }
 }
 
-@Composable
-private fun CurvedLayoutInlineLyricsBlock(
-  lyrics: List<LyricLine>,
-  curSecState: State<Float>,
-  lyricsMeta: ActiveLyricsSourceMeta,
-  settings: AppSettings,
-  maxVisibleLines: Int,
-  fontSizeSp: Float,
-  accentColor: Color,
-  tealColor: Color,
-  onSeekToMs: (Long) -> Unit,
-  onOpenFullLyrics: () -> Unit,
-  modifier: Modifier = Modifier
-) {
-  val ls = settings.lyrics
-  val fontFamily: FontFamily = remember(ls.font, ls.activeCustomFontId, ls.customFonts) {
-    resolveLyricsFontFamily(ls)
-  }
-  val openLyricsCd = stringResource(R.string.now_playing_lyrics_open_cd)
-  val syncingLabel = stringResource(R.string.now_playing_lyrics_syncing)
-  val emptyCueLabel = stringResource(R.string.now_playing_lyrics_cue)
-  val lineHeightSp = fontSizeSp * 1.45f
-  val rowEstHeightDp = (lineHeightSp * 1.48f).dp
-  val blockMaxHeightDp = rowEstHeightDp * maxVisibleLines
-
-  if (lyrics.isEmpty()) {
-    Box(
-      modifier = modifier
-        .minimumInteractiveComponentSize()
-        .clip(RoundedCornerShape(10.dp))
-        .clickable(onClick = onOpenFullLyrics)
-        .semantics { contentDescription = openLyricsCd }
-        .testTag("fs_now_playing_lyrics_ribbon"),
-      contentAlignment = Alignment.TopStart
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(vertical = 6.dp)
-      ) {
-        if (lyricsMeta.isAutoSearching) {
-          CircularProgressIndicator(
-            strokeWidth = 1.6.dp,
-            color = tealColor,
-            modifier = Modifier.size(13.dp)
-          )
-        }
-        Text(
-          text = if (lyricsMeta.isAutoSearching) syncingLabel else emptyCueLabel,
-          style = TextStyle(
-            fontFamily = fontFamily,
-            fontSize = fontSizeSp.sp,
-            fontWeight = FontWeight.Medium,
-            color = Color.White.copy(alpha = if (lyricsMeta.isAutoSearching) 0.72f else 0.44f),
-            platformStyle = PlatformTextStyle(includeFontPadding = false)
-          ),
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis
-        )
-      }
-    }
-    return
-  }
-
-  val activeIndex by remember(lyrics, curSecState) {
-    derivedStateOf { findActiveLyricIndex(lyrics, curSecState.value) }
-  }
-  val listState = rememberLazyListState()
-  LaunchedEffect(activeIndex, lyrics.size, maxVisibleLines) {
-    val targetIdx = computeInlineLyricsWindowStart(
-      totalLines = lyrics.size,
-      activeIndex = activeIndex,
-      visibleCount = maxVisibleLines
-    )
-    if (!listState.isScrollInProgress) {
-      listState.animateScrollToItem(targetIdx)
-    }
-  }
-
-  LazyColumn(
-    state = listState,
-    verticalArrangement = Arrangement.spacedBy(6.dp),
-    contentPadding = PaddingValues(vertical = 2.dp),
-    modifier = modifier
-      .height(blockMaxHeightDp)
-      .testTag("fs_now_playing_lyrics_ribbon")
-  ) {
-    itemsIndexed(
-      items = lyrics,
-      key = { idx, line -> "${idx}_${line.timeSec}" }
-    ) { idx, line ->
-      val isActive = idx == activeIndex
-      val dist = abs(idx - activeIndex)
-      val curSec = if (isActive) curSecState.value else 0f
-
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .clip(RoundedCornerShape(8.dp))
-          .clickable {
-            if (isActive) {
-              onOpenFullLyrics()
-            } else {
-              onSeekToMs((line.timeSec * 1000f).toLong().coerceAtLeast(0L))
-            }
-          }
-          .padding(vertical = 2.dp)
-      ) {
-        if (isActive) {
-          val activeBright = Color.White
-          val brightEdge = lerp(Color.White, accentColor, 0.22f)
-          val unsung = Color.White.copy(alpha = 0.50f)
-          val annotated = remember(line, curSec, activeBright, brightEdge, unsung, fontSizeSp, ls.style) {
-            buildNowPlayingKaraokeAnnotatedText(
-              line = line,
-              curSec = curSec,
-              activeColor = activeBright,
-              brightEdgeColor = brightEdge,
-              unsungColor = unsung,
-              baseFontSizeSp = fontSizeSp,
-              glowEnabled = ls.style != LyricsAnimStyle.CLASSIC
-            )
-          }
-          Text(
-            text = annotated,
-            style = TextStyle(
-              fontFamily = fontFamily,
-              fontSize = fontSizeSp.sp,
-              lineHeight = lineHeightSp.sp,
-              platformStyle = PlatformTextStyle(includeFontPadding = false)
-            ),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("fs_now_playing_karaoke_text")
-          )
-        } else {
-          val inactiveAlpha = when {
-            dist <= 1 -> 0.48f
-            dist == 2 -> 0.38f
-            else -> 0.28f
-          }
-          Text(
-            text = line.text,
-            style = TextStyle(
-              fontFamily = fontFamily,
-              fontSize = fontSizeSp.sp,
-              lineHeight = lineHeightSp.sp,
-              fontWeight = FontWeight.Medium,
-              color = Color.White.copy(alpha = inactiveAlpha),
-              platformStyle = PlatformTextStyle(includeFontPadding = false)
-            ),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun rememberSmoothPlaybackProgress(
-  trackId: String?,
-  durationMs: Long,
-  positionMsProvider: () -> Long,
-  isPlaying: Boolean
-): Float {
-  val currentPosProvider by rememberUpdatedState(positionMsProvider)
-  var progress by remember(trackId) {
-    val dur = durationMs.coerceAtLeast(1L)
-    mutableFloatStateOf((currentPosProvider().toFloat() / dur.toFloat()).coerceIn(0f, 1f))
-  }
-  LaunchedEffect(trackId, durationMs, isPlaying) {
-    val dur = durationMs.coerceAtLeast(1L)
-    progress = (currentPosProvider().toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-    if (!isPlaying || durationMs <= 0L) return@LaunchedEffect
-    while (isActive) {
-      withInfiniteAnimationFrameMillis {
-        progress = (currentPosProvider().toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-      }
-    }
-  }
-  return progress
-}
+// Shared rememberSmoothPlaybackProgress lives in PortraitNowPlayingStages.kt
 
 @Composable
 internal fun rememberAudioOutputDeviceLabel(bitPerfectStatus: BitPerfectStatus): String {

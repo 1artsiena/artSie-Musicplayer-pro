@@ -300,31 +300,7 @@ internal fun LibraryGlassFrame(
   modifier: Modifier = Modifier,
   content: @Composable () -> Unit
 ) {
-  val palette = LocalPlayerPalette.current
-  val settings = LocalAppSettings.current
-  val cardRadius = settings.cornerRadiusDp.coerceAtLeast(14f).dp
-  val cardShape = RoundedCornerShape(cardRadius)
-  val hostBrush = remember(palette.glassCardSurface, palette.elevatedSurfaceBottom) {
-    Brush.verticalGradient(
-      listOf(
-        palette.glassCardSurface,
-        lerp(palette.glassCardSurface, palette.elevatedSurfaceBottom, 0.35f)
-      )
-    )
-  }
-
-  Box(
-    modifier = modifier
-      .fillMaxSize()
-      .cleanGradientCard(
-        shape = cardShape,
-        brush = hostBrush,
-        borderWidth = 1.dp,
-        borderColor = palette.glassBorder,
-        shadowElevation = 0.dp,
-        allowShadow = false
-      )
-  ) {
+  Box(modifier = modifier.fillMaxSize()) {
     content()
   }
 }
@@ -376,27 +352,11 @@ private fun PlaylistsTabContent(
     verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 13.dp)
   ) {
     // Sub-Tab Pill Bar (Last added / Favorite ❤️ / Playlists)
-    val subTabBarBrush = remember(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom) {
-      Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
-    }
-    Box(
+    BoxWithConstraints(
       modifier = Modifier
         .fillMaxWidth()
-        .cleanGradientCard(
-          shape = CircleShape,
-          brush = subTabBarBrush,
-          borderWidth = 1.dp,
-          borderColor = palette.glassBorder,
-          shadowElevation = if (palette.isDark) 0.dp else 2.dp,
-          allowShadow = !palette.isGlassActive,
-          shadowColor = palette.softShadowColor
-        )
+        .padding(vertical = if (isLandscape) 2.dp else 3.dp)
     ) {
-      BoxWithConstraints(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(if (isLandscape) 3.dp else 4.dp)
-      ) {
         val barWidth = maxWidth
         Row(
           modifier = Modifier
@@ -477,7 +437,6 @@ private fun PlaylistsTabContent(
           }
         }
       }
-    }
 
     when (subTab) {
       PlaylistSubTab.LAST_ADDED -> {
@@ -1153,31 +1112,14 @@ private fun FolderRowCard(
     fallbackColor = palette.accent,
     enabled = isFocused
   )
-  val borderColor = if (isFocused) ambientColor.copy(alpha = 0.55f) else palette.glassBorder
-  val shadowElev = if (isFocused) 4.dp else 0.dp
-  val cardBrush = remember(
-    palette.elevatedSurfaceTop,
-    palette.elevatedSurfaceBottom,
-    isFocused,
-    ambientColor
-  ) {
-    val top = if (isFocused) lerp(palette.elevatedSurfaceTop, ambientColor, 0.10f) else palette.elevatedSurfaceTop
-    val bottom = if (isFocused) lerp(palette.elevatedSurfaceBottom, ambientColor, 0.05f) else palette.elevatedSurfaceBottom
-    Brush.verticalGradient(listOf(top, bottom))
-  }
-
   val folderShape = RoundedCornerShape(radius)
   Box(
     modifier = Modifier
       .fillMaxWidth()
-      .cleanGradientCard(
-        shape = folderShape,
-        brush = cardBrush,
-        borderWidth = 1.dp,
-        borderColor = borderColor,
-        shadowElevation = shadowElev,
-        allowShadow = !palette.isGlassActive,
-        shadowColor = palette.softShadowColor
+      .clip(folderShape)
+      .then(
+        if (isFocused) Modifier.background(ambientColor.copy(alpha = 0.14f))
+        else Modifier
       )
       .onFocusChanged { isFocused = it.isFocused }
       .interactiveTap(
@@ -1193,30 +1135,19 @@ private fun FolderRowCard(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 10.dp),
+        .padding(horizontal = 8.dp, vertical = 9.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
       Box(
-        modifier = Modifier
-          .size(46.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .background(
-            Brush.linearGradient(
-              listOf(
-                palette.accent.copy(alpha = 0.16f),
-                palette.teal.copy(alpha = 0.12f)
-              )
-            )
-          )
-          .border(1.dp, palette.accent.copy(alpha = 0.24f), RoundedCornerShape(12.dp)),
+        modifier = Modifier.size(40.dp),
         contentAlignment = Alignment.Center
       ) {
         Icon(
           imageVector = AppIcons.Folder,
           contentDescription = null,
           tint = palette.accent,
-          modifier = Modifier.size(22.dp)
+          modifier = Modifier.size(26.dp)
         )
       }
 
@@ -1710,38 +1641,21 @@ private fun MediaGridCard(
     fallbackColor = palette.accent,
     enabled = isSelectedOrFocused
   )
-  val borderColor = if (isSelectedOrFocused) ambientColor.copy(alpha = 0.58f) else palette.glassBorder
-  val shadowElev = if (isSelectedOrFocused) 5.dp else 0.dp
-  val cardBrush = remember(
-    palette.elevatedSurfaceTop,
-    palette.elevatedSurfaceBottom,
-    isSelectedOrFocused,
-    ambientColor
-  ) {
-    val top = if (isSelectedOrFocused) lerp(palette.elevatedSurfaceTop, ambientColor, 0.14f) else palette.elevatedSurfaceTop
-    val bottom = if (isSelectedOrFocused) lerp(palette.elevatedSurfaceBottom, ambientColor, 0.06f) else palette.elevatedSurfaceBottom
-    Brush.verticalGradient(listOf(top, bottom))
-  }
-
   val gridShape = RoundedCornerShape(radius)
   Box(
     modifier = modifier
       .fillMaxWidth()
-      .cleanGradientCard(
-        shape = gridShape,
-        brush = cardBrush,
-        borderWidth = if (isSelectedOrFocused) 1.3.dp else 1.dp,
-        borderColor = borderColor,
-        shadowElevation = shadowElev,
-        allowShadow = !palette.isGlassActive,
-        shadowColor = palette.softShadowColor
+      .clip(gridShape)
+      .then(
+        if (isSelectedOrFocused) Modifier.background(ambientColor.copy(alpha = 0.14f))
+        else Modifier
       )
       .onFocusChanged { isFocused = it.isFocused }
       .interactiveTap(focusShape = gridShape, onClick = onClick)
   ) {
     Column(
-      modifier = Modifier.padding(10.dp),
-      verticalArrangement = Arrangement.spacedBy(9.dp)
+      modifier = Modifier.padding(6.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
       Box(
         modifier = Modifier
@@ -1815,38 +1729,14 @@ fun TrackRow(
     fallbackColor = palette.accent,
     enabled = isHighlighted
   )
-  val borderColor = if (isHighlighted) ambientColor.copy(alpha = 0.56f) else palette.glassBorder
-  val shadowElev = if (isHighlighted && !palette.isDark) 3.dp else 0.dp
-  val rowBrush = remember(
-    palette.elevatedSurfaceTop,
-    palette.elevatedSurfaceBottom,
-    isHighlighted,
-    ambientColor
-  ) {
-    if (isHighlighted) {
-      Brush.horizontalGradient(
-        listOf(
-          lerp(palette.elevatedSurfaceTop, ambientColor, 0.16f),
-          lerp(palette.elevatedSurfaceBottom, ambientColor, 0.06f)
-        )
-      )
-    } else {
-      Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
-    }
-  }
-
   val rowShape = RoundedCornerShape(radius)
   Box(
     modifier = Modifier
       .fillMaxWidth()
-      .cleanGradientCard(
-        shape = rowShape,
-        brush = rowBrush,
-        borderWidth = if (isHighlighted) 1.25.dp else 1.dp,
-        borderColor = borderColor,
-        shadowElevation = shadowElev,
-        allowShadow = !palette.isGlassActive,
-        shadowColor = palette.softShadowColor
+      .clip(rowShape)
+      .then(
+        if (isHighlighted) Modifier.background(ambientColor.copy(alpha = 0.14f))
+        else Modifier
       )
       .onFocusChanged { isFocused = it.isFocused }
       .interactiveTap(focusShape = rowShape) {
@@ -1864,7 +1754,7 @@ fun TrackRow(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 10.dp, vertical = 8.dp),
+        .padding(horizontal = 6.dp, vertical = 7.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -2054,49 +1944,28 @@ internal fun DashedEmptyState(
   modifier: Modifier = Modifier
 ) {
   val palette = LocalPlayerPalette.current
-  val settings = LocalAppSettings.current
-  val radius = (settings.cornerRadiusDp * 0.95f).coerceAtLeast(14f).dp
-
   Box(
-    modifier = modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(radius))
-      .background(
-        Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
-      ),
+    modifier = modifier.fillMaxWidth(),
     contentAlignment = Alignment.Center
   ) {
-    Canvas(modifier = Modifier.fillMaxSize()) {
-      drawRoundRect(
-        color = palette.border,
-        style = Stroke(
-          width = 1.5.dp.toPx(),
-          pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
-        ),
-        cornerRadius = CornerRadius(radius.toPx(), radius.toPx())
-      )
-    }
-
     Column(
       modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-      Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = palette.elevatedSurfaceTop,
-        border = BorderStroke(1.dp, palette.glassBorder),
-        shadowElevation = if (palette.isDark || palette.isGlassActive) 0.dp else 4.dp,
-        modifier = Modifier.size(52.dp)
+      Box(
+        modifier = Modifier
+          .size(52.dp)
+          .clip(CircleShape)
+          .background(palette.accent.copy(alpha = 0.12f)),
+        contentAlignment = Alignment.Center
       ) {
-        Box(contentAlignment = Alignment.Center) {
-          Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = palette.accent,
-            modifier = Modifier.size(25.dp)
-          )
-        }
+        Icon(
+          imageVector = icon,
+          contentDescription = null,
+          tint = palette.accent,
+          modifier = Modifier.size(25.dp)
+        )
       }
       Text(
         text = title,

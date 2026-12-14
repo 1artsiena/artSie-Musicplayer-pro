@@ -93,8 +93,9 @@ enum class CoverAnimStyle(val label: String) {
 }
 
 enum class NowPlayingLayout(val label: String) {
-  CURVED_COVER("Curved Cover & Lyrics"),
-  VINYL_TURNTABLE("Vinyl Turntable")
+  DEFAULT("Default"),
+  VINYL_TURNTABLE("Vinyl"),
+  CURVED_COVER("Poster")
 }
 
 enum class TabTransitionStyle(val label: String) {
@@ -265,25 +266,19 @@ val THEME_PRESETS = listOf(
 
 @Immutable
 data class ThemeConfig(
-  val name: String = "Light",
-  val bgHex: Long = 0xFFF3F4F6,
-  val cardHex: Long = 0xFFFFFFFF,
-  val textHex: Long = 0xFF111827,
-  val accentHex: Long = 0xFFF500D6,
-  val tealHex: Long = 0xFF00D8FF,
+  val name: String = "Deep Space",
+  val bgHex: Long = 0xFF090A0F,
+  val cardHex: Long = 0xFF131622,
+  val textHex: Long = 0xFFE2E8F0,
+  val accentHex: Long = 0xFF818CF8,
+  val tealHex: Long = 0xFF34D399,
   val useCoverBg: Boolean = false,
   val showBgInLandscape: Boolean = true,
   val customBgPath: String = "",
   val customBgVideoPath: String = "",
   val customFallbackCoverPath: String = "",
   val bgBlurDp: Float = 0f,
-  val bgDimAlpha: Float = 0f,
-  val glassEnabled: Boolean = false,
-  val glassBlurDp: Float = 16f,
-  val glassCardTintHex: Long = 0xFFFFFFFF,
-  val glassCardOpacity: Float = 0.56f,
-  val glassTileTintHex: Long = 0xFFFFFFFF,
-  val glassTileOpacity: Float = 0.42f
+  val bgDimAlpha: Float = 0f
 )
 
 @Immutable
@@ -397,7 +392,7 @@ data class AppSettings(
   val coverBeatBounce: Boolean = true,
   val coverBounceIntensity: Float = 1.0f,
   val coverDiscSizePercent: Float = 100f,
-  val nowPlayingLayout: NowPlayingLayout = NowPlayingLayout.CURVED_COVER,
+  val nowPlayingLayout: NowPlayingLayout = NowPlayingLayout.DEFAULT,
   val tabTransition: TabTransitionStyle = TabTransitionStyle.NONE,
   val infiniteSwipe: Boolean = false,
   val cornerRadiusDp: Float = 15f,

@@ -991,6 +991,32 @@ class LocalLibraryRepository(
     }
   }
 
+  suspend fun saveTrackCoverArtBytes(track: Track, imageBytes: ByteArray): String? = withContext(Dispatchers.IO) {
+    val coversDir = File(context.filesDir, "custom_covers").apply { if (!exists()) mkdirs() }
+    val safeKey = track.id.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(48).ifBlank { "track" }
+    val outFile = File(coversDir, "${safeKey}_${System.currentTimeMillis()}.jpg")
+    val ok = runCatching {
+      outFile.outputStream().use { it.write(imageBytes) }
+      outFile.exists() && outFile.length() > 0L
+    }.getOrDefault(false)
+    if (!ok) {
+      runCatching { outFile.delete() }
+      return@withContext null
+    }
+    coversDir.listFiles()?.forEach { existing ->
+      if (existing.name != outFile.name && existing.name.startsWith("${safeKey}_")) {
+        runCatching { existing.delete() }
+      }
+    }
+    val oldPath = track.artworkPath
+    if (!oldPath.isNullOrBlank() && oldPath.startsWith(coversDir.absolutePath) && oldPath != outFile.absolutePath) {
+      runCatching { File(oldPath).delete() }
+    }
+    val savedPath = outFile.absolutePath
+    dao.updateTrackArtwork(track.id, savedPath)
+    savedPath
+  }
+
   suspend fun removeTrackLyrics(track: Track) = withContext(Dispatchers.IO) {
     dao.deleteCustomLyrics(track.signature)
     val baseKey = track.fileName.substringBeforeLast('.').lowercase()

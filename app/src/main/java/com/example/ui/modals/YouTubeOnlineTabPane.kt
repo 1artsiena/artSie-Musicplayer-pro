@@ -119,53 +119,6 @@ fun YouTubeOnlineTabPane(
       .testTag("online_tab_pane"),
     verticalArrangement = Arrangement.spacedBy(if (isLandscape) 7.dp else 10.dp)
   ) {
-    // Compact YT music beta header
-    Column(
-      modifier = Modifier.fillMaxWidth(),
-      verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-      ) {
-        Text(
-          text = "YT music beta",
-          fontFamily = PlusJakartaFontFamily,
-          fontSize = 18.sp,
-          fontWeight = FontWeight.ExtraBold,
-          letterSpacing = (-0.4).sp,
-          color = palette.text
-        )
-        Box(
-          modifier = Modifier
-            .clip(CircleShape)
-            .background(palette.accentSoft)
-            .border(0.75.dp, palette.accent.copy(alpha = 0.25f), CircleShape)
-            .padding(horizontal = 8.dp, vertical = 2.dp)
-        ) {
-          Text(
-            text = "STREAM",
-            fontSize = 9.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 0.6.sp,
-            color = palette.accent
-          )
-        }
-      }
-      Text(
-        text = if (state.isLoadingRadio) {
-          "Loading YouTube Radio mix…"
-        } else {
-          "Instant audio stream, charts & offline M4A/Opus"
-        },
-        fontSize = 11.5.sp,
-        fontWeight = FontWeight.Medium,
-        color = palette.muted,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
-      )
-    }
-
     // Control pills row: Downloads, Radio Auto-Queue, Quality selector, Sign In
     Row(
       modifier = Modifier
@@ -276,21 +229,14 @@ fun YouTubeOnlineTabPane(
 
     val botTrackTitle = state.botCheckRequiredForTitle
     if (!botTrackTitle.isNullOrBlank()) {
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = palette.accent.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.45f)),
+      Row(
         modifier = Modifier
           .fillMaxWidth()
-          .testTag("youtube_bot_check_banner")
+          .padding(horizontal = 4.dp, vertical = 6.dp)
+          .testTag("youtube_bot_check_banner"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
       ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
               text = if (isSignedIn) {
@@ -335,47 +281,39 @@ fun YouTubeOnlineTabPane(
             )
           }
         }
-      }
     }
 
     // Autocomplete suggestions strip
     if (state.suggestions.isNotEmpty() && !state.isSearching && state.activePlaylist == null && !state.showDownloadsTab) {
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = palette.glassTileSurface,
-        border = BorderStroke(1.dp, palette.glassBorder),
-        modifier = Modifier.fillMaxWidth()
-      ) {
-        Column {
-          state.suggestions.take(5).forEachIndexed { idx, suggestion ->
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                  keyboardController?.hide()
-                  onSubmitQueryOrUrl(suggestion)
-                }
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-              Icon(
-                imageVector = AppIcons.Search,
-                contentDescription = null,
-                tint = palette.muted,
-                modifier = Modifier.size(15.dp)
-              )
-              Text(
-                text = suggestion,
-                fontSize = 12.5.sp,
-                color = palette.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-              )
-            }
-            if (idx < state.suggestions.take(5).lastIndex) {
-              HorizontalDivider(color = palette.border.copy(alpha = 0.5f))
-            }
+      Column(modifier = Modifier.fillMaxWidth()) {
+        state.suggestions.take(5).forEachIndexed { idx, suggestion ->
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable {
+                keyboardController?.hide()
+                onSubmitQueryOrUrl(suggestion)
+              }
+              .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            Icon(
+              imageVector = AppIcons.Search,
+              contentDescription = null,
+              tint = palette.muted,
+              modifier = Modifier.size(15.dp)
+            )
+            Text(
+              text = suggestion,
+              fontSize = 12.5.sp,
+              color = palette.text,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+          if (idx < state.suggestions.take(5).lastIndex) {
+            HorizontalDivider(color = palette.border.copy(alpha = 0.45f))
           }
         }
       }
@@ -541,19 +479,12 @@ private fun YouTubeDownloadsPane(
     }
     if (tasks.isEmpty()) {
       item("downloads_empty") {
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = palette.glassTileSurface,
-          border = BorderStroke(1.dp, palette.glassBorder),
-          modifier = Modifier.fillMaxWidth()
-        ) {
-          Text(
-            text = "No active or completed YouTube audio downloads yet. Tap the download icon on any track or playlist.",
-            fontSize = 12.sp,
-            color = palette.muted,
-            modifier = Modifier.padding(16.dp)
-          )
-        }
+        Text(
+          text = "No active or completed YouTube audio downloads yet. Tap the download icon on any track or playlist.",
+          fontSize = 12.sp,
+          color = palette.muted,
+          modifier = Modifier.padding(horizontal = 6.dp, vertical = 14.dp)
+        )
       }
     } else {
       items(tasks, key = { it.videoId }) { task ->
@@ -680,26 +611,19 @@ private fun YouTubeHomeFeedPane(
           )
         }
       }
-      Surface(
-        shape = CircleShape,
-        color = palette.elevatedSurfaceTop,
-        border = BorderStroke(1.dp, palette.glassBorder),
-        shadowElevation = if (palette.isDark || palette.isGlassActive) 0.dp else 2.dp
+      IconButton(
+        onClick = { onSelectMood(state.selectedMood, true) },
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .size(34.dp)
+          .testTag("youtube_refresh_home_button")
       ) {
-        IconButton(
-          onClick = { onSelectMood(state.selectedMood, true) },
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(34.dp)
-            .testTag("youtube_refresh_home_button")
-        ) {
-          Icon(
-            imageVector = AppIcons.Refresh,
-            contentDescription = "Refresh charts and mood feed",
-            tint = palette.muted,
-            modifier = Modifier.size(17.dp)
-          )
-        }
+        Icon(
+          imageVector = AppIcons.Refresh,
+          contentDescription = "Refresh charts and mood feed",
+          tint = palette.muted,
+          modifier = Modifier.size(17.dp)
+        )
       }
     }
 
@@ -811,7 +735,7 @@ private fun YouTubeCategoryPill(
     label = "catPillBottom"
   )
   val borderColor by animateColorAsState(
-    targetValue = if (selected) dotColor else palette.glassBorder,
+    targetValue = if (selected) dotColor else palette.subtleBorder,
     animationSpec = tween(220),
     label = "catPillBorder"
   )
@@ -829,7 +753,7 @@ private fun YouTubeCategoryPill(
           !palette.isDark -> 1.5.dp
           else -> 0.dp
         },
-        allowShadow = selected || !palette.isGlassActive,
+        allowShadow = true,
         shadowColor = palette.softShadowColor
       )
       .interactiveTap(focusShape = CircleShape, onClick = onClick)

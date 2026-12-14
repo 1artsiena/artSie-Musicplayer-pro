@@ -1948,10 +1948,10 @@ private fun LazyListScope.motionAndUiSettingsItems(
               overflow = TextOverflow.Ellipsis
             )
             Text(
-              text = if (layoutOption == NowPlayingLayout.CURVED_COVER) {
-                "Curved art & inline lyrics"
-              } else {
-                "Black vinyl & tonearm"
+              text = when (layoutOption) {
+                NowPlayingLayout.DEFAULT -> "Full cover & controls"
+                NowPlayingLayout.VINYL_TURNTABLE -> "Vinyl & tonearm"
+                NowPlayingLayout.CURVED_COVER -> "Curved art & headline"
               },
               fontSize = 10.sp,
               color = palette.muted,

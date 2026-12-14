@@ -67,13 +67,6 @@ class SettingsDataStore(private val context: Context) {
     val CUSTOM_FALLBACK_COVER = stringPreferencesKey("custom_fallback_cover")
     val BG_BLUR = floatPreferencesKey("bg_blur")
     val BG_DIM = floatPreferencesKey("bg_dim")
-    val GLASS_ENABLED = booleanPreferencesKey("glass_enabled")
-    val GLASS_BLUR = floatPreferencesKey("glass_blur")
-    val GLASS_CARD_TINT = longPreferencesKey("glass_card_tint")
-    val GLASS_CARD_OPACITY = floatPreferencesKey("glass_card_opacity")
-    val GLASS_TILE_TINT = longPreferencesKey("glass_tile_tint")
-    val GLASS_TILE_OPACITY = floatPreferencesKey("glass_tile_opacity")
-    val GLASS_OFF_DEFAULT_MIGRATED = booleanPreferencesKey("glass_off_default_migrated")
     val THEME_V13_DEFAULT_MIGRATED = booleanPreferencesKey("theme_v13_default_migrated")
 
     // Audio & EQ
@@ -214,13 +207,7 @@ class SettingsDataStore(private val context: Context) {
       customBgVideoPath = p[Keys.CUSTOM_BG_VIDEO_PATH] ?: d.customBgVideoPath,
       customFallbackCoverPath = p[Keys.CUSTOM_FALLBACK_COVER] ?: d.customFallbackCoverPath,
       bgBlurDp = if (p[Keys.THEME_V13_DEFAULT_MIGRATED] != true) d.bgBlurDp else (p[Keys.BG_BLUR] ?: d.bgBlurDp),
-      bgDimAlpha = if (p[Keys.THEME_V13_DEFAULT_MIGRATED] != true) d.bgDimAlpha else (p[Keys.BG_DIM] ?: d.bgDimAlpha),
-      glassEnabled = if (p[Keys.GLASS_OFF_DEFAULT_MIGRATED] != true) d.glassEnabled else (p[Keys.GLASS_ENABLED] ?: d.glassEnabled),
-      glassBlurDp = p[Keys.GLASS_BLUR] ?: d.glassBlurDp,
-      glassCardTintHex = p[Keys.GLASS_CARD_TINT] ?: d.glassCardTintHex,
-      glassCardOpacity = p[Keys.GLASS_CARD_OPACITY] ?: d.glassCardOpacity,
-      glassTileTintHex = p[Keys.GLASS_TILE_TINT] ?: d.glassTileTintHex,
-      glassTileOpacity = p[Keys.GLASS_TILE_OPACITY] ?: d.glassTileOpacity
+      bgDimAlpha = if (p[Keys.THEME_V13_DEFAULT_MIGRATED] != true) d.bgDimAlpha else (p[Keys.BG_DIM] ?: d.bgDimAlpha)
     )
   }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
@@ -384,13 +371,6 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.CUSTOM_FALLBACK_COVER] = t.customFallbackCoverPath
       p[Keys.BG_BLUR] = t.bgBlurDp
       p[Keys.BG_DIM] = t.bgDimAlpha
-      p[Keys.GLASS_ENABLED] = t.glassEnabled
-      p[Keys.GLASS_BLUR] = t.glassBlurDp
-      p[Keys.GLASS_CARD_TINT] = t.glassCardTintHex
-      p[Keys.GLASS_CARD_OPACITY] = t.glassCardOpacity
-      p[Keys.GLASS_TILE_TINT] = t.glassTileTintHex
-      p[Keys.GLASS_TILE_OPACITY] = t.glassTileOpacity
-      p[Keys.GLASS_OFF_DEFAULT_MIGRATED] = true
       p[Keys.THEME_V13_DEFAULT_MIGRATED] = true
     }
   }

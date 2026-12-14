@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -176,6 +177,7 @@ fun LocalAsyncImage(
   contentScale: ContentScale = ContentScale.Crop,
   targetSizePx: Int = 640,
   allowRgb565: Boolean = true,
+  filterQuality: FilterQuality = if (allowRgb565) FilterQuality.Low else FilterQuality.High,
   crossfade: Boolean = false,
   cacheOnly: Boolean = false,
   @DrawableRes fallbackResId: Int? = null
@@ -263,6 +265,7 @@ fun LocalAsyncImage(
       bitmap = activeBitmap,
       contentDescription = contentDescription,
       contentScale = contentScale,
+      filterQuality = filterQuality,
       modifier = modifier.then(alphaModifier)
     )
   } else if (fallbackResId != null) {
@@ -425,12 +428,13 @@ private fun decodeMediaStoreThumbnailBitmap(
   val parts = payload.split('/')
   val mediaId = parts.getOrNull(0)?.toLongOrNull() ?: return null
   val albumId = parts.getOrNull(1)?.toLongOrNull() ?: 0L
-  val clampedPx = targetPx.coerceIn(36, 512)
+  val preferFullResolution = targetPx > 512
+  val clampedPx = targetPx.coerceIn(36, if (preferFullResolution) 1600 else 512)
   val audioUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId)
 
-  // Step 1: Android Q+ MediaStore content thumbnail
-  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-    val qThumb = runCatching {
+  fun loadPlatformThumbnail(): Bitmap? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    return runCatching {
       var bmp = context.contentResolver.loadThumbnail(audioUri, Size(clampedPx, clampedPx), null)
       if (allowRgb565 && bmp.config != Bitmap.Config.RGB_565) {
         val converted = bmp.copy(Bitmap.Config.RGB_565, false)
@@ -441,12 +445,11 @@ private fun decodeMediaStoreThumbnailBitmap(
       }
       bmp
     }.getOrNull()
-    if (qThumb != null) return qThumb
   }
 
-  // Step 2: Legacy/OEM albumart URI fallback (works on devices where loadThumbnail throws on large sizes)
-  if (albumId > 0L) {
-    val albumArtBmp = runCatching {
+  fun loadAlbumArtUri(): Bitmap? {
+    if (albumId <= 0L) return null
+    return runCatching {
       val artUri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
       val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
       context.contentResolver.openInputStream(artUri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
@@ -459,11 +462,9 @@ private fun decodeMediaStoreThumbnailBitmap(
         BitmapFactory.decodeStream(it, null, decodeOpts)
       }
     }.getOrNull()
-    if (albumArtBmp != null) return albumArtBmp
   }
 
-  // Step 3: Direct ID3 / container embeddedPicture via MediaMetadataRetriever
-  return runCatching {
+  fun loadEmbeddedPicture(): Bitmap? = runCatching {
     val retriever = MediaMetadataRetriever()
     try {
       retriever.setDataSource(context, audioUri)
@@ -481,6 +482,12 @@ private fun decodeMediaStoreThumbnailBitmap(
       runCatching { retriever.release() }
     }
   }.getOrNull()
+
+  return if (preferFullResolution) {
+    loadEmbeddedPicture() ?: loadAlbumArtUri() ?: loadPlatformThumbnail()
+  } else {
+    loadPlatformThumbnail() ?: loadAlbumArtUri() ?: loadEmbeddedPicture()
+  }
 }
 
 private fun openUriStream(context: Context, uri: Uri): InputStream? {

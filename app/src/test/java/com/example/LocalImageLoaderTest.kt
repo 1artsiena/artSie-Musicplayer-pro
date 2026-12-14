@@ -14,6 +14,8 @@ class LocalImageLoaderTest {
   fun calculatePowerOfTwoSampleSize_scalesDownOversizedImages() {
     assertEquals(1, calculatePowerOfTwoSampleSize(640, 640, 640))
     assertEquals(1, calculatePowerOfTwoSampleSize(800, 800, 640))
+    assertEquals(1, calculatePowerOfTwoSampleSize(1440, 1440, 1440))
+    assertEquals(1, calculatePowerOfTwoSampleSize(1920, 1920, 1440))
     assertEquals(2, calculatePowerOfTwoSampleSize(1200, 1200, 640))
     assertEquals(4, calculatePowerOfTwoSampleSize(3000, 2000, 640))
     assertEquals(8, calculatePowerOfTwoSampleSize(4096, 4096, 512))

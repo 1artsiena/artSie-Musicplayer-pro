@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -209,12 +210,12 @@ fun PillButton(
   val borderColor = when {
     danger -> dangerColor.copy(alpha = alphaFactor)
     primary -> palette.accent.copy(alpha = alphaFactor)
-    else -> palette.glassBorder
+    else -> palette.subtleBorder
   }
   val pillBrush = remember(topColor, bottomColor) {
     Brush.verticalGradient(listOf(topColor, bottomColor))
   }
-  val canDrawShadow = enabled && (primary || danger || !palette.isGlassActive)
+  val canDrawShadow = enabled
   val shadowElev = when {
     !canDrawShadow -> 0.dp
     primary || danger -> 2.5.dp
@@ -275,9 +276,9 @@ fun CompactPillTextField(
         shape = CircleShape,
         brush = fieldBrush,
         borderWidth = 1.dp,
-        borderColor = palette.glassBorder,
-        shadowElevation = if (palette.isDark || palette.isGlassActive) 0.dp else 1.5.dp,
-        allowShadow = !palette.isGlassActive,
+        borderColor = palette.subtleBorder,
+        shadowElevation = if (palette.isDark) 0.dp else 1.5.dp,
+        allowShadow = true,
         shadowColor = palette.softShadowColor
       ),
     contentAlignment = Alignment.CenterStart
@@ -413,35 +414,33 @@ fun SettingsGroupCard(
   content: @Composable () -> Unit
 ) {
   val palette = LocalPlayerPalette.current
-  val settings = LocalAppSettings.current
-  val radius = (settings.cornerRadiusDp * 0.6f).coerceAtLeast(6f).dp
 
-  Surface(
-    shape = RoundedCornerShape(radius),
-    color = palette.bg,
-    border = BorderStroke(1.dp, palette.border),
-    modifier = modifier.fillMaxWidth()
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(vertical = 4.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp)
   ) {
-    Column(
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp)
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        Text(
-          text = title.uppercase(),
-          fontSize = 10.sp,
-          fontWeight = FontWeight.Bold,
-          letterSpacing = 0.6.sp,
-          color = palette.muted
-        )
-        trailing?.invoke()
-      }
-      content()
+      Text(
+        text = title.uppercase(),
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.7.sp,
+        color = palette.muted
+      )
+      trailing?.invoke()
     }
+    content()
+    HorizontalDivider(
+      color = palette.subtleBorder.copy(alpha = 0.35f),
+      thickness = 0.75.dp,
+      modifier = Modifier.padding(top = 6.dp)
+    )
   }
 }
 

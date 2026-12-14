@@ -1772,8 +1772,8 @@ private fun VinylRecordPlatter(
         CoverArtImage(
           artworkPath = if (canLoadArtwork) artPath.takeIf { it.isNotEmpty() } else null,
           contentDescription = displayTrack?.title ?: "Now playing artwork",
-          thumbnailSizeDp = labelDp,
           cacheOnly = artworkCacheOnly,
+          highQuality = true,
           modifier = Modifier
             .fillMaxSize()
             .clip(CircleShape)

@@ -520,4 +520,11 @@ class YouTubeHubController(
       next
     }
   }
+
+  fun updateStreamTrackArtwork(trackId: String, newArtworkPath: String) {
+    _streamTracks.update { current ->
+      val existing = current[trackId] ?: return@update current
+      current + (trackId to existing.copy(artworkPath = newArtworkPath))
+    }
+  }
 }

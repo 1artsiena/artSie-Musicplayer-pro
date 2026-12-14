@@ -141,6 +141,25 @@ class SharedArtworkTransitionState {
     val isCompactHeight = heightDp < 560.dp
 
     return when (layout) {
+      NowPlayingLayout.DEFAULT -> {
+        if (isLandscape) {
+          val w = rootW * 0.44f
+          Rect(
+            left = shellOriginInRoot.left,
+            top = shellOriginInRoot.top,
+            right = shellOriginInRoot.left + w,
+            bottom = shellOriginInRoot.top + rootH
+          )
+        } else {
+          val heroFrac = if (isCompactHeight) 0.42f else 0.47f
+          Rect(
+            left = shellOriginInRoot.left,
+            top = shellOriginInRoot.top,
+            right = shellOriginInRoot.left + rootW,
+            bottom = shellOriginInRoot.top + rootH * heroFrac
+          )
+        }
+      }
       NowPlayingLayout.CURVED_COVER -> {
         if (isLandscape) {
           val w = rootW * 0.48f

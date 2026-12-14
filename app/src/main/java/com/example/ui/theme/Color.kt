@@ -3,11 +3,11 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 
-val DefaultBg = Color(0xFFF3F4F6)
-val DefaultCard = Color(0xFFFFFFFF)
-val DefaultText = Color(0xFF111827)
-val DefaultAccent = Color(0xFFF500D6)
-val DefaultTeal = Color(0xFF00D8FF)
+val DefaultBg = Color(0xFF090A0F)
+val DefaultCard = Color(0xFF131622)
+val DefaultText = Color(0xFFE2E8F0)
+val DefaultAccent = Color(0xFF818CF8)
+val DefaultTeal = Color(0xFF34D399)
 
 val DarkPlayerTop = Color(0xFF5E4B7D)
 val DarkPlayerMid = Color(0xFF3D3456)

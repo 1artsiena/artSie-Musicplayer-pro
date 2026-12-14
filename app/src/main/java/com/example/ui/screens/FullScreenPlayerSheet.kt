@@ -73,6 +73,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
 import com.example.ui.icons.AppIcons
+import com.example.ui.modals.NowPlayingLayoutPickerModal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -227,6 +228,7 @@ fun FullScreenPlayerSheet(
   onCycleRepeat: () -> Unit,
   onToggleFavorite: () -> Unit,
   onEditTrack: () -> Unit,
+  onSearchCoverArt: () -> Unit = {},
   onEditLyrics: () -> Unit,
   onImportLrc: () -> Unit,
   onAddToPlaylist: () -> Unit,
@@ -251,6 +253,7 @@ fun FullScreenPlayerSheet(
   lyricsMeta: ActiveLyricsSourceMeta = ActiveLyricsSourceMeta(),
   onOpenLyricsProvider: () -> Unit = {},
   onSwitchNowPlayingLayout: () -> Unit = {},
+  onSelectNowPlayingLayout: (NowPlayingLayout) -> Unit = { onSwitchNowPlayingLayout() },
   lyricsOffsetMs: Long = 0L,
   onOpenAlbum: () -> Unit = {},
   onOpenArtist: () -> Unit = {},
@@ -279,6 +282,7 @@ fun FullScreenPlayerSheet(
 
   val sharedTransition = LocalSharedArtworkTransition.current
   var showMoreMenu by remember { mutableStateOf(false) }
+  var showLayoutPickerModal by remember { mutableStateOf(false) }
   var landscapePlayerControlsHidden by remember { mutableStateOf(true) }
   var kineticSpotCenterInRoot by remember { mutableStateOf<Offset?>(null) }
   var kineticLyricsSizePx by remember { mutableStateOf(IntSize.Zero) }
@@ -512,7 +516,7 @@ fun FullScreenPlayerSheet(
             model = bgImageModel,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            targetSizePx = 1080,
+            targetSizePx = 1440,
             allowRgb565 = false,
             crossfade = true,
             fallbackResId = R.drawable.default_bg_wallpaper,
@@ -559,7 +563,7 @@ fun FullScreenPlayerSheet(
             model = lyricsWallpaperImageModel,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            targetSizePx = 1080,
+            targetSizePx = 1440,
             allowRgb565 = false,
             crossfade = true,
             fallbackResId = R.drawable.default_bg_wallpaper,
@@ -677,12 +681,12 @@ fun FullScreenPlayerSheet(
         landscapePlayerControlsHidden = landscapeMode
       }
 
-      if (isPortraitRechord && settings.nowPlayingLayout == NowPlayingLayout.CURVED_COVER) {
+      if (isPortraitRechord) {
         val portraitAudioOutputLabel = rememberAudioOutputDeviceLabel(bitPerfectStatus)
         HorizontalPager(
           state = playerPagerState,
           beyondViewportPageCount = 1,
-          userScrollEnabled = activeTab != PlayerSheetTab.NOW_PLAYING,
+          userScrollEnabled = false,
           modifier = Modifier.fillMaxSize()
         ) { pageIdx ->
           val pageTab = tabs[pageIdx.coerceIn(0, tabCount - 1)]
@@ -697,60 +701,173 @@ fun FullScreenPlayerSheet(
                   expandP <= 0.88f -> 0f
                   else -> ((expandP - 0.88f) / 0.11f).coerceIn(0f, 1f)
                 }
-                CurvedCoverPortraitStage(
-                  track = track,
-                  playbackState = playbackState,
-                  positionMsProvider = positionMsProvider,
-                  deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,
-                  lyrics = lyrics,
-                  lyricsClockSecState = lyricsClockSecState,
-                  lyricsMeta = lyricsMeta,
-                  bitPerfectStatus = bitPerfectStatus,
-                  voiceState = voiceState,
-                  isFavorite = isFavorite,
-                  compact = isCompactHeight,
-                  sidePadDp = sidePadDp,
-                  settings = settings,
-                  ambientPalette = ambientPalette,
-                  artworkRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
-                  centerLabelAlpha = handoffHeroAlpha,
-                  metadataRevealProgress = metadataRevealProgress,
-                  controlsRevealProgress = controlsRevealProgress,
-                  topBarRevealProgress = topBarRevealProgress,
-                  reportSharedLabelBounds = isTargetPage,
-                  isStageVisible = isTargetPage,
-                  showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && isTargetPage && !playerPagerState.isScrollInProgress,
-                  onShowMoreMenuChange = { showMoreMenu = it },
-                  onClose = onClose,
-                  onMicTap = onMicTap,
-                  onTogglePlayPause = onTogglePlayPause,
-                  onPrev = onPrev,
-                  onSwipePrev = onSwipePrev,
-                  onNext = onNext,
-                  onSeekTo = onSeekTo,
-                  onSetVolume = onSetVolume,
-                  onLockedVolumeAttempt = onLockedVolumeAttempt,
-                  onToggleFavorite = onToggleFavorite,
-                  onToggleShuffle = onToggleShuffle,
-                  onEditTrack = onEditTrack,
-                  onEditLyrics = onEditLyrics,
-                  onOpenLyricsProvider = onOpenLyricsProvider,
-                  onImportLrc = onImportLrc,
-                  onAddToPlaylist = onAddToPlaylist,
-                  onOpenSleepTimer = onOpenSleepTimer,
-                  onOpenSettings = onOpenSettings,
-                  onOpenAudioSettings = onOpenAudioSettings,
-                  onSwitchLayout = onSwitchNowPlayingLayout,
-                  onSelectTab = onSelectTab,
-                  lyricsOffsetMs = lyricsOffsetMs,
-                  onOpenAlbum = onOpenAlbum,
-                  onOpenArtist = onOpenArtist,
-                  onOpenSongInfo = onOpenSongInfo,
-                  onOpenLyricsOffset = onOpenLyricsOffset,
-                  onCopyLog = onCopyLog,
-                  onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
-                  onRequestDeleteFromDevice = onRequestDeleteFromDevice
-                )
+                when (settings.nowPlayingLayout) {
+                  NowPlayingLayout.DEFAULT -> {
+                    DefaultNowPlayingPortraitStage(
+                      track = track,
+                      playbackState = playbackState,
+                      positionMsProvider = positionMsProvider,
+                      deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,
+                      lyrics = lyrics,
+                      lyricsClockSecState = lyricsClockSecState,
+                      lyricsMeta = lyricsMeta,
+                      bitPerfectStatus = bitPerfectStatus,
+                      isFavorite = isFavorite,
+                      compact = isCompactHeight,
+                      sidePadDp = sidePadDp,
+                      ambientPalette = ambientPalette,
+                      artworkRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
+                      centerLabelAlpha = handoffHeroAlpha,
+                      metadataRevealProgress = metadataRevealProgress,
+                      controlsRevealProgress = controlsRevealProgress,
+                      topBarRevealProgress = topBarRevealProgress,
+                      reportSharedLabelBounds = isTargetPage,
+                      isStageVisible = isTargetPage,
+                      showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && isTargetPage && !playerPagerState.isScrollInProgress,
+                      onShowMoreMenuChange = { showMoreMenu = it },
+                      onClose = onClose,
+                      onTogglePlayPause = onTogglePlayPause,
+                      onPrev = onPrev,
+                      onSwipePrev = onSwipePrev,
+                      onNext = onNext,
+                      onSeekTo = onSeekTo,
+                      onSetVolume = onSetVolume,
+                      onLockedVolumeAttempt = onLockedVolumeAttempt,
+                      onToggleFavorite = onToggleFavorite,
+                      onEditTrack = onEditTrack,
+                      onSearchCoverArt = onSearchCoverArt,
+                      onEditLyrics = onEditLyrics,
+                      onOpenLyricsProvider = onOpenLyricsProvider,
+                      onImportLrc = onImportLrc,
+                      onAddToPlaylist = onAddToPlaylist,
+                      onOpenSleepTimer = onOpenSleepTimer,
+                      onOpenSettings = onOpenSettings,
+                      onOpenLayoutPicker = { showLayoutPickerModal = true },
+                      onSelectTab = onSelectTab,
+                      lyricsOffsetMs = lyricsOffsetMs,
+                      onOpenAlbum = onOpenAlbum,
+                      onOpenArtist = onOpenArtist,
+                      onOpenSongInfo = onOpenSongInfo,
+                      onOpenLyricsOffset = onOpenLyricsOffset,
+                      onCopyLog = onCopyLog,
+                      onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+                      onRequestDeleteFromDevice = onRequestDeleteFromDevice
+                    )
+                  }
+
+                  NowPlayingLayout.VINYL_TURNTABLE -> {
+                    VinylPortraitRechordStage(
+                      track = track,
+                      prevTrack = prevTrack,
+                      nextTrack = nextTrack ?: upNextTracks.firstOrNull(),
+                      playbackState = playbackState,
+                      positionMsProvider = positionMsProvider,
+                      deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,
+                      bassEnergyProvider = { spectrumProvider().bassEnergy },
+                      bitPerfectStatus = bitPerfectStatus,
+                      isFavorite = isFavorite,
+                      compact = isCompactHeight,
+                      statusBarTopDp = statusBarTopDp,
+                      sidePadDp = sidePadDp,
+                      settings = settings,
+                      ambientPalette = ambientPalette,
+                      vinylRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
+                      centerLabelAlpha = handoffHeroAlpha,
+                      metadataRevealProgress = metadataRevealProgress,
+                      controlsRevealProgress = controlsRevealProgress,
+                      topBarRevealProgress = topBarRevealProgress,
+                      reportSharedLabelBounds = isTargetPage,
+                      isStageVisible = isTargetPage,
+                      showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && isTargetPage && !playerPagerState.isScrollInProgress,
+                      onShowMoreMenuChange = { showMoreMenu = it },
+                      onClose = onClose,
+                      onTogglePlayPause = onTogglePlayPause,
+                      onPrev = onPrev,
+                      onSwipePrev = onSwipePrev,
+                      onNext = onNext,
+                      onSeekTo = onSeekTo,
+                      onSetVolume = onSetVolume,
+                      onLockedVolumeAttempt = onLockedVolumeAttempt,
+                      onToggleFavorite = onToggleFavorite,
+                      onEditTrack = onEditTrack,
+                      onSearchCoverArt = onSearchCoverArt,
+                      onEditLyrics = onEditLyrics,
+                      onOpenLyricsProvider = onOpenLyricsProvider,
+                      onImportLrc = onImportLrc,
+                      onAddToPlaylist = onAddToPlaylist,
+                      onOpenSleepTimer = onOpenSleepTimer,
+                      onOpenSettings = onOpenSettings,
+                      onOpenLayoutPicker = { showLayoutPickerModal = true },
+                      onSelectTab = onSelectTab,
+                      lyricsOffsetMs = lyricsOffsetMs,
+                      onOpenAlbum = onOpenAlbum,
+                      onOpenArtist = onOpenArtist,
+                      onOpenSongInfo = onOpenSongInfo,
+                      onOpenLyricsOffset = onOpenLyricsOffset,
+                      onCopyLog = onCopyLog,
+                      onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+                      onRequestDeleteFromDevice = onRequestDeleteFromDevice
+                    )
+                  }
+
+                  NowPlayingLayout.CURVED_COVER -> {
+                    CurvedCoverPortraitStage(
+                      track = track,
+                      playbackState = playbackState,
+                      positionMsProvider = positionMsProvider,
+                      deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,
+                      lyrics = lyrics,
+                      lyricsClockSecState = lyricsClockSecState,
+                      lyricsMeta = lyricsMeta,
+                      bitPerfectStatus = bitPerfectStatus,
+                      voiceState = voiceState,
+                      isFavorite = isFavorite,
+                      compact = isCompactHeight,
+                      sidePadDp = sidePadDp,
+                      settings = settings,
+                      ambientPalette = ambientPalette,
+                      artworkRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
+                      centerLabelAlpha = handoffHeroAlpha,
+                      metadataRevealProgress = metadataRevealProgress,
+                      controlsRevealProgress = controlsRevealProgress,
+                      topBarRevealProgress = topBarRevealProgress,
+                      reportSharedLabelBounds = isTargetPage,
+                      isStageVisible = isTargetPage,
+                      showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && isTargetPage && !playerPagerState.isScrollInProgress,
+                      onShowMoreMenuChange = { showMoreMenu = it },
+                      onClose = onClose,
+                      onMicTap = onMicTap,
+                      onTogglePlayPause = onTogglePlayPause,
+                      onPrev = onPrev,
+                      onSwipePrev = onSwipePrev,
+                      onNext = onNext,
+                      onSeekTo = onSeekTo,
+                      onSetVolume = onSetVolume,
+                      onLockedVolumeAttempt = onLockedVolumeAttempt,
+                      onToggleFavorite = onToggleFavorite,
+                      onToggleShuffle = onToggleShuffle,
+                      onEditTrack = onEditTrack,
+                      onSearchCoverArt = onSearchCoverArt,
+                      onEditLyrics = onEditLyrics,
+                      onOpenLyricsProvider = onOpenLyricsProvider,
+                      onImportLrc = onImportLrc,
+                      onAddToPlaylist = onAddToPlaylist,
+                      onOpenSleepTimer = onOpenSleepTimer,
+                      onOpenSettings = onOpenSettings,
+                      onOpenAudioSettings = onOpenAudioSettings,
+                      onSwitchLayout = { showLayoutPickerModal = true },
+                      onSelectTab = onSelectTab,
+                      lyricsOffsetMs = lyricsOffsetMs,
+                      onOpenAlbum = onOpenAlbum,
+                      onOpenArtist = onOpenArtist,
+                      onOpenSongInfo = onOpenSongInfo,
+                      onOpenLyricsOffset = onOpenLyricsOffset,
+                      onCopyLog = onCopyLog,
+                      onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
+                      onRequestDeleteFromDevice = onRequestDeleteFromDevice
+                    )
+                  }
+                }
               }
 
               PlayerSheetTab.LYRICS -> {
@@ -789,6 +906,7 @@ fun FullScreenPlayerSheet(
                     onClose = onClose,
                     onOpenSleepTimer = onOpenSleepTimer,
                     onEditTrack = onEditTrack,
+                    onSearchCoverArt = onSearchCoverArt,
                     onEditLyrics = onEditLyrics,
                     onOpenLyricsProvider = onOpenLyricsProvider,
                     onImportLrc = onImportLrc,
@@ -804,7 +922,9 @@ fun FullScreenPlayerSheet(
                     onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
                     onRequestDeleteFromDevice = onRequestDeleteFromDevice,
                     currentLayout = settings.nowPlayingLayout,
-                    onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
+                    onSwitchNowPlayingLayout = { showLayoutPickerModal = true },
+                    primaryTint = ambientPalette.onAmbientPrimary,
+                    secondaryTint = ambientPalette.onAmbientSecondary
                   )
                   Box(
                     modifier = Modifier
@@ -849,15 +969,19 @@ fun FullScreenPlayerSheet(
                     LandscapeBottomTabIconRow(
                       activeTab = activeTab,
                       onSelectTab = onSelectTab,
+                      activeTint = ambientPalette.onAmbientPrimary,
+                      inactiveTint = ambientPalette.onAmbientSecondary.copy(alpha = 0.78f),
+                      showIndicator = false,
                       modifier = Modifier.fillMaxWidth()
                     )
                     Text(
                       text = portraitAudioOutputLabel,
                       fontSize = 11.sp,
                       fontWeight = FontWeight.Medium,
-                      color = Color.White.copy(alpha = 0.54f),
+                      color = ambientPalette.onAmbientSecondary,
                       maxLines = 1,
-                      overflow = TextOverflow.Ellipsis
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.testTag("fs_audio_output_label")
                     )
                   }
                 }
@@ -899,6 +1023,7 @@ fun FullScreenPlayerSheet(
                     onClose = onClose,
                     onOpenSleepTimer = onOpenSleepTimer,
                     onEditTrack = onEditTrack,
+                    onSearchCoverArt = onSearchCoverArt,
                     onEditLyrics = onEditLyrics,
                     onOpenLyricsProvider = onOpenLyricsProvider,
                     onImportLrc = onImportLrc,
@@ -914,7 +1039,9 @@ fun FullScreenPlayerSheet(
                     onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
                     onRequestDeleteFromDevice = onRequestDeleteFromDevice,
                     currentLayout = settings.nowPlayingLayout,
-                    onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
+                    onSwitchNowPlayingLayout = { showLayoutPickerModal = true },
+                    primaryTint = ambientPalette.onAmbientPrimary,
+                    secondaryTint = ambientPalette.onAmbientSecondary
                   )
                   Box(
                     modifier = Modifier
@@ -951,346 +1078,24 @@ fun FullScreenPlayerSheet(
                     LandscapeBottomTabIconRow(
                       activeTab = activeTab,
                       onSelectTab = onSelectTab,
+                      activeTint = ambientPalette.onAmbientPrimary,
+                      inactiveTint = ambientPalette.onAmbientSecondary.copy(alpha = 0.78f),
+                      showIndicator = false,
                       modifier = Modifier.fillMaxWidth()
                     )
                     Text(
                       text = portraitAudioOutputLabel,
                       fontSize = 11.sp,
                       fontWeight = FontWeight.Medium,
-                      color = Color.White.copy(alpha = 0.54f),
+                      color = ambientPalette.onAmbientSecondary,
                       maxLines = 1,
-                      overflow = TextOverflow.Ellipsis
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.testTag("fs_audio_output_label")
                     )
                   }
                 }
               }
             }
-          }
-        }
-      } else if (isPortraitRechord) {
-        Box(modifier = Modifier.fillMaxSize()) {
-          Column(modifier = Modifier.fillMaxSize()) {
-            // Full-bleed stage starting at y = 0 (behind the status bar)
-            Box(
-              modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-            ) {
-              HorizontalPager(
-                state = playerPagerState,
-                beyondViewportPageCount = 1,
-                userScrollEnabled = activeTab != PlayerSheetTab.NOW_PLAYING,
-                modifier = Modifier.fillMaxSize()
-              ) { pageIdx ->
-                val pageTab = tabs[pageIdx.coerceIn(0, tabCount - 1)]
-
-                Box(modifier = Modifier.fillMaxSize()) {
-                  when (pageTab) {
-                    PlayerSheetTab.NOW_PLAYING -> {
-                      val isTargetPage = playerPagerState.currentPage == pageIdx
-                      val handoffLabelAlpha = when {
-                        !sharedTransitionActive -> vinylRevealProgress
-                        !isTargetPage -> 1f
-                        expandP >= 0.99f -> 1f
-                        expandP <= 0.88f -> 0f
-                        else -> ((expandP - 0.88f) / 0.11f).coerceIn(0f, 1f)
-                      }
-                      VinylTurntableStage(
-                        track = track,
-                        prevTrack = prevTrack,
-                        nextTrack = nextTrack ?: upNextTracks.firstOrNull(),
-                        durationMs = playbackState.durationMs.takeIf { it > 0L } ?: track?.durationMs ?: 0L,
-                        positionMsProvider = positionMsProvider,
-                        hasAudioStarted = playbackState.hasAudioStarted,
-                        canLoadArtwork = true,
-                        artworkCacheOnly = deferUncachedRemoteArtwork,
-                        isPlaying = playbackState.isPlaying,
-                        bassEnergyProvider = { spectrumProvider().bassEnergy },
-                        isCompactHeight = isCompactHeight,
-                        fullBleedPortrait = true,
-                        statusBarTopDp = statusBarTopDp,
-                        settings = settings,
-                        ambientPalette = ambientPalette,
-                        platterRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
-                        centerLabelAlpha = handoffLabelAlpha,
-                        reportSharedLabelBounds = isTargetPage,
-                        isStageVisible = isTargetPage,
-                        onSeekToMs = onSeekTo,
-                        onSwipeNext = onNext,
-                        onSwipePrev = onSwipePrev
-                      )
-                    }
-
-                    PlayerSheetTab.LYRICS -> {
-                      Box(
-                        modifier = Modifier
-                          .fillMaxSize()
-                          .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
-                          .padding(
-                            top = statusBarTopDp + topBarHeightDp + if (isCompactHeight) 6.dp else 10.dp,
-                            start = sidePadDp,
-                            end = sidePadDp,
-                            bottom = if (isCompactHeight) 2.dp else 6.dp
-                          ),
-                        contentAlignment = Alignment.Center
-                      ) {
-                        KaraokeLyricsStage(
-                          lyrics = lyrics,
-                          curSecState = lyricsClockSecState,
-                          activeSource = playbackState.activeSource,
-                          hasMidiAttachment = playbackState.hasMidiAttachment,
-                          attachedMidiName = playbackState.attachedMidiName,
-                          showSourceToggle = true,
-                          isLandscape = false,
-                          isSplitPane = false,
-                          settings = settings,
-                          precomputedKineticBeats = kineticBeats,
-                          onKineticBoundsPositioned = { centerInRoot, sizePx ->
-                            if (playerPagerState.currentPage == pageIdx) {
-                              val prevC = kineticSpotCenterInRoot
-                              if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
-                                kineticSpotCenterInRoot = centerInRoot
-                              }
-                              if (sizePx != kineticLyricsSizePx) {
-                                kineticLyricsSizePx = sizePx
-                              }
-                            }
-                          },
-                          onSwitchSource = onSwitchPlaybackSource,
-                          onSeekToMs = onSeekFromLyricsLineMs,
-                          lyricsMeta = lyricsMeta,
-                          onOpenLyricsProvider = onOpenLyricsProvider
-                        )
-                      }
-                    }
-
-                    PlayerSheetTab.SHUFFLE -> {
-                      Box(
-                        modifier = Modifier
-                          .fillMaxSize()
-                          .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
-                          .padding(
-                            top = statusBarTopDp + topBarHeightDp + if (isCompactHeight) 6.dp else 10.dp,
-                            start = sidePadDp,
-                            end = sidePadDp,
-                            bottom = if (isCompactHeight) 2.dp else 6.dp
-                          ),
-                        contentAlignment = Alignment.Center
-                      ) {
-                        NowPlayingShuffleTabContent(
-                          allTracks = allTracks,
-                          upNextTracks = upNextTracks,
-                          shuffleEnabled = playbackState.shuffleEnabled,
-                          favoriteCount = favoriteCount,
-                          compact = isCompactHeight,
-                          onToggleShuffle = onToggleShuffle,
-                          onShuffleAll = onShuffleAll,
-                          onShuffleFavorites = onShuffleFavorites,
-                          onReshuffleUpNext = onReshuffleUpNext,
-                          onAddRandomToQueue = onAddRandomToQueue,
-                          onSaveQueueAsPlaylist = onSaveQueueAsPlaylist,
-                          onClearUpNext = onClearUpNext,
-                          onSkipToTrack = onSkipToQueueTrack,
-                          onPlayTrackNext = onPlayTrackNextInQueue,
-                          onReorderQueue = onReorderUpNextQueue,
-                          onRemoveFromQueue = onRemoveFromQueue,
-                          onPickAudioFiles = onPickAudioFiles
-                        )
-                      }
-                    }
-                  }
-                }
-              }
-
-              // Bottom-left voice mic button above controls
-              Box(
-                modifier = Modifier
-                  .align(Alignment.BottomCenter)
-                  .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
-                  .padding(horizontal = sidePadDp)
-                  .widthIn(max = 500.dp)
-                  .fillMaxWidth()
-                  .padding(bottom = if (isCompactHeight) 4.dp else 8.dp)
-                  .graphicsLayer {
-                    alpha = controlsRevealProgress
-                    translationY = (1f - controlsRevealProgress) * 20.dp.toPx()
-                  },
-                contentAlignment = Alignment.BottomStart
-              ) {
-                val isVoiceActive = voiceState.mode == VoiceListeningMode.ONE_SHOT
-                IconButton(
-                  onClick = onMicTap,
-                  modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(if (isCompactHeight) 36.dp else 42.dp)
-                    .clip(CircleShape)
-                    .background(if (isVoiceActive) palette.accent else Color.White.copy(alpha = 0.14f))
-                    .then(
-                      if (isVoiceActive) Modifier.border(1.5.dp, Color.White, CircleShape) else Modifier
-                    )
-                    .testTag("fs_voice_mic_button")
-                ) {
-                  Icon(
-                    imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
-                    contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
-                    tint = Color.White,
-                    modifier = Modifier.size(if (isCompactHeight) 18.dp else 20.dp)
-                  )
-                }
-              }
-
-              // Bottom-right More menu on Now Playing (keeping top-right tonearm unobstructed)
-              if (activeTab == PlayerSheetTab.NOW_PLAYING) {
-                Box(
-                  modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
-                    .padding(end = sidePadDp, bottom = if (isCompactHeight) 4.dp else 8.dp)
-                    .graphicsLayer {
-                      alpha = controlsRevealProgress
-                      translationY = (1f - controlsRevealProgress) * 20.dp.toPx()
-                    },
-                  contentAlignment = Alignment.BottomEnd
-                ) {
-                  FullScreenMoreMenuButton(
-                    track = track,
-                    compact = isCompactHeight,
-                    showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && !playerPagerState.isScrollInProgress,
-                    onShowMoreMenuChange = { showMoreMenu = it },
-                    onEditTrack = onEditTrack,
-                    onEditLyrics = onEditLyrics,
-                    onOpenLyricsProvider = onOpenLyricsProvider,
-                    onImportLrc = onImportLrc,
-                    onAddToPlaylist = onAddToPlaylist,
-                    onOpenSleepTimer = onOpenSleepTimer,
-                    onOpenSettings = onOpenSettings,
-                    lyricsOffsetMs = lyricsOffsetMs,
-                    onOpenAlbum = onOpenAlbum,
-                    onOpenArtist = onOpenArtist,
-                    onOpenSongInfo = onOpenSongInfo,
-                    onOpenLyricsOffset = onOpenLyricsOffset,
-                    onCopyLog = onCopyLog,
-                    onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
-                    onRequestDeleteFromDevice = onRequestDeleteFromDevice,
-                    currentLayout = settings.nowPlayingLayout,
-                    onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
-                  )
-                }
-              }
-            }
-
-            // Bottom metadata, volume slider, and transport controls
-            Box(
-              modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
-                .padding(
-                  start = sidePadDp,
-                  end = sidePadDp,
-                  bottom = if (isCompactHeight) 4.dp else 8.dp
-                )
-                .graphicsLayer {
-                  alpha = controlsRevealProgress
-                  translationY = (1f - controlsRevealProgress) * 34.dp.toPx()
-                },
-              contentAlignment = Alignment.Center
-            ) {
-              CompactPlayerControlsDeck(
-                track = track,
-                playbackState = playbackState,
-                lyrics = lyrics,
-                lyricsClockSecState = lyricsClockSecState,
-                lyricsMeta = lyricsMeta,
-                lyricsSettings = settings.lyrics,
-                bassEnergyProvider = { spectrumProvider().bassEnergy },
-                isFavorite = isFavorite,
-                activeTab = activeTab,
-                metadataRevealProgress = metadataRevealProgress,
-                compact = isCompactHeight,
-                isLandscape = false,
-                playerControlsHidden = false,
-                isVolumeLocked = bitPerfectStatus.isBitPerfectActive && playbackState.activeSource == PlaybackSource.AUDIO,
-                onAddToPlaylist = onAddToPlaylist,
-                onToggleFavorite = onToggleFavorite,
-                onSetVolume = onSetVolume,
-                onLockedVolumeAttempt = onLockedVolumeAttempt,
-                onSeekBy = onSeekBy,
-                onTogglePlayPause = onTogglePlayPause,
-                onPrev = onPrev,
-                onNext = onNext,
-                onToggleShuffle = onToggleShuffle,
-                onCycleRepeat = onCycleRepeat,
-                onSelectTab = { tab ->
-                  if (tab == activeTab) {
-                    val wantedIdx = tabs.indexOf(tab).coerceAtLeast(0)
-                    if (playerPagerState.currentPage != wantedIdx) {
-                      scope.launch { playerPagerState.scrollToPage(wantedIdx) }
-                    }
-                  } else {
-                    onSelectTab(tab)
-                  }
-                },
-                modifier = Modifier.widthIn(max = 500.dp)
-              )
-            }
-          }
-
-          // Floating Top Bar inside status bar insets (omits top-right More icon on NOW_PLAYING so tonearm & counterweight shine cleanly)
-          Box(
-            modifier = Modifier
-              .align(Alignment.TopCenter)
-              .fillMaxWidth()
-              .statusBarsPadding()
-              .windowInsetsPadding(WindowInsets.displayCutout.only(cutoutSides))
-              .padding(
-                start = sidePadDp,
-                end = sidePadDp,
-                top = if (isCompactHeight) 2.dp else 4.dp
-              )
-              .onSizeChanged { if (it.height != topBarHeightPx) topBarHeightPx = it.height }
-              .graphicsLayer {
-                alpha = topBarRevealProgress
-                translationY = -(1f - topBarRevealProgress) * 24.dp.toPx()
-              }
-          ) {
-            FullScreenTopBar(
-              track = track,
-              activeTab = activeTab,
-              isSplitPane = false,
-              isLandscape = false,
-              compact = isCompactHeight,
-              showMoreButtonInTopBar = activeTab != PlayerSheetTab.NOW_PLAYING,
-              reserveTopRightTonearmSpace = activeTab == PlayerSheetTab.NOW_PLAYING,
-              activeSource = playbackState.activeSource,
-              hasMidiAttachment = playbackState.hasMidiAttachment,
-              attachedMidiName = playbackState.attachedMidiName,
-              bitPerfectStatus = bitPerfectStatus,
-              voiceState = voiceState,
-              onMicTap = onMicTap,
-              onSwitchSource = onSwitchPlaybackSource,
-              showMoreMenu = showMoreMenu && activeTab != PlayerSheetTab.NOW_PLAYING && !playerPagerState.isScrollInProgress,
-              onShowMoreMenuChange = { showMoreMenu = it },
-              onClose = onClose,
-              onOpenSleepTimer = onOpenSleepTimer,
-              onEditTrack = onEditTrack,
-              onEditLyrics = onEditLyrics,
-              onOpenLyricsProvider = onOpenLyricsProvider,
-              onImportLrc = onImportLrc,
-              onAddToPlaylist = onAddToPlaylist,
-              onOpenSettings = onOpenSettings,
-              onOpenAudioSettings = onOpenAudioSettings,
-              lyricsOffsetMs = lyricsOffsetMs,
-              onOpenAlbum = onOpenAlbum,
-              onOpenArtist = onOpenArtist,
-              onOpenSongInfo = onOpenSongInfo,
-              onOpenLyricsOffset = onOpenLyricsOffset,
-              onCopyLog = onCopyLog,
-              onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
-              onRequestDeleteFromDevice = onRequestDeleteFromDevice,
-              currentLayout = settings.nowPlayingLayout,
-              onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
-            )
           }
         }
       } else if (isLandscapeRechord) {
@@ -1298,7 +1103,7 @@ fun FullScreenPlayerSheet(
           HorizontalPager(
             state = playerPagerState,
             beyondViewportPageCount = 1,
-            userScrollEnabled = activeTab != PlayerSheetTab.NOW_PLAYING,
+            userScrollEnabled = false,
             modifier = Modifier.fillMaxSize()
           ) { pageIdx ->
             val pageTab = tabs[pageIdx.coerceIn(0, tabCount - 1)]
@@ -1350,6 +1155,7 @@ fun FullScreenPlayerSheet(
                       onToggleFavorite = onToggleFavorite,
                       onToggleShuffle = onToggleShuffle,
                       onEditTrack = onEditTrack,
+                      onSearchCoverArt = onSearchCoverArt,
                       onEditLyrics = onEditLyrics,
                       onOpenLyricsProvider = onOpenLyricsProvider,
                       onImportLrc = onImportLrc,
@@ -1357,7 +1163,7 @@ fun FullScreenPlayerSheet(
                       onOpenSleepTimer = onOpenSleepTimer,
                       onOpenSettings = onOpenSettings,
                       onOpenAudioSettings = onOpenAudioSettings,
-                      onSwitchLayout = onSwitchNowPlayingLayout,
+                      onSwitchLayout = { showLayoutPickerModal = true },
                       onSelectTab = onSelectTab,
                       lyricsOffsetMs = lyricsOffsetMs,
                       onOpenAlbum = onOpenAlbum,
@@ -1409,6 +1215,7 @@ fun FullScreenPlayerSheet(
                       onToggleFavorite = onToggleFavorite,
                       onToggleShuffle = onToggleShuffle,
                       onEditTrack = onEditTrack,
+                      onSearchCoverArt = onSearchCoverArt,
                       onEditLyrics = onEditLyrics,
                       onOpenLyricsProvider = onOpenLyricsProvider,
                       onImportLrc = onImportLrc,
@@ -1416,7 +1223,7 @@ fun FullScreenPlayerSheet(
                       onOpenSleepTimer = onOpenSleepTimer,
                       onOpenSettings = onOpenSettings,
                       onOpenAudioSettings = onOpenAudioSettings,
-                      onSwitchLayout = onSwitchNowPlayingLayout,
+                      onSwitchLayout = { showLayoutPickerModal = true },
                       onSelectTab = onSelectTab,
                       lyricsOffsetMs = lyricsOffsetMs,
                       onOpenAlbum = onOpenAlbum,
@@ -1466,6 +1273,7 @@ fun FullScreenPlayerSheet(
                       onClose = onClose,
                       onOpenSleepTimer = onOpenSleepTimer,
                       onEditTrack = onEditTrack,
+                      onSearchCoverArt = onSearchCoverArt,
                       onEditLyrics = onEditLyrics,
                       onOpenLyricsProvider = onOpenLyricsProvider,
                       onImportLrc = onImportLrc,
@@ -1481,7 +1289,9 @@ fun FullScreenPlayerSheet(
                       onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
                       onRequestDeleteFromDevice = onRequestDeleteFromDevice,
                       currentLayout = settings.nowPlayingLayout,
-                      onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
+                      onSwitchNowPlayingLayout = { showLayoutPickerModal = true },
+                      primaryTint = ambientPalette.onAmbientPrimary,
+                      secondaryTint = ambientPalette.onAmbientSecondary
                     )
                     Box(
                       modifier = Modifier
@@ -1520,6 +1330,8 @@ fun FullScreenPlayerSheet(
                     LandscapeBottomTabIconRow(
                       activeTab = activeTab,
                       onSelectTab = onSelectTab,
+                      activeTint = ambientPalette.onAmbientPrimary,
+                      inactiveTint = ambientPalette.onAmbientSecondary.copy(alpha = 0.72f),
                       modifier = Modifier.fillMaxWidth()
                     )
                   }
@@ -1561,6 +1373,7 @@ fun FullScreenPlayerSheet(
                       onClose = onClose,
                       onOpenSleepTimer = onOpenSleepTimer,
                       onEditTrack = onEditTrack,
+                      onSearchCoverArt = onSearchCoverArt,
                       onEditLyrics = onEditLyrics,
                       onOpenLyricsProvider = onOpenLyricsProvider,
                       onImportLrc = onImportLrc,
@@ -1576,7 +1389,9 @@ fun FullScreenPlayerSheet(
                       onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
                       onRequestDeleteFromDevice = onRequestDeleteFromDevice,
                       currentLayout = settings.nowPlayingLayout,
-                      onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
+                      onSwitchNowPlayingLayout = { showLayoutPickerModal = true },
+                      primaryTint = ambientPalette.onAmbientPrimary,
+                      secondaryTint = ambientPalette.onAmbientSecondary
                     )
                     Box(
                       modifier = Modifier
@@ -1608,6 +1423,8 @@ fun FullScreenPlayerSheet(
                     LandscapeBottomTabIconRow(
                       activeTab = activeTab,
                       onSelectTab = onSelectTab,
+                      activeTint = ambientPalette.onAmbientPrimary,
+                      inactiveTint = ambientPalette.onAmbientSecondary.copy(alpha = 0.72f),
                       modifier = Modifier.fillMaxWidth()
                     )
                   }
@@ -1659,6 +1476,7 @@ fun FullScreenPlayerSheet(
               onClose = onClose,
               onOpenSleepTimer = onOpenSleepTimer,
               onEditTrack = onEditTrack,
+              onSearchCoverArt = onSearchCoverArt,
               onEditLyrics = onEditLyrics,
               onOpenLyricsProvider = onOpenLyricsProvider,
               onImportLrc = onImportLrc,
@@ -1674,7 +1492,9 @@ fun FullScreenPlayerSheet(
               onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
               onRequestDeleteFromDevice = onRequestDeleteFromDevice,
               currentLayout = settings.nowPlayingLayout,
-              onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
+              onSwitchNowPlayingLayout = { showLayoutPickerModal = true },
+              primaryTint = ambientPalette.onAmbientPrimary,
+              secondaryTint = ambientPalette.onAmbientSecondary
             )
           }
 
@@ -1691,7 +1511,7 @@ fun FullScreenPlayerSheet(
             HorizontalPager(
               state = playerPagerState,
               beyondViewportPageCount = 1,
-              userScrollEnabled = activeTab != PlayerSheetTab.NOW_PLAYING,
+              userScrollEnabled = false,
               modifier = Modifier.fillMaxSize()
             ) { pageIdx ->
               val pageTab = tabs[pageIdx.coerceIn(0, tabCount - 1)]
@@ -1881,6 +1701,23 @@ fun FullScreenPlayerSheet(
         }
       }
     }
+
+    if (showLayoutPickerModal) {
+      val pickerAudioSpec = rememberAudioSpecSummary(track = track, bitPerfectStatus = bitPerfectStatus)
+      val pickerAudioOutput = rememberAudioOutputDeviceLabel(bitPerfectStatus = bitPerfectStatus)
+      NowPlayingLayoutPickerModal(
+        currentLayout = settings.nowPlayingLayout,
+        artworkPath = effectiveArtworkPath,
+        ambientPalette = ambientPalette,
+        audioSpecLine = pickerAudioSpec,
+        audioOutputLabel = pickerAudioOutput,
+        onDismiss = { showLayoutPickerModal = false },
+        onApply = { chosen ->
+          onSelectNowPlayingLayout(chosen)
+          showLayoutPickerModal = false
+        }
+      )
+    }
   }
 }
 
@@ -1891,6 +1728,7 @@ internal fun FullScreenMoreMenuButton(
   showMoreMenu: Boolean,
   onShowMoreMenuChange: (Boolean) -> Unit,
   onEditTrack: () -> Unit,
+  onSearchCoverArt: () -> Unit = {},
   onEditLyrics: () -> Unit,
   onOpenLyricsProvider: () -> Unit,
   onImportLrc: () -> Unit,
@@ -1909,7 +1747,8 @@ internal fun FullScreenMoreMenuButton(
   onSwitchNowPlayingLayout: (() -> Unit)? = null,
   buttonSizeDp: Dp? = null,
   containerColor: Color = Color.White.copy(alpha = 0.14f),
-  border: BorderStroke? = null
+  border: BorderStroke? = null,
+  iconTint: Color = Color.White
 ) {
   val palette = LocalPlayerPalette.current
   val btnSize = buttonSizeDp ?: if (compact) 34.dp else 40.dp
@@ -1928,7 +1767,7 @@ internal fun FullScreenMoreMenuButton(
       Icon(
         imageVector = AppIcons.MoreHoriz,
         contentDescription = "More options",
-        tint = Color.White,
+        tint = iconTint,
         modifier = Modifier.size(iconSize)
       )
     }
@@ -1949,16 +1788,8 @@ internal fun FullScreenMoreMenuButton(
     ) {
       if (currentLayout != null && onSwitchNowPlayingLayout != null) {
         DropdownMenuItem(
-          text = {
-            Text(
-              if (currentLayout == NowPlayingLayout.CURVED_COVER) {
-                "Switch to Vinyl Turntable"
-              } else {
-                "Switch to Curved Cover"
-              }
-            )
-          },
-          leadingIcon = { Icon(AppIcons.Album, contentDescription = null) },
+          text = { Text("Now Playing layout") },
+          leadingIcon = { Icon(AppIcons.LayoutSwitch, contentDescription = null) },
           colors = menuItemColors,
           onClick = {
             onShowMoreMenuChange(false)
@@ -1975,6 +1806,17 @@ internal fun FullScreenMoreMenuButton(
           onClick = {
             onShowMoreMenuChange(false)
             onEditTrack()
+          }
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        DropdownMenuItem(
+          text = { Text("Search Cover Art (YT Music)") },
+          leadingIcon = { Icon(AppIcons.Album, contentDescription = null) },
+          colors = menuItemColors,
+          modifier = Modifier.testTag("fs_menu_search_cover_art"),
+          onClick = {
+            onShowMoreMenuChange(false)
+            onSearchCoverArt()
           }
         )
         HorizontalDivider(thickness = 0.5.dp, color = palette.border)
@@ -2149,6 +1991,7 @@ private fun FullScreenTopBar(
   onClose: () -> Unit,
   onOpenSleepTimer: () -> Unit,
   onEditTrack: () -> Unit,
+  onSearchCoverArt: () -> Unit = {},
   onEditLyrics: () -> Unit,
   onOpenLyricsProvider: () -> Unit,
   onImportLrc: () -> Unit,
@@ -2164,7 +2007,9 @@ private fun FullScreenTopBar(
   onRequestRemoveFromLibrary: () -> Unit = {},
   onRequestDeleteFromDevice: () -> Unit = {},
   currentLayout: NowPlayingLayout? = null,
-  onSwitchNowPlayingLayout: (() -> Unit)? = null
+  onSwitchNowPlayingLayout: (() -> Unit)? = null,
+  primaryTint: Color = Color.White,
+  secondaryTint: Color = Color.White.copy(alpha = 0.72f)
 ) {
   val palette = LocalPlayerPalette.current
   val btnSize = if (compact) 34.dp else 40.dp
@@ -2178,13 +2023,13 @@ private fun FullScreenTopBar(
         .minimumInteractiveComponentSize()
         .size(btnSize)
         .clip(CircleShape)
-        .background(Color.White.copy(alpha = 0.14f))
+        .background(primaryTint.copy(alpha = 0.14f))
         .testTag("fs_collapse_button")
     ) {
       Icon(
         imageVector = Icons.Rounded.KeyboardArrowDown,
         contentDescription = "Minimize player",
-        tint = Color.White,
+        tint = primaryTint,
         modifier = Modifier.size(if (compact) 20.dp else 24.dp)
       )
     }
@@ -2198,16 +2043,16 @@ private fun FullScreenTopBar(
         .minimumInteractiveComponentSize()
         .size(btnSize)
         .clip(CircleShape)
-        .background(if (isVoiceActive) palette.accent else Color.White.copy(alpha = 0.14f))
+        .background(if (isVoiceActive) palette.accent else primaryTint.copy(alpha = 0.14f))
         .then(
-          if (isVoiceActive) Modifier.border(1.5.dp, Color.White, CircleShape) else Modifier
+          if (isVoiceActive) Modifier.border(1.5.dp, primaryTint, CircleShape) else Modifier
         )
         .testTag("fs_voice_mic_button")
     ) {
       Icon(
         imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
         contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
-        tint = Color.White,
+        tint = primaryTint,
         modifier = Modifier.size(if (compact) 18.dp else 20.dp)
       )
     }
@@ -2221,6 +2066,7 @@ private fun FullScreenTopBar(
       showMoreMenu = showMoreMenu,
       onShowMoreMenuChange = onShowMoreMenuChange,
       onEditTrack = onEditTrack,
+      onSearchCoverArt = onSearchCoverArt,
       onEditLyrics = onEditLyrics,
       onOpenLyricsProvider = onOpenLyricsProvider,
       onImportLrc = onImportLrc,
@@ -2236,7 +2082,9 @@ private fun FullScreenTopBar(
       onRequestRemoveFromLibrary = onRequestRemoveFromLibrary,
       onRequestDeleteFromDevice = onRequestDeleteFromDevice,
       currentLayout = currentLayout,
-      onSwitchNowPlayingLayout = onSwitchNowPlayingLayout
+      onSwitchNowPlayingLayout = onSwitchNowPlayingLayout,
+      containerColor = primaryTint.copy(alpha = 0.14f),
+      iconTint = primaryTint
     )
   }
 
@@ -2273,7 +2121,7 @@ private fun FullScreenTopBar(
             fontSize = if (compact) 9.5.sp else 10.5.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.1.sp,
-            color = Color.White.copy(alpha = 0.7f),
+            color = secondaryTint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
@@ -2282,7 +2130,7 @@ private fun FullScreenTopBar(
               text = track.album,
               fontSize = if (compact) 10.5.sp else 11.5.sp,
               fontWeight = FontWeight.Medium,
-              color = Color.White.copy(alpha = 0.9f),
+              color = primaryTint.copy(alpha = 0.90f),
               maxLines = 1,
               modifier = Modifier.basicMarquee(
                 iterations = Int.MAX_VALUE,
@@ -2334,7 +2182,7 @@ private fun FullScreenTopBar(
             modifier = Modifier
               .size(width = 36.dp, height = 3.5.dp)
               .clip(CircleShape)
-              .background(Color.White.copy(alpha = 0.34f))
+              .background(primaryTint.copy(alpha = 0.42f))
           )
         }
       }
@@ -2363,7 +2211,7 @@ private fun FullScreenTopBar(
             fontSize = if (compact) 9.5.sp else 10.5.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.1.sp,
-            color = Color.White.copy(alpha = 0.72f),
+            color = secondaryTint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
@@ -2372,7 +2220,7 @@ private fun FullScreenTopBar(
               text = track.album,
               fontSize = if (compact) 10.5.sp else 11.5.sp,
               fontWeight = FontWeight.Medium,
-              color = Color.White.copy(alpha = 0.9f),
+              color = primaryTint.copy(alpha = 0.90f),
               maxLines = 1,
               modifier = Modifier.basicMarquee(
                 iterations = Int.MAX_VALUE,
@@ -3212,9 +3060,8 @@ private fun KaraokeLyricsStage(
         .weight(1f)
         .fillMaxWidth()
         .padding(
-          start = if (isLandscape) 56.dp else 0.dp,
-          end = if (isLandscape) 56.dp else 0.dp,
-          bottom = 36.dp
+          start = if (isLandscape) 40.dp else 0.dp,
+          end = if (isLandscape) 40.dp else 0.dp
         ),
       contentAlignment = Alignment.Center
     ) {
@@ -3334,73 +3181,72 @@ private fun KaraokeLyricsStage(
           )
 
           if (isLandscape) {
-            Spacer(Modifier.height(80.dp))
+            Spacer(Modifier.height(8.dp))
           }
         }
       }
+    }
 
-      if (lyricsMeta.sourceLabel.isNotBlank() || lyricsMeta.isAutoSearching) {
-        Surface(
-          shape = CircleShape,
-          color = Color.Black.copy(alpha = 0.42f),
-          border = BorderStroke(
-            1.dp,
-            if (lyricsMeta.isWordSynced) palette.teal.copy(alpha = 0.55f)
-            else Color.White.copy(alpha = 0.18f)
-          ),
-          modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .padding(bottom = 2.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onOpenLyricsProvider)
-            .minimumInteractiveComponentSize()
-            .testTag("lyrics_provider_pill")
+    if (lyricsMeta.sourceLabel.isNotBlank() || lyricsMeta.isAutoSearching) {
+      Surface(
+        shape = CircleShape,
+        color = Color.Black.copy(alpha = 0.42f),
+        border = BorderStroke(
+          1.dp,
+          if (lyricsMeta.isWordSynced) palette.teal.copy(alpha = 0.55f)
+          else Color.White.copy(alpha = 0.18f)
+        ),
+        modifier = Modifier
+          .padding(top = 6.dp, bottom = 2.dp)
+          .clip(CircleShape)
+          .clickable(onClick = onOpenLyricsProvider)
+          .minimumInteractiveComponentSize()
+          .testTag("lyrics_provider_pill")
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-          ) {
-            if (lyricsMeta.isAutoSearching) {
-              CircularProgressIndicator(
-                strokeWidth = 1.6.dp,
-                color = palette.teal,
-                modifier = Modifier.size(11.dp)
-              )
-            } else {
-              Box(
-                modifier = Modifier
-                  .size(6.dp)
-                  .clip(CircleShape)
-                  .background(
-                    when {
-                      lyricsMeta.isWordSynced -> palette.teal
-                      lyricsMeta.isSynced -> palette.accent
-                      else -> Color.White.copy(alpha = 0.5f)
-                    }
-                  )
-              )
-            }
-            val labelText = when {
-              lyricsMeta.isFallbackHint -> "Choose lyrics provider"
-              lyricsMeta.sourceLabel.isNotBlank() -> "Lyrics by ${lyricsMeta.sourceLabel}"
-              else -> "Syncing lyrics..."
-            }
-            Text(
-              text = labelText,
-              fontSize = 10.5.sp,
-              fontWeight = FontWeight.SemiBold,
-              color = Color.White.copy(alpha = 0.84f),
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis
+          if (lyricsMeta.isAutoSearching) {
+            CircularProgressIndicator(
+              strokeWidth = 1.6.dp,
+              color = palette.teal,
+              modifier = Modifier.size(11.dp)
             )
-            Icon(
-              imageVector = Icons.Rounded.KeyboardArrowDown,
-              contentDescription = "Choose lyrics provider",
-              tint = Color.White.copy(alpha = 0.72f),
-              modifier = Modifier.size(14.dp)
+          } else {
+            Box(
+              modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(
+                  when {
+                    lyricsMeta.isWordSynced -> palette.teal
+                    lyricsMeta.isSynced -> palette.accent
+                    else -> Color.White.copy(alpha = 0.5f)
+                  }
+                )
             )
           }
+          val labelText = when {
+            lyricsMeta.isFallbackHint -> "Choose lyrics provider"
+            lyricsMeta.sourceLabel.isNotBlank() -> "Lyrics by ${lyricsMeta.sourceLabel}"
+            else -> "Syncing lyrics..."
+          }
+          Text(
+            text = labelText,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White.copy(alpha = 0.84f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          Icon(
+            imageVector = Icons.Rounded.KeyboardArrowDown,
+            contentDescription = "Choose lyrics provider",
+            tint = Color.White.copy(alpha = 0.72f),
+            modifier = Modifier.size(14.dp)
+          )
         }
       }
     }
@@ -3881,6 +3727,8 @@ internal fun InlineVolumeSliderRow(
   compact: Boolean,
   accent: Color,
   teal: Color,
+  primaryTint: Color = Color.White,
+  secondaryTint: Color = Color.White.copy(alpha = 0.72f),
   modifier: Modifier = Modifier
 ) {
   val clampedVolume = if (isVolumeLocked) 1.0f else volume.coerceIn(0f, 1f)
@@ -3916,14 +3764,14 @@ internal fun InlineVolumeSliderRow(
       Surface(
         shape = RoundedCornerShape(12.dp),
         color = Color.Black.copy(alpha = 0.68f),
-        border = BorderStroke(1.dp, if (isVolumeLocked) teal.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.24f)),
+        border = BorderStroke(1.dp, if (isVolumeLocked) teal.copy(alpha = 0.6f) else primaryTint.copy(alpha = 0.28f)),
         modifier = Modifier.padding(bottom = 2.dp)
       ) {
         Text(
           text = if (isVolumeLocked) "100% DAC" else "$percentInt%",
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
-          color = if (isVolumeLocked) teal else Color.White,
+          color = if (isVolumeLocked) teal else primaryTint,
           modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
         )
       }
@@ -3962,8 +3810,8 @@ internal fun InlineVolumeSliderRow(
           contentDescription = if (isVolumeLocked) "Volume locked at 100% for Bit-Perfect USB DAC" else muteToggleLabel,
           tint = when {
             isVolumeLocked -> teal
-            displayVol <= 0.01f -> Color.White.copy(alpha = 0.48f)
-            else -> Color.White.copy(alpha = 0.80f)
+            displayVol <= 0.01f -> secondaryTint.copy(alpha = 0.55f)
+            else -> secondaryTint.copy(alpha = 0.90f)
           },
           modifier = Modifier.size(iconSize)
         )
@@ -4029,7 +3877,7 @@ internal fun InlineVolumeSliderRow(
 
           // Inactive horizontal rail
           drawRoundRect(
-            color = Color.White.copy(alpha = 0.24f),
+            color = primaryTint.copy(alpha = 0.20f),
             topLeft = Offset(0f, top),
             size = Size(trackW, trackH),
             cornerRadius = CornerRadius(radius, radius)
@@ -4043,7 +3891,7 @@ internal fun InlineVolumeSliderRow(
                 colors = if (isVolumeLocked) {
                   listOf(teal.copy(alpha = 0.85f), teal)
                 } else {
-                  listOf(Color.White.copy(alpha = 0.92f), lerp(Color.White, accent, 0.26f))
+                  listOf(primaryTint.copy(alpha = 0.92f), lerp(primaryTint, accent, 0.24f))
                 },
                 startX = 0f,
                 endX = fillW
@@ -4059,12 +3907,12 @@ internal fun InlineVolumeSliderRow(
           val glowRadius = (if (isDragging) 12.dp else 8.dp).toPx()
           val thumbRadius = (if (isDragging) 6.5.dp else 5.dp).toPx()
           drawCircle(
-            color = (if (isVolumeLocked) teal else accent).copy(alpha = if (isDragging) 0.42f else 0.22f),
+            color = (if (isVolumeLocked) teal else primaryTint).copy(alpha = if (isDragging) 0.42f else 0.20f),
             radius = glowRadius,
             center = thumbCenter
           )
           drawCircle(
-            color = Color.White,
+            color = primaryTint,
             radius = thumbRadius,
             center = thumbCenter
           )
@@ -4089,7 +3937,7 @@ internal fun InlineVolumeSliderRow(
         Icon(
           imageVector = if (isVolumeLocked) AppIcons.Usb else AppIcons.VolumeUp,
           contentDescription = if (isVolumeLocked) "Volume locked at 100% for Bit-Perfect USB DAC" else "Increase volume",
-          tint = if (isVolumeLocked) teal else Color.White.copy(alpha = 0.84f),
+          tint = if (isVolumeLocked) teal else primaryTint.copy(alpha = 0.92f),
           modifier = Modifier.size(iconSize)
         )
       }

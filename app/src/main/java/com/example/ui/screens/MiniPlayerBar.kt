@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import com.example.ui.icons.AppIcons
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -147,9 +148,9 @@ fun MiniPlayerBar(
   )
 
   val baseBorder = if (currentTrack != null) {
-    lerp(palette.glassBorder, ambientColor.copy(alpha = 0.42f), 0.35f)
+    lerp(palette.subtleBorder, ambientColor.copy(alpha = 0.42f), 0.35f)
   } else {
-    palette.glassBorder
+    palette.subtleBorder
   }
 
   val animatedBorderColor = if (glowVisibility > 0.01f) {
@@ -159,25 +160,9 @@ fun MiniPlayerBar(
     baseBorder
   }
 
-  val surfaceBrush = remember(palette.elevatedSurfaceTop, palette.glassCardSurface, ambientColor, currentTrack?.id) {
-    val top = if (currentTrack != null) lerp(palette.elevatedSurfaceTop, ambientColor, 0.09f) else palette.elevatedSurfaceTop
-    val bottom = palette.glassCardSurface
-    Brush.verticalGradient(listOf(top, bottom))
-  }
-  val resolvedShadow = if (shadowElevation > 0.dp) shadowElevation else if (palette.isDark) 4.dp else 10.dp
-
   Box(
     modifier = modifier
       .fillMaxWidth()
-      .cleanGradientCard(
-        shape = shape,
-        brush = surfaceBrush,
-        borderWidth = 1.dp,
-        borderColor = animatedBorderColor,
-        shadowElevation = resolvedShadow,
-        allowShadow = !palette.isGlassActive,
-        shadowColor = palette.softShadowColor
-      )
       .pointerInput(Unit) {
         val velocityTracker = VelocityTracker()
         awaitEachGesture {
@@ -251,6 +236,10 @@ fun MiniPlayerBar(
         }
         .then(if (applyNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
     ) {
+      HorizontalDivider(
+        color = if (glowVisibility > 0.01f) animatedBorderColor else palette.subtleBorder.copy(alpha = 0.40f),
+        thickness = 0.75.dp
+      )
       // Hairline live progress bar along the top edge (draw-phase only, zero recomposition)
       val progressBrush = remember(ambientColor, palette.teal, currentTrack?.id) {
         val start = if (currentTrack != null) ambientColor else palette.accent

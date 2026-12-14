@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import android.app.Application
 import android.content.IntentSender
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -54,6 +55,8 @@ import com.example.model.YouTubeMoodCategory
 import com.example.model.YouTubePlaylistDetail
 import com.example.model.YouTubeSearchFilter
 import com.example.model.YouTubeTrackItem
+import com.example.model.buildYouTubeArtworkCandidateUrls
+import com.example.model.upgradeYouTubeArtworkUrl
 import com.example.player.BitPerfectAudioCoordinator
 import com.example.player.PlaybackUiState
 import com.example.player.PlayerController
@@ -98,6 +101,8 @@ import com.example.model.FolderGroupSummary
 import com.example.model.MediaGroupSummary
 import com.example.model.PlaylistCardSummary
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -131,6 +136,7 @@ data class MusicUiState(
   val sleepTimerRemainingSec: Long? = null,
   val sleepTimerEndOfTrack: Boolean = false,
   val editingTrack: Track? = null,
+  val coverSearchTrack: Track? = null,
   val lyricsEditorTrack: Track? = null,
   val playlistPickerTrack: Track? = null,
   val songInfoTrack: Track? = null,
@@ -146,6 +152,16 @@ data class MusicUiState(
   val toastMessage: String? = null,
   val isSplashVisible: Boolean = true,
   val isInitialDataReady: Boolean = false
+)
+
+@Immutable
+data class CoverSearchUiState(
+  val query: String = "",
+  val filter: YouTubeSearchFilter = YouTubeSearchFilter.SONGS,
+  val results: List<YouTubeTrackItem> = emptyList(),
+  val isSearching: Boolean = false,
+  val isSaving: Boolean = false,
+  val errorMessage: String? = null
 )
 
 @Immutable
@@ -190,6 +206,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   private var backgroundEnrichmentJob: Job? = null
   private val pendingEnrichmentLock = Any()
   private val pendingEnrichmentQueue = LinkedHashSet<String>()
+  private val _coverSearchState = MutableStateFlow(CoverSearchUiState())
+  val coverSearchState: StateFlow<CoverSearchUiState> = _coverSearchState.asStateFlow()
+  private var coverSearchJob: Job? = null
 
   private companion object {
     const val AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000L
@@ -1179,6 +1198,160 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   }
 
   fun openEditTrackModal(track: Track?) { _uiState.update { it.copy(editingTrack = track) } }
+  fun openCoverSearchModal(track: Track?) {
+    coverSearchJob?.cancel()
+    if (track == null) {
+      _uiState.update { it.copy(coverSearchTrack = null) }
+      return
+    }
+    val cleanArtist = track.artist.trim().takeUnless {
+      it.isBlank() ||
+        it.equals("Unknown Artist", ignoreCase = true) ||
+        it.equals("YouTube Music", ignoreCase = true) ||
+        it.equals("YouTube", ignoreCase = true)
+    }.orEmpty()
+    val defaultQuery = listOf(track.title.trim(), cleanArtist)
+      .filter { it.isNotEmpty() }
+      .joinToString(" ")
+      .ifBlank { track.fileName.substringBeforeLast('.').trim() }
+    _coverSearchState.value = CoverSearchUiState(
+      query = defaultQuery,
+      filter = YouTubeSearchFilter.SONGS,
+      results = emptyList(),
+      isSearching = defaultQuery.isNotBlank(),
+      isSaving = false,
+      errorMessage = null
+    )
+    _uiState.update { it.copy(coverSearchTrack = track) }
+    if (defaultQuery.isNotBlank()) {
+      executeCoverArtSearch(defaultQuery, YouTubeSearchFilter.SONGS)
+    }
+  }
+  fun updateCoverSearchQuery(query: String) {
+    _coverSearchState.update { it.copy(query = query) }
+  }
+  fun setCoverSearchFilter(filter: YouTubeSearchFilter) {
+    _coverSearchState.update { it.copy(filter = filter) }
+    val q = _coverSearchState.value.query.trim()
+    if (q.isNotEmpty()) {
+      executeCoverArtSearch(q, filter)
+    }
+  }
+  fun executeCoverArtSearch(
+    overrideQuery: String? = null,
+    overrideFilter: YouTubeSearchFilter? = null
+  ) {
+    val activeQuery = (overrideQuery ?: _coverSearchState.value.query).trim()
+    val activeFilter = overrideFilter ?: _coverSearchState.value.filter
+    if (activeQuery.isBlank()) {
+      _coverSearchState.update {
+        it.copy(isSearching = false, errorMessage = "Enter a song or artist name to search")
+      }
+      return
+    }
+    coverSearchJob?.cancel()
+    coverSearchJob = viewModelScope.launch {
+      _coverSearchState.update {
+        it.copy(
+          query = activeQuery,
+          filter = activeFilter,
+          isSearching = true,
+          errorMessage = null
+        )
+      }
+      val primaryRes = InnerTubeClient.search(activeQuery, activeFilter)
+      val tracksList = primaryRes.getOrNull()?.tracks.orEmpty()
+      val finalRes = if (tracksList.isEmpty() && activeFilter != YouTubeSearchFilter.ALL) {
+        InnerTubeClient.search(activeQuery, YouTubeSearchFilter.ALL)
+      } else {
+        primaryRes
+      }
+      finalRes
+        .onSuccess { results ->
+          val upgraded = results.tracks.map { item ->
+            item.copy(thumbnailUrl = upgradeYouTubeArtworkUrl(item.thumbnailUrl, item.videoId))
+          }
+          _coverSearchState.update {
+            it.copy(
+              results = upgraded,
+              isSearching = false,
+              errorMessage = if (upgraded.isEmpty()) "No cover art found on YT Music for \"$activeQuery\"" else null
+            )
+          }
+        }
+        .onFailure { err ->
+          _coverSearchState.update {
+            it.copy(
+              isSearching = false,
+              errorMessage = err.message?.takeIf { m -> m.isNotBlank() } ?: "Could not reach YT Music Online"
+            )
+          }
+        }
+    }
+  }
+  fun saveCoverArtFromYouTube(track: Track, candidate: YouTubeTrackItem) {
+    if (_coverSearchState.value.isSaving) return
+    viewModelScope.launch {
+      _coverSearchState.update { it.copy(isSaving = true, errorMessage = null) }
+      val imageBytes = withContext(Dispatchers.IO) {
+        downloadBestCoverImageBytes(candidate)
+      }
+      if (imageBytes == null) {
+        _coverSearchState.update {
+          it.copy(isSaving = false, errorMessage = "Failed to download cover image. Try another result.")
+        }
+        return@launch
+      }
+      val savedPath = repository.saveTrackCoverArtBytes(track, imageBytes)
+      if (savedPath.isNullOrBlank()) {
+        _coverSearchState.update {
+          it.copy(isSaving = false, errorMessage = "Could not save cover image to storage.")
+        }
+        return@launch
+      }
+      youtubeController.updateStreamTrackArtwork(track.id, savedPath)
+      playerController.updateTrackArtworkInQueue(track.id, savedPath)
+      _coverSearchState.update { it.copy(isSaving = false) }
+      _uiState.update { st ->
+        st.copy(
+          coverSearchTrack = null,
+          editingTrack = st.editingTrack?.let { if (it.id == track.id) it.copy(artworkPath = savedPath) else it },
+          songInfoTrack = st.songInfoTrack?.let { if (it.id == track.id) it.copy(artworkPath = savedPath) else it }
+        )
+      }
+      showToast("Cover art saved to \"${track.title}\"")
+    }
+  }
+  private fun downloadBestCoverImageBytes(candidate: YouTubeTrackItem): ByteArray? {
+    val urls = buildYouTubeArtworkCandidateUrls(candidate.thumbnailUrl, candidate.videoId)
+    for (url in urls) {
+      var conn: HttpURLConnection? = null
+      try {
+        conn = (URL(url).openConnection() as HttpURLConnection).apply {
+          requestMethod = "GET"
+          connectTimeout = 8_000
+          readTimeout = 10_000
+          instanceFollowRedirects = true
+          setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
+        }
+        if (conn.responseCode in 200..299) {
+          val bytes = conn.inputStream.use { it.readBytes() }
+          if (bytes.size > 1024) {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            if (opts.outWidth > 0 && opts.outHeight > 0) {
+              return bytes
+            }
+          }
+        }
+      } catch (_: Throwable) {
+        // Try next candidate URL
+      } finally {
+        conn?.disconnect()
+      }
+    }
+    return null
+  }
   fun openLyricsEditor(track: Track?) { _uiState.update { it.copy(lyricsEditorTrack = track) } }
   fun openPlaylistPicker(track: Track?) { _uiState.update { it.copy(playlistPickerTrack = track) } }
   fun openSongInfoModal(track: Track?) { _uiState.update { it.copy(songInfoTrack = track) } }
@@ -2420,6 +2593,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       _uiState.update {
         it.copy(
           editingTrack = if (it.editingTrack?.id == track.id) null else it.editingTrack,
+          coverSearchTrack = if (it.coverSearchTrack?.id == track.id) null else it.coverSearchTrack,
           confirmRemoveLibraryTrack = null,
           songInfoTrack = if (it.songInfoTrack?.id == track.id) null else it.songInfoTrack,
           lyricsOffsetTrack = if (it.lyricsOffsetTrack?.id == track.id) null else it.lyricsOffsetTrack
@@ -2467,6 +2641,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       _uiState.update {
         it.copy(
           editingTrack = if (it.editingTrack?.id == track.id) null else it.editingTrack,
+          coverSearchTrack = if (it.coverSearchTrack?.id == track.id) null else it.coverSearchTrack,
           confirmDeleteMobileTrack = null,
           confirmRemoveLibraryTrack = null,
           songInfoTrack = if (it.songInfoTrack?.id == track.id) null else it.songInfoTrack,
@@ -2553,9 +2728,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         cardHex = preset.cardHex,
         textHex = preset.textHex,
         accentHex = preset.accentHex,
-        tealHex = preset.tealHex,
-        glassCardTintHex = preset.cardHex,
-        glassTileTintHex = preset.bgHex
+        tealHex = preset.tealHex
       )
     }
   }

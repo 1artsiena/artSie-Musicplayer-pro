@@ -1,8 +1,14 @@
 package com.example
 
+import com.example.model.BitPerfectStatus
+import com.example.model.Track
+import com.example.ui.screens.buildEditorialHeadlineAnnotated
 import com.example.ui.theme.computeArtworkAmbientPaletteArgb
 import com.example.ui.theme.computeDominantArtworkColorArgb
+import com.example.ui.theme.computeOnAmbientTextColorsArgb
 import com.example.ui.theme.tuneAmbientHighlightArgb
+import com.example.util.AudioFileTechInfo
+import com.example.util.AudioTechSummaryCache
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -89,5 +95,52 @@ class ArtworkAmbientColorTest {
 
     val palette = computeArtworkAmbientPaletteArgb(pixels, fallbackPrimary, fallbackSecondary)
     assertNotEquals("Expected secondary stop to differ slightly from primary", palette.primaryArgb, palette.secondaryArgb)
+  }
+
+  @Test
+  fun `computeOnAmbientTextColorsArgb preserves hue on chromatic covers and stays bright`() {
+    val (redPrimary, redSecondary) = computeOnAmbientTextColorsArgb(0xFFE63946.toInt())
+    val pr = (redPrimary ushr 16) and 0xFF
+    val pg = (redPrimary ushr 8) and 0xFF
+    val pb = redPrimary and 0xFF
+    val sr = (redSecondary ushr 16) and 0xFF
+    val sg = (redSecondary ushr 8) and 0xFF
+    assertTrue("Expected warm pastel primary text (r=$pr > g=$pg, b=$pb)", pr > pg && pr > pb)
+    assertTrue("Expected primary lighter than secondary ($pr vs $sr)", pr > sr && pg > sg)
+
+    val (grayPrimary, graySecondary) = computeOnAmbientTextColorsArgb(0xFF777777.toInt())
+    val gr = (grayPrimary ushr 16) and 0xFF
+    val srGray = (graySecondary ushr 16) and 0xFF
+    assertTrue("Expected crisp near-white text for monochrome cover (r=$gr)", gr > 220)
+    assertTrue("Expected secondary dimmer than primary ($srGray < $gr)", srGray < gr)
+  }
+
+  @Test
+  fun `formatSpecLine and buildEditorialHeadlineAnnotated format track info cleanly`() {
+    val track = Track(
+      id = "t1",
+      signature = "sig_t1",
+      uriString = "file:///music/song.mp3",
+      fileName = "song.mp3",
+      title = "Ako Ang Bagyo - Ai Scusta",
+      artist = "Unknown Artist",
+      album = "Songs",
+      genre = "Pop",
+      durationMs = 310_000L,
+      addedAt = 1_000L
+    )
+    val info = AudioFileTechInfo(
+      formatLabel = "MP3 • audio/mpeg",
+      codecLabel = "MPEG",
+      sampleRateHz = 44100,
+      channelCount = 2,
+      bitrateBps = 64000
+    )
+    val spec = AudioTechSummaryCache.formatSpecLine(info, track, BitPerfectStatus())
+    assertEquals("MP3 • 44.1 kHz • 64 kbps • Stereo", spec)
+
+    val headline = buildEditorialHeadlineAnnotated("Ako Ang Bagyo")
+    assertEquals("Ako Ang Bagyo", headline.text)
+    assertEquals(2, headline.spanStyles.size)
   }
 }

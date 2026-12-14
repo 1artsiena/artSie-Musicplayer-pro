@@ -104,9 +104,9 @@ internal fun YouTubeSearchInputRow(
         shape = CircleShape,
         brush = searchBrush,
         borderWidth = 1.dp,
-        borderColor = palette.glassBorder,
+        borderColor = palette.subtleBorder,
         shadowElevation = if (palette.isDark) 0.dp else 2.5.dp,
-        allowShadow = !palette.isGlassActive,
+        allowShadow = true,
         shadowColor = palette.softShadowColor
       )
   ) {
@@ -253,43 +253,14 @@ internal fun YouTubePlaylistShelf(
           fallbackColor = palette.accent,
           enabled = isHighlighted
         )
-        val borderColor by animateColorAsState(
-          targetValue = if (isHighlighted) ambientColor.copy(alpha = 0.6f) else palette.glassBorder,
-          animationSpec = tween(220),
-          label = "ytPlaylistBorder"
-        )
-        val shadowElev by animateDpAsState(
-          targetValue = when {
-            isHighlighted -> 7.dp
-            !palette.isDark -> 3.5.dp
-            else -> 0.dp
-          },
-          animationSpec = tween(220),
-          label = "ytPlaylistShadow"
-        )
-        val cardBrush = remember(
-          palette.elevatedSurfaceTop,
-          palette.elevatedSurfaceBottom,
-          isHighlighted,
-          ambientColor
-        ) {
-          val top = if (isHighlighted) lerp(palette.elevatedSurfaceTop, ambientColor, 0.14f) else palette.elevatedSurfaceTop
-          val bottom = if (isHighlighted) lerp(palette.elevatedSurfaceBottom, ambientColor, 0.06f) else palette.elevatedSurfaceBottom
-          Brush.verticalGradient(listOf(top, bottom))
-        }
-
         val plShape = RoundedCornerShape(18.dp)
         Box(
           modifier = Modifier
             .width(152.dp)
-            .cleanGradientCard(
-              shape = plShape,
-              brush = cardBrush,
-              borderWidth = if (isHighlighted) 1.3.dp else 1.dp,
-              borderColor = borderColor,
-              shadowElevation = shadowElev,
-              allowShadow = !palette.isGlassActive,
-              shadowColor = palette.softShadowColor
+            .clip(plShape)
+            .then(
+              if (isHighlighted) Modifier.background(ambientColor.copy(alpha = 0.14f))
+              else Modifier
             )
             .onFocusChanged { isFocused = it.isFocused }
             .interactiveTap(
@@ -299,7 +270,7 @@ internal fun YouTubePlaylistShelf(
             .testTag("youtube_playlist_card_${pl.playlistId}")
         ) {
           Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             Box(
@@ -391,50 +362,14 @@ internal fun YouTubeTrackRow(
     fallbackColor = palette.accent,
     enabled = isHighlighted
   )
-  val borderColor by animateColorAsState(
-    targetValue = if (isHighlighted) ambientColor.copy(alpha = 0.56f) else palette.glassBorder,
-    animationSpec = tween(220),
-    label = "ytTrackBorder"
-  )
-  val shadowElev by animateDpAsState(
-    targetValue = when {
-      isHighlighted -> if (palette.isDark) 2.dp else 4.dp
-      !palette.isDark -> 1.5.dp
-      else -> 0.dp
-    },
-    animationSpec = tween(220),
-    label = "ytTrackShadow"
-  )
-  val rowBrush = remember(
-    palette.elevatedSurfaceTop,
-    palette.elevatedSurfaceBottom,
-    isHighlighted,
-    ambientColor
-  ) {
-    if (isHighlighted) {
-      Brush.horizontalGradient(
-        listOf(
-          lerp(palette.elevatedSurfaceTop, ambientColor, 0.16f),
-          lerp(palette.elevatedSurfaceBottom, ambientColor, 0.06f)
-        )
-      )
-    } else {
-      Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
-    }
-  }
-
   val ytRowShape = RoundedCornerShape(15.dp)
   Box(
     modifier = Modifier
       .fillMaxWidth()
-      .cleanGradientCard(
-        shape = ytRowShape,
-        brush = rowBrush,
-        borderWidth = if (isHighlighted) 1.25.dp else 1.dp,
-        borderColor = borderColor,
-        shadowElevation = shadowElev,
-        allowShadow = !palette.isGlassActive,
-        shadowColor = palette.softShadowColor
+      .clip(ytRowShape)
+      .then(
+        if (isHighlighted) Modifier.background(ambientColor.copy(alpha = 0.14f))
+        else Modifier
       )
       .onFocusChanged { isFocused = it.isFocused }
       .interactiveTap(focusShape = ytRowShape) {
@@ -451,7 +386,7 @@ internal fun YouTubeTrackRow(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 10.dp, vertical = 8.dp),
+        .padding(horizontal = 6.dp, vertical = 7.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -741,27 +676,13 @@ internal fun YouTubeDownloadTaskRow(
   onRetry: () -> Unit
 ) {
   val palette = LocalPlayerPalette.current
-  val rowBrush = remember(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom) {
-    Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
-  }
-  Box(
+  Column(
     modifier = Modifier
       .fillMaxWidth()
-      .cleanGradientCard(
-        shape = RoundedCornerShape(15.dp),
-        brush = rowBrush,
-        borderWidth = 1.dp,
-        borderColor = palette.glassBorder,
-        shadowElevation = if (palette.isDark) 0.dp else 1.5.dp,
-        allowShadow = !palette.isGlassActive,
-        shadowColor = palette.softShadowColor
-      )
-      .testTag("youtube_download_task_${task.videoId}")
+      .padding(horizontal = 6.dp, vertical = 7.dp)
+      .testTag("youtube_download_task_${task.videoId}"),
+    verticalArrangement = Arrangement.spacedBy(6.dp)
   ) {
-    Column(
-      modifier = Modifier.padding(10.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -840,7 +761,6 @@ internal fun YouTubeDownloadTaskRow(
             .clip(CircleShape)
         )
       }
-    }
   }
 }
 
@@ -851,38 +771,31 @@ internal fun YouTubeErrorRetryCard(
 ) {
   val palette = LocalPlayerPalette.current
   val errorColor = MaterialTheme.colorScheme.error
-  Surface(
-    shape = RoundedCornerShape(14.dp),
-    color = palette.glassTileSurface,
-    border = BorderStroke(1.dp, errorColor.copy(alpha = 0.45f)),
-    modifier = Modifier.fillMaxWidth()
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 6.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp)
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp)
+    Icon(
+      imageVector = AppIcons.ErrorOutline,
+      contentDescription = null,
+      tint = errorColor,
+      modifier = Modifier.size(20.dp)
+    )
+    Text(
+      text = message,
+      fontSize = 12.sp,
+      color = palette.text,
+      modifier = Modifier.weight(1f)
+    )
+    PillButton(
+      onClick = onRetry,
+      minHeight = 32.dp,
+      modifier = Modifier.testTag("youtube_retry_button")
     ) {
-      Icon(
-        imageVector = AppIcons.ErrorOutline,
-        contentDescription = null,
-        tint = errorColor,
-        modifier = Modifier.size(20.dp)
-      )
-      Text(
-        text = message,
-        fontSize = 12.sp,
-        color = palette.text,
-        modifier = Modifier.weight(1f)
-      )
-      PillButton(
-        onClick = onRetry,
-        minHeight = 32.dp,
-        modifier = Modifier.testTag("youtube_retry_button")
-      ) {
-        Text("Retry", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-      }
+      Text("Retry", fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
   }
 }

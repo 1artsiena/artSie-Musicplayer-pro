@@ -502,11 +502,8 @@ private fun ShuffleQueueRow(
 
   Surface(
     shape = RoundedCornerShape(rowRadius),
-    color = if (isDragging) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.10f),
-    border = BorderStroke(
-      width = if (isDragging) 1.4.dp else 1.dp,
-      color = if (isDragging) palette.accent else Color.White.copy(alpha = 0.16f)
-    ),
+    color = if (isDragging) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+    border = if (isDragging) BorderStroke(1.2.dp, palette.accent) else null,
     shadowElevation = if (isDragging) 8.dp else 0.dp,
     modifier = modifier
       .fillMaxWidth()
@@ -680,8 +677,6 @@ private fun ShuffleDarkEmptyState(
   Box(
     modifier = modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(18.dp))
-      .background(Color.White.copy(alpha = 0.06f))
       .padding(20.dp),
     contentAlignment = Alignment.Center
   ) {

@@ -53,7 +53,10 @@ data class YouTubeTrackItem(
     album = album.ifBlank { "YouTube Music" },
     genre = "YouTube",
     durationMs = durationMs,
-    artworkPath = thumbnailUrl.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
+    artworkPath = upgradeYouTubeArtworkUrl(
+      thumbnailUrl.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
+      videoId = videoId
+    ),
     rawLyrics = "",
     addedAt = addedAt,
     fileSize = 0L,
@@ -145,3 +148,46 @@ val Track.youTubeVideoId: String?
   } else {
     null
   }
+
+private val GOOGLE_USERCONTENT_SIZE_REGEX = Regex("=(?:w\\d+-h\\d+|s\\d+)[^/?#]*$")
+
+fun upgradeYouTubeArtworkUrl(rawUrl: String, videoId: String = ""): String {
+  val trimmed = rawUrl.trim()
+  if (trimmed.isEmpty()) {
+    return if (videoId.isNotBlank()) "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" else ""
+  }
+  val lower = trimmed.lowercase()
+  if (lower.contains("googleusercontent.com") || lower.contains("ggpht.com")) {
+    return if (GOOGLE_USERCONTENT_SIZE_REGEX.containsMatchIn(trimmed)) {
+      GOOGLE_USERCONTENT_SIZE_REGEX.replace(trimmed, "=w1200-h1200-l90-rj")
+    } else {
+      trimmed
+    }
+  }
+  return trimmed
+}
+
+fun buildYouTubeArtworkCandidateUrls(rawUrl: String, videoId: String = ""): List<String> {
+  val trimmed = rawUrl.trim()
+  val candidates = LinkedHashSet<String>()
+  val upgraded = upgradeYouTubeArtworkUrl(trimmed, videoId)
+  if (upgraded.isNotBlank()) candidates.add(upgraded)
+  val lower = trimmed.lowercase()
+  if (lower.contains("googleusercontent.com") || lower.contains("ggpht.com")) {
+    if (GOOGLE_USERCONTENT_SIZE_REGEX.containsMatchIn(trimmed)) {
+      candidates.add(GOOGLE_USERCONTENT_SIZE_REGEX.replace(trimmed, "=w1200-h1200-l90-rj"))
+      candidates.add(GOOGLE_USERCONTENT_SIZE_REGEX.replace(trimmed, "=w720-h720-l90-rj"))
+    }
+  } else if (videoId.isNotBlank() || lower.contains("i.ytimg.com/vi/")) {
+    val cleanVid = videoId.ifBlank {
+      trimmed.substringAfter("/vi/", "").substringBefore('/')
+    }
+    if (cleanVid.isNotBlank()) {
+      candidates.add("https://i.ytimg.com/vi/$cleanVid/maxresdefault.jpg")
+      candidates.add("https://i.ytimg.com/vi/$cleanVid/sddefault.jpg")
+      candidates.add("https://i.ytimg.com/vi/$cleanVid/hqdefault.jpg")
+    }
+  }
+  if (trimmed.isNotBlank()) candidates.add(trimmed)
+  return candidates.toList()
+}

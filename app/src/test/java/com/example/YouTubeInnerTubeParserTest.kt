@@ -236,4 +236,29 @@ class YouTubeInnerTubeParserTest {
       extractor.resetRenderCrashCircuitBreaker()
     }
   }
+
+  @Test
+  fun artworkUrlUpgradeAndCandidatesPrioritizeHighResolution() {
+    val gUserLowRes = "https://lh3.googleusercontent.com/abc_artwork=w120-h120-l90-rj"
+    assertEquals(
+      "https://lh3.googleusercontent.com/abc_artwork=w1200-h1200-l90-rj",
+      com.example.model.upgradeYouTubeArtworkUrl(gUserLowRes)
+    )
+    val gCandidates = com.example.model.buildYouTubeArtworkCandidateUrls(gUserLowRes, "vid_1")
+    assertEquals(
+      listOf(
+        "https://lh3.googleusercontent.com/abc_artwork=w1200-h1200-l90-rj",
+        "https://lh3.googleusercontent.com/abc_artwork=w720-h720-l90-rj",
+        gUserLowRes
+      ),
+      gCandidates
+    )
+
+    val ytCandidates = com.example.model.buildYouTubeArtworkCandidateUrls(
+      "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      "dQw4w9WgXcQ"
+    )
+    assertTrue(ytCandidates.contains("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"))
+    assertTrue(ytCandidates.contains("https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg"))
+  }
 }

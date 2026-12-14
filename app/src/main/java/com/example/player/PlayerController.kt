@@ -1812,6 +1812,12 @@ class PlayerController(private val context: Context) {
     mediaController = null
   }
 
+  fun updateTrackArtworkInQueue(trackId: String, newArtworkPath: String) {
+    currentQueue = currentQueue.map { item ->
+      if (item.id == trackId) item.copy(artworkPath = newArtworkPath) else item
+    }
+  }
+
   private fun Track.toMediaItem(): MediaItem {
     val artUri = artworkPath?.takeIf { it.isNotBlank() }?.let { path ->
       when {

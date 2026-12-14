@@ -16,11 +16,9 @@ class VoiceActivityGateTest {
   fun voiceAndVisualDefaultsStartOff() {
     val ui = VoiceUiState()
     val settings = AppSettings()
-    val theme = ThemeConfig()
     assertEquals(VoiceListeningMode.OFF, ui.mode)
     assertFalse(settings.talkBackEnabled)
     assertFalse(settings.talkBackAnnounceTracks)
-    assertFalse(theme.glassEnabled)
     assertEquals(setOf(VoiceListeningMode.OFF, VoiceListeningMode.ONE_SHOT), VoiceListeningMode.entries.toSet())
   }
 
@@ -44,5 +42,16 @@ class VoiceActivityGateTest {
         isListeningSessionActive = true
       )
     )
+  }
+
+  @Test
+  fun defaultThemeIsDeepSpace() {
+    val defaultTheme = ThemeConfig()
+    assertEquals("Deep Space", defaultTheme.name)
+    assertEquals(0xFF090A0FL, defaultTheme.bgHex)
+    assertEquals(0xFF131622L, defaultTheme.cardHex)
+    assertEquals(0xFFE2E8F0L, defaultTheme.textHex)
+    assertEquals(0xFF818CF8L, defaultTheme.accentHex)
+    assertEquals(0xFF34D399L, defaultTheme.tealHex)
   }
 }

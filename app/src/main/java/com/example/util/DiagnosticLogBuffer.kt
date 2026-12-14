@@ -7,6 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import android.util.LruCache
 import com.example.BuildConfig
 import com.example.model.AttachedMidi
 import com.example.model.BitPerfectStatus
@@ -293,4 +294,60 @@ object AudioTechInspector {
         localDisplayPath = displayPath
       )
     }
+}
+
+object AudioTechSummaryCache {
+  private val cache = LruCache<String, AudioFileTechInfo>(128)
+
+  fun get(key: String): AudioFileTechInfo? = cache.get(key)
+
+  fun put(key: String, info: AudioFileTechInfo) {
+    cache.put(key, info)
+  }
+
+  fun formatSpecLine(
+    info: AudioFileTechInfo?,
+    track: Track?,
+    bitPerfectStatus: BitPerfectStatus = BitPerfectStatus()
+  ): String {
+    if (track == null) return ""
+    val parts = mutableListOf<String>()
+    val ext = track.fileName.substringAfterLast('.', "").uppercase(Locale.US)
+    val formatToken = info?.formatLabel
+      ?.substringBefore(" • ")
+      ?.trim()
+      ?.takeIf { it.isNotBlank() && it != "Local Audio" }
+      ?: ext.takeIf { it.isNotBlank() }
+      ?: info?.codecLabel?.takeIf { it.isNotBlank() }
+    if (!formatToken.isNullOrBlank()) {
+      parts += formatToken
+    }
+    val srHz = when {
+      bitPerfectStatus.isBitPerfectActive && bitPerfectStatus.sampleRateHz > 0 -> bitPerfectStatus.sampleRateHz
+      (info?.sampleRateHz ?: 0) > 0 -> info!!.sampleRateHz
+      else -> 0
+    }
+    if (srHz > 0) {
+      val kHz = srHz / 1000.0
+      val formattedSr = if (srHz % 1000 == 0) {
+        "${srHz / 1000} kHz"
+      } else {
+        String.format(Locale.US, "%.1f kHz", kHz)
+      }
+      parts += formattedSr
+    }
+    if (bitPerfectStatus.isBitPerfectActive && bitPerfectStatus.bitDepthLabel.isNotBlank()) {
+      parts += bitPerfectStatus.bitDepthLabel
+    } else if ((info?.bitrateBps ?: 0) > 0) {
+      val kbps = (info!!.bitrateBps / 1000).coerceAtLeast(1)
+      parts += "$kbps kbps"
+    }
+    val ch = info?.channelCount ?: 0
+    when {
+      ch == 1 -> parts += "Mono"
+      ch == 2 -> parts += "Stereo"
+      ch > 2 -> parts += "${ch}ch"
+    }
+    return parts.joinToString(" • ")
+  }
 }

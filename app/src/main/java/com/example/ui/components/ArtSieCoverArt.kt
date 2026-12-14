@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -19,7 +20,8 @@ fun CoverArtImage(
   modifier: Modifier = Modifier,
   showTextInEmblem: Boolean = true,
   thumbnailSizeDp: Dp? = null,
-  cacheOnly: Boolean = false
+  cacheOnly: Boolean = false,
+  highQuality: Boolean = false
 ) {
   val themeConfig = LocalThemeConfig.current
   val density = LocalDensity.current
@@ -28,12 +30,13 @@ fun CoverArtImage(
     artworkPath?.takeIf { it.isNotBlank() } ?: themeConfig.customFallbackCoverPath.takeIf { it.isNotBlank() }
   }
 
-  val targetPx = remember(thumbnailSizeDp, density.density) {
+  val targetPx = remember(thumbnailSizeDp, density.density, highQuality) {
     thumbnailSizeDp?.let { dp ->
-      if (dp.value <= 64f) {
+      if (dp.value <= 64f && !highQuality) {
         120
       } else {
-        with(density) { dp.roundToPx().coerceIn(120, 560) }
+        val maxCap = if (highQuality) 1440 else 560
+        with(density) { dp.roundToPx().coerceIn(120, maxCap) }
       }
     }
   }
@@ -54,14 +57,15 @@ fun CoverArtImage(
       model = imageSource,
       contentDescription = contentDescription,
       contentScale = ContentScale.Crop,
-      targetSizePx = targetPx ?: 640,
-      allowRgb565 = true,
+      targetSizePx = targetPx ?: if (highQuality) 1440 else 640,
+      allowRgb565 = !highQuality,
+      filterQuality = if (highQuality) FilterQuality.High else FilterQuality.Low,
       crossfade = targetPx == null,
       cacheOnly = cacheOnly,
       fallbackResId = R.drawable.artsie_cover_art,
       modifier = modifier
     )
-  } else if (targetPx != null) {
+  } else if (targetPx != null && !highQuality) {
     LocalAsyncImage(
       model = R.drawable.artsie_cover_art,
       contentDescription = contentDescription,
