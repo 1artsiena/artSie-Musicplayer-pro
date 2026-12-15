@@ -14,6 +14,7 @@ import com.example.model.DuetPart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,6 +32,7 @@ class OnlineLyricsParserTest {
     assertEquals("SHEAN", q1.artist)
     assertEquals("", q1.album)
     assertEquals(215, q1.durationSec)
+    assertFalse(q1.artistInferredFromTitle)
 
     val q2 = OnlineLyricsParsers.cleanTrackQuery(
       rawTitle = "Artist Name - Sample Track (Official Audio)",
@@ -39,6 +41,22 @@ class OnlineLyricsParserTest {
     )
     assertEquals("Sample Track", q2.title)
     assertEquals("Artist Name", q2.artist)
+    assertTrue(q2.artistInferredFromTitle)
+
+    val q3 = OnlineLyricsParsers.cleanTrackQuery(
+      rawTitle = "Ako Ang Bagyo - Ai Scusta",
+      rawArtist = "Unknown Artist",
+      durationMs = 210_000L
+    )
+    assertEquals("Ai Scusta", q3.title)
+    assertEquals("Ako Ang Bagyo", q3.artist)
+    assertTrue(q3.artistInferredFromTitle)
+
+    val swapped = OnlineLyricsParsers.buildSwappedQueryIfInferred(q3)
+    assertNotNull(swapped)
+    assertEquals("Ako Ang Bagyo", swapped!!.title)
+    assertEquals("Ai Scusta", swapped.artist)
+    assertFalse(swapped.artistInferredFromTitle)
   }
 
   @Test
@@ -225,5 +243,97 @@ class OnlineLyricsParserTest {
       )
     )
     assertEquals(LyricsProvider.NETEASE, LyricsQualityRanker.pickBestProvider(entries))
+  }
+
+  @Test
+  fun trackMatchingRejectsWrongSongAndPicksMatchingTitleAndArtist() {
+    // Reject unrelated title even when duration matches
+    assertNull(
+      OnlineLyricsParsers.scoreTrackCandidate(
+        targetTitle = "Ako Ang Bagyo",
+        targetArtist = "Ai Scusta",
+        candidateTitle = "Totally Wrong Song",
+        candidateArtist = "Ai Scusta",
+        targetDurationSec = 210,
+        candidateDurationSec = 210
+      )
+    )
+
+    // Reject contradicting non-unknown artist even when title matches
+    assertNull(
+      OnlineLyricsParsers.scoreTrackCandidate(
+        targetTitle = "Ako Ang Bagyo",
+        targetArtist = "Ai Scusta",
+        candidateTitle = "Ako Ang Bagyo",
+        candidateArtist = "Completely Different Artist",
+        targetDurationSec = 210,
+        candidateDurationSec = 210
+      )
+    )
+
+    // Accept and score high when title matches with feature/live suffix & featured artist
+    val exactScore = OnlineLyricsParsers.scoreTrackCandidate(
+      targetTitle = "Ako Ang Bagyo",
+      targetArtist = "Ai Scusta",
+      candidateTitle = "Ako Ang Bagyo (Official Lyric Video)",
+      candidateArtist = "Ai Scusta feat. Guest",
+      targetDurationSec = 210,
+      candidateDurationSec = 211
+    )
+    assertNotNull(exactScore)
+
+    // Unknown target artist still rejects wrong title, accepts matching title
+    assertNull(
+      OnlineLyricsParsers.scoreTrackCandidate(
+        targetTitle = "Ako Ang Bagyo",
+        targetArtist = "Unknown Artist",
+        candidateTitle = "Unrelated Hit",
+        candidateArtist = "Someone"
+      )
+    )
+    assertNotNull(
+      OnlineLyricsParsers.scoreTrackCandidate(
+        targetTitle = "Ako Ang Bagyo",
+        targetArtist = "Unknown Artist",
+        candidateTitle = "Ako Ang Bagyo",
+        candidateArtist = "Ai Scusta"
+      )
+    )
+
+    // Extreme duration difference (>90s on non-exact match) is rejected
+    assertNull(
+      OnlineLyricsParsers.scoreTrackCandidate(
+        targetTitle = "Bagyo",
+        targetArtist = "Ai Scusta",
+        candidateTitle = "Ako Ang Bagyo",
+        candidateArtist = "Ai Scusta",
+        targetDurationSec = 210,
+        candidateDurationSec = 420
+      )
+    )
+
+    // Swapped query fixes "Title - Artist" with unknown artist metadata
+    val rawInferred = OnlineLyricsParsers.cleanTrackQuery(
+      rawTitle = "Ako Ang Bagyo - Ai Scusta",
+      rawArtist = "<unknown>",
+      durationMs = 210_000L
+    )
+    assertNull(
+      OnlineLyricsParsers.scoreTrackCandidate(
+        targetTitle = rawInferred.title,
+        targetArtist = rawInferred.artist,
+        candidateTitle = "Ako Ang Bagyo",
+        candidateArtist = "Ai Scusta"
+      )
+    )
+    val swapped = OnlineLyricsParsers.buildSwappedQueryIfInferred(rawInferred)!!
+    assertNotNull(
+      OnlineLyricsParsers.scoreTrackCandidate(
+        targetTitle = swapped.title,
+        targetArtist = swapped.artist,
+        candidateTitle = "Ako Ang Bagyo",
+        candidateArtist = "Ai Scusta"
+      )
+    )
   }
 }

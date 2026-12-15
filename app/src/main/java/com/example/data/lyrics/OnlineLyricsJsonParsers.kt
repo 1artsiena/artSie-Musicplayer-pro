@@ -6,8 +6,13 @@ import kotlin.math.abs
 
 object OnlineLyricsJsonParsers {
 
-  fun parseYouLyPlusPayload(jsonText: String): ParsedOnlineLyrics? {
+  fun parseYouLyPlusPayload(
+    jsonText: String,
+    targetTitle: String = "",
+    targetArtist: String = ""
+  ): ParsedOnlineLyrics? {
     val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
+    if (!matchesOptionalMetadata(root, targetTitle, targetArtist)) return null
     val type = root.optString("type").trim()
     val lyricsArr = root.optJSONArray("lyrics") ?: return null
     if (lyricsArr.length() == 0) return null
@@ -88,13 +93,18 @@ object OnlineLyricsJsonParsers {
     )
   }
 
-  fun parseBetterLyricsPayload(rawResponse: String): ParsedOnlineLyrics? {
+  fun parseBetterLyricsPayload(
+    rawResponse: String,
+    targetTitle: String = "",
+    targetArtist: String = ""
+  ): ParsedOnlineLyrics? {
     val trimmed = rawResponse.trim()
     if (trimmed.isEmpty()) return null
     if (trimmed.startsWith("<")) {
       return OnlineLyricsParsers.ttmlToEnhancedLrc(trimmed)
     }
     val json = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+    if (!matchesOptionalMetadata(json, targetTitle, targetArtist)) return null
     val ttml = json.optString("ttml").takeIf { it.isNotBlank() }
       ?: json.optString("lyrics").takeIf { it.contains("<p", ignoreCase = true) }
     if (!ttml.isNullOrBlank()) {
@@ -112,7 +122,12 @@ object OnlineLyricsJsonParsers {
     return null
   }
 
-  fun parseLrclibPayload(rawResponse: String, targetDurationSec: Int): ParsedOnlineLyrics? {
+  fun parseLrclibPayload(
+    rawResponse: String,
+    targetDurationSec: Int,
+    targetTitle: String = "",
+    targetArtist: String = ""
+  ): ParsedOnlineLyrics? {
     val trimmed = rawResponse.trim()
     if (trimmed.isEmpty()) return null
     if (trimmed.startsWith("[")) {
@@ -121,12 +136,27 @@ object OnlineLyricsJsonParsers {
       var bestScore = Int.MIN_VALUE
       for (i in 0 until arr.length()) {
         val obj = arr.optJSONObject(i) ?: continue
+        if (obj.optBoolean("instrumental", false)) continue
         val synced = optJsonString(obj, "syncedLyrics")
         val plain = optJsonString(obj, "plainLyrics")
         if (synced.isEmpty() && plain.isEmpty()) continue
+        val candTitle = optJsonString(obj, "trackName").ifEmpty { optJsonString(obj, "name") }
+        val candArtist = optJsonString(obj, "artistName")
         val dur = obj.optDouble("duration", 0.0).toInt()
-        val diff = if (targetDurationSec > 0 && dur > 0) abs(targetDurationSec - dur) else 5
-        val score = (if (synced.isNotEmpty()) 10_000 else 0) - diff * 50
+        val matchScore = if (targetTitle.isNotBlank()) {
+          OnlineLyricsParsers.scoreTrackCandidate(
+            targetTitle = targetTitle,
+            targetArtist = targetArtist,
+            candidateTitle = candTitle,
+            candidateArtist = candArtist,
+            targetDurationSec = targetDurationSec,
+            candidateDurationSec = dur
+          ) ?: continue
+        } else {
+          val diff = if (targetDurationSec > 0 && dur > 0) abs(targetDurationSec - dur) else 5
+          -diff * 50
+        }
+        val score = matchScore + (if (synced.isNotEmpty()) 10_000 else 0)
         if (score > bestScore) {
           bestScore = score
           bestObj = obj
@@ -135,6 +165,21 @@ object OnlineLyricsJsonParsers {
       return bestObj?.let(::lrclibObjectToLyrics)
     }
     val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+    if (targetTitle.isNotBlank()) {
+      val candTitle = optJsonString(obj, "trackName").ifEmpty { optJsonString(obj, "name") }
+      val candArtist = optJsonString(obj, "artistName")
+      if (candTitle.isNotEmpty()) {
+        val dur = obj.optDouble("duration", 0.0).toInt()
+        OnlineLyricsParsers.scoreTrackCandidate(
+          targetTitle = targetTitle,
+          targetArtist = targetArtist,
+          candidateTitle = candTitle,
+          candidateArtist = candArtist,
+          targetDurationSec = targetDurationSec,
+          candidateDurationSec = dur
+        ) ?: return null
+      }
+    }
     return lrclibObjectToLyrics(obj)
   }
 
@@ -164,7 +209,12 @@ object OnlineLyricsJsonParsers {
     return null
   }
 
-  fun parseSimpMusicPayload(rawResponse: String, targetDurationSec: Int): ParsedOnlineLyrics? {
+  fun parseSimpMusicPayload(
+    rawResponse: String,
+    targetDurationSec: Int,
+    targetTitle: String = "",
+    targetArtist: String = ""
+  ): ParsedOnlineLyrics? {
     val root = runCatching { JSONObject(rawResponse) }.getOrNull() ?: return null
     if (root.optBoolean("error", false)) return null
 
@@ -185,7 +235,21 @@ object OnlineLyricsJsonParsers {
 
     for (item in candidates) {
       val dur = item.optInt("durationSeconds", item.optInt("duration", 0))
-      val diff = if (targetDurationSec > 0 && dur > 0) abs(targetDurationSec - dur) else 4
+      val candTitle = extractFirstNonBlank(item, "songTitle", "title", "trackName", "name")
+      val candArtist = extractArtistField(item)
+      val matchScore = if (targetTitle.isNotBlank() && candTitle.isNotEmpty()) {
+        OnlineLyricsParsers.scoreTrackCandidate(
+          targetTitle = targetTitle,
+          targetArtist = targetArtist,
+          candidateTitle = candTitle,
+          candidateArtist = candArtist,
+          targetDurationSec = targetDurationSec,
+          candidateDurationSec = dur
+        ) ?: continue
+      } else {
+        val diff = if (targetDurationSec > 0 && dur > 0) abs(targetDurationSec - dur) else 4
+        -diff * 40
+      }
 
       val rich = item.optString("richSyncLyrics").trim()
       val synced = item.optString("syncedLyrics").ifBlank { item.optString("syncedLyric") }.trim()
@@ -206,11 +270,12 @@ object OnlineLyricsJsonParsers {
         else -> null
       } ?: continue
 
-      val score = when {
+      val syncBonus = when {
         candidateLyrics.isWordSynced -> 20_000
         candidateLyrics.isSynced -> 10_000
         else -> 100
-      } - diff * 40
+      }
+      val score = matchScore + syncBonus
       if (score > bestScore) {
         bestScore = score
         bestParsed = candidateLyrics
@@ -219,20 +284,41 @@ object OnlineLyricsJsonParsers {
     return bestParsed
   }
 
-  fun parseNetEaseSearchBestSongId(jsonText: String, targetDurationMs: Long): Long? {
+  fun parseNetEaseSearchBestSongId(
+    jsonText: String,
+    targetDurationMs: Long,
+    targetTitle: String = "",
+    targetArtist: String = ""
+  ): Long? {
     val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
     val songs = root.optJSONObject("result")?.optJSONArray("songs") ?: return null
     if (songs.length() == 0) return null
+    val targetDurationSec = (targetDurationMs / 1000L).toInt().coerceAtLeast(0)
     var bestId: Long? = null
-    var bestDiff = Long.MAX_VALUE
+    var bestScore = Int.MIN_VALUE
     for (i in 0 until songs.length()) {
       val s = songs.optJSONObject(i) ?: continue
       val id = s.optLong("id", -1L)
       if (id <= 0L) continue
-      val durMs = s.optLong("duration", 0L)
-      val diff = if (targetDurationMs > 0L && durMs > 0L) abs(targetDurationMs - durMs) else i * 2000L
-      if (diff < bestDiff) {
-        bestDiff = diff
+      val durMs = s.optLong("duration", s.optLong("dt", 0L))
+      val durSec = (durMs / 1000L).toInt().coerceAtLeast(0)
+      val score = if (targetTitle.isNotBlank()) {
+        val candTitle = optJsonString(s, "name")
+        val candArtist = extractNetEaseArtists(s)
+        OnlineLyricsParsers.scoreTrackCandidate(
+          targetTitle = targetTitle,
+          targetArtist = targetArtist,
+          candidateTitle = candTitle,
+          candidateArtist = candArtist,
+          targetDurationSec = targetDurationSec,
+          candidateDurationSec = durSec
+        ) ?: continue
+      } else {
+        val diff = if (targetDurationMs > 0L && durMs > 0L) abs(targetDurationMs - durMs) else i * 2000L
+        -(diff / 100L).toInt()
+      }
+      if (score - i * 10 > bestScore) {
+        bestScore = score - i * 10
         bestId = id
       }
     }
@@ -327,7 +413,11 @@ object OnlineLyricsJsonParsers {
     )
   }
 
-  fun parseLrcRedPayload(raw: String): ParsedOnlineLyrics? {
+  fun parseLrcRedPayload(
+    raw: String,
+    targetTitle: String = "",
+    targetArtist: String = ""
+  ): ParsedOnlineLyrics? {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return null
     if ((!trimmed.startsWith("{") && !trimmed.startsWith("[")) || OnlineLyricsParsers.hasSyncedTimestamps(trimmed)) {
@@ -335,12 +425,15 @@ object OnlineLyricsJsonParsers {
     }
     val json = runCatching { JSONObject(trimmed) }.getOrNull()
     if (json != null) {
+      if (!matchesOptionalMetadata(json, targetTitle, targetArtist)) return null
+      val dataObj = json.optJSONObject("data")
+      if (dataObj != null && !matchesOptionalMetadata(dataObj, targetTitle, targetArtist)) return null
       val candidates = listOf(
         optJsonString(json, "lrc"),
         optJsonString(json, "syncedLyrics"),
         optJsonString(json, "lyrics"),
-        json.optJSONObject("data")?.let { optJsonString(it, "lrc") }.orEmpty(),
-        json.optJSONObject("data")?.let { optJsonString(it, "lyrics") }.orEmpty(),
+        dataObj?.let { optJsonString(it, "lrc") }.orEmpty(),
+        dataObj?.let { optJsonString(it, "lyrics") }.orEmpty(),
         optJsonString(json, "plainLyrics")
       )
       for (c in candidates) {
@@ -351,33 +444,72 @@ object OnlineLyricsJsonParsers {
     }
     val arr = runCatching { JSONArray(trimmed) }.getOrNull()
     if (arr != null && arr.length() > 0) {
+      var bestParsed: ParsedOnlineLyrics? = null
+      var bestScore = Int.MIN_VALUE
       for (i in 0 until arr.length()) {
         val obj = arr.optJSONObject(i) ?: continue
         val lrc = optJsonString(obj, "lrc").ifEmpty { optJsonString(obj, "syncedLyrics") }
           .ifEmpty { optJsonString(obj, "lyrics") }
-        if (lrc.isNotEmpty()) {
-          OnlineLyricsParsers.parseGenericLyricsText(lrc)?.let { return it }
+        if (lrc.isEmpty()) continue
+        if (!matchesOptionalMetadata(obj, targetTitle, targetArtist)) continue
+        val parsed = OnlineLyricsParsers.parseGenericLyricsText(lrc) ?: continue
+        val candTitle = extractFirstNonBlank(obj, "title", "trackName", "name", "song")
+        val candArtist = extractArtistField(obj)
+        val metaScore = if (targetTitle.isNotBlank() && candTitle.isNotEmpty()) {
+          OnlineLyricsParsers.scoreTrackCandidate(targetTitle, targetArtist, candTitle, candArtist) ?: continue
+        } else 0
+        val score = metaScore + (if (parsed.isSynced) 5_000 else 0) - i * 20
+        if (score > bestScore) {
+          bestScore = score
+          bestParsed = parsed
         }
       }
+      if (bestParsed != null) return bestParsed
     }
     return null
   }
 
-  fun parseKuGouSearchCandidate(jsonText: String, targetDurationMs: Long): Pair<String, String>? {
+  fun parseKuGouSearchCandidate(
+    jsonText: String,
+    targetDurationMs: Long,
+    targetTitle: String = "",
+    targetArtist: String = ""
+  ): Pair<String, String>? {
     val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
     val candidates = root.optJSONArray("candidates") ?: return null
     if (candidates.length() == 0) return null
+    val targetDurationSec = (targetDurationMs / 1000L).toInt().coerceAtLeast(0)
     var bestPair: Pair<String, String>? = null
-    var bestDiff = Long.MAX_VALUE
+    var bestScore = Int.MIN_VALUE
     for (i in 0 until candidates.length()) {
       val item = candidates.optJSONObject(i) ?: continue
       val id = optJsonString(item, "id")
       val accessKey = optJsonString(item, "accesskey")
       if (id.isEmpty() || accessKey.isEmpty()) continue
       val durMs = item.optLong("duration", 0L)
-      val diff = if (targetDurationMs > 0L && durMs > 0L) abs(targetDurationMs - durMs) else i * 1_500L
-      if (diff < bestDiff) {
-        bestDiff = diff
+      val durSec = (durMs / 1000L).toInt().coerceAtLeast(0)
+      val rawSong = optJsonString(item, "songname").ifEmpty { optJsonString(item, "song") }
+      val rawSinger = optJsonString(item, "singername").ifEmpty { optJsonString(item, "singer") }
+      val (candTitle, candArtist) = if (rawSong.isNotEmpty() || rawSinger.isNotEmpty()) {
+        rawSong to rawSinger
+      } else {
+        splitDashTitleArtist(optJsonString(item, "filename"))
+      }
+      val score = if (targetTitle.isNotBlank() && candTitle.isNotEmpty()) {
+        OnlineLyricsParsers.scoreTrackCandidate(
+          targetTitle = targetTitle,
+          targetArtist = targetArtist,
+          candidateTitle = candTitle,
+          candidateArtist = candArtist,
+          targetDurationSec = targetDurationSec,
+          candidateDurationSec = durSec
+        ) ?: continue
+      } else {
+        val diff = if (targetDurationMs > 0L && durMs > 0L) abs(targetDurationMs - durMs) else i * 1_500L
+        -(diff / 100L).toInt()
+      }
+      if (score - i * 10 > bestScore) {
+        bestScore = score - i * 10
         bestPair = id to accessKey
       }
     }
@@ -392,16 +524,37 @@ object OnlineLyricsJsonParsers {
     return OnlineLyricsParsers.parseGenericLyricsText(decoded)
   }
 
-  fun parseQqMusicSearchBestSongMid(jsonText: String): String? {
+  fun parseQqMusicSearchBestSongMid(
+    jsonText: String,
+    targetTitle: String = "",
+    targetArtist: String = ""
+  ): String? {
     val cleaned = unwrapJsonp(jsonText) ?: return null
     val root = runCatching { JSONObject(cleaned) }.getOrNull() ?: return null
     val list = root.optJSONObject("data")?.optJSONObject("song")?.optJSONArray("list") ?: return null
+    var bestMid: String? = null
+    var bestScore = Int.MIN_VALUE
     for (i in 0 until list.length()) {
       val item = list.optJSONObject(i) ?: continue
       val mid = optJsonString(item, "songmid").ifEmpty { optJsonString(item, "mid") }
-      if (mid.isNotEmpty()) return mid
+      if (mid.isEmpty()) continue
+      if (targetTitle.isBlank()) return mid
+      val candTitle = extractFirstNonBlank(item, "songname", "title", "name")
+      val candArtist = extractQqSingers(item)
+      val durSec = item.optInt("interval", 0).coerceAtLeast(0)
+      val score = OnlineLyricsParsers.scoreTrackCandidate(
+        targetTitle = targetTitle,
+        targetArtist = targetArtist,
+        candidateTitle = candTitle,
+        candidateArtist = candArtist,
+        candidateDurationSec = durSec
+      ) ?: continue
+      if (score - i * 10 > bestScore) {
+        bestScore = score - i * 10
+        bestMid = mid
+      }
     }
-    return null
+    return bestMid
   }
 
   fun parseQqMusicLyricPayload(rawResponse: String): ParsedOnlineLyrics? {
@@ -436,22 +589,42 @@ object OnlineLyricsJsonParsers {
     return OnlineLyricsParsers.timedCuesToLrc(cues, isWordSynced = false)
   }
 
-  fun parseDeezerSearchBestMeta(jsonText: String): CleanTrackQuery? {
+  fun parseDeezerSearchBestMeta(
+    jsonText: String,
+    targetTitle: String = "",
+    targetArtist: String = "",
+    targetDurationSec: Int = 0
+  ): CleanTrackQuery? {
     val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
     val data = root.optJSONArray("data") ?: return null
     if (data.length() == 0) return null
-    val first = data.optJSONObject(0) ?: return null
-    val title = optJsonString(first, "title")
-    val artist = first.optJSONObject("artist")?.let { optJsonString(it, "name") }.orEmpty()
-    val album = first.optJSONObject("album")?.let { optJsonString(it, "title") }.orEmpty()
-    val duration = first.optInt("duration", 0).coerceAtLeast(0)
-    if (title.isBlank()) return null
-    return CleanTrackQuery(
-      title = title,
-      artist = artist,
-      album = album,
-      durationSec = duration
-    )
+
+    var bestMeta: CleanTrackQuery? = null
+    var bestScore = Int.MIN_VALUE
+    for (i in 0 until data.length()) {
+      val item = data.optJSONObject(i) ?: continue
+      val title = optJsonString(item, "title")
+      if (title.isBlank()) continue
+      val artist = item.optJSONObject("artist")?.let { optJsonString(it, "name") }.orEmpty()
+      val album = item.optJSONObject("album")?.let { optJsonString(it, "title") }.orEmpty()
+      val duration = item.optInt("duration", 0).coerceAtLeast(0)
+      if (targetTitle.isBlank()) {
+        return CleanTrackQuery(title = title, artist = artist, album = album, durationSec = duration)
+      }
+      val score = OnlineLyricsParsers.scoreTrackCandidate(
+        targetTitle = targetTitle,
+        targetArtist = targetArtist,
+        candidateTitle = title,
+        candidateArtist = artist,
+        targetDurationSec = targetDurationSec,
+        candidateDurationSec = duration
+      ) ?: continue
+      if (score - i * 10 > bestScore) {
+        bestScore = score - i * 10
+        bestMeta = CleanTrackQuery(title = title, artist = artist, album = album, durationSec = duration)
+      }
+    }
+    return bestMeta
   }
 
   fun parseLyricsOvhPayload(jsonText: String): ParsedOnlineLyrics? {
@@ -464,8 +637,6 @@ object OnlineLyricsJsonParsers {
   fun parseGeniusSearchUrl(jsonText: String, targetTitle: String, targetArtist: String): String? {
     val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
     val sections = root.optJSONObject("response")?.optJSONArray("sections") ?: return null
-    val normalizedTargetTitle = targetTitle.lowercase().trim()
-    val normalizedTargetArtist = targetArtist.lowercase().trim()
     var bestUrl: String? = null
     var bestScore = Int.MIN_VALUE
 
@@ -479,12 +650,21 @@ object OnlineLyricsJsonParsers {
         val result = hit.optJSONObject("result") ?: continue
         val url = optJsonString(result, "url")
         if (!url.startsWith("http")) continue
-        val hitTitle = optJsonString(result, "title").lowercase()
-        val hitArtist = optJsonString(result, "artist_names").lowercase()
-        var score = 0
-        if (normalizedTargetTitle.isNotEmpty() && hitTitle.contains(normalizedTargetTitle)) score += 100
-        if (normalizedTargetArtist.isNotEmpty() && hitArtist.contains(normalizedTargetArtist)) score += 80
-        score -= i * 5
+        val hitTitle = optJsonString(result, "title").ifEmpty { optJsonString(result, "title_with_featured") }
+        val hitArtist = optJsonString(result, "artist_names").ifEmpty {
+          result.optJSONObject("primary_artist")?.let { optJsonString(it, "name") }.orEmpty()
+        }
+        val matchScore = if (targetTitle.isNotBlank()) {
+          OnlineLyricsParsers.scoreTrackCandidate(
+            targetTitle = targetTitle,
+            targetArtist = targetArtist,
+            candidateTitle = hitTitle,
+            candidateArtist = hitArtist
+          ) ?: continue
+        } else {
+          0
+        }
+        val score = matchScore - i * 15
         if (score > bestScore) {
           bestScore = score
           bestUrl = url
@@ -492,6 +672,80 @@ object OnlineLyricsJsonParsers {
       }
     }
     return bestUrl
+  }
+
+  private fun matchesOptionalMetadata(obj: JSONObject, targetTitle: String, targetArtist: String): Boolean {
+    if (targetTitle.isBlank()) return true
+    val candTitle = extractFirstNonBlank(obj, "trackName", "songTitle", "song", "title", "name")
+    val candArtist = extractArtistField(obj)
+    if (candTitle.isEmpty()) return true
+    return OnlineLyricsParsers.scoreTrackCandidate(
+      targetTitle = targetTitle,
+      targetArtist = targetArtist,
+      candidateTitle = candTitle,
+      candidateArtist = candArtist
+    ) != null
+  }
+
+  private fun extractFirstNonBlank(obj: JSONObject, vararg keys: String): String {
+    for (k in keys) {
+      val v = optJsonString(obj, k)
+      if (v.isNotEmpty()) return v
+    }
+    return ""
+  }
+
+  private fun extractArtistField(obj: JSONObject): String {
+    obj.optJSONObject("artist")?.let { artistObj ->
+      val nestedName = extractFirstNonBlank(artistObj, "name", "artistName")
+      if (nestedName.isNotEmpty()) return nestedName
+    }
+    val direct = extractFirstNonBlank(obj, "artistName", "artist_names", "singer", "singername", "author")
+    if (direct.isNotEmpty()) return direct
+    if (obj.opt("artist") is String) {
+      val artistStr = optJsonString(obj, "artist")
+      if (artistStr.isNotEmpty()) return artistStr
+    }
+    val arr = obj.optJSONArray("artists") ?: return ""
+    val names = ArrayList<String>(arr.length())
+    for (i in 0 until arr.length()) {
+      val el = arr.opt(i)
+      when (el) {
+        is JSONObject -> optJsonString(el, "name").takeIf { it.isNotEmpty() }?.let(names::add)
+        is String -> el.trim().takeIf { it.isNotEmpty() }?.let(names::add)
+      }
+    }
+    return names.joinToString(", ")
+  }
+
+  private fun extractNetEaseArtists(song: JSONObject): String {
+    val arr = song.optJSONArray("artists") ?: song.optJSONArray("ar") ?: return ""
+    val names = ArrayList<String>(arr.length())
+    for (i in 0 until arr.length()) {
+      val obj = arr.optJSONObject(i) ?: continue
+      optJsonString(obj, "name").takeIf { it.isNotEmpty() }?.let(names::add)
+    }
+    return names.joinToString(", ")
+  }
+
+  private fun extractQqSingers(song: JSONObject): String {
+    val arr = song.optJSONArray("singer") ?: return ""
+    val names = ArrayList<String>(arr.length())
+    for (i in 0 until arr.length()) {
+      val obj = arr.optJSONObject(i) ?: continue
+      optJsonString(obj, "name").takeIf { it.isNotEmpty() }?.let(names::add)
+    }
+    return names.joinToString(", ")
+  }
+
+  private fun splitDashTitleArtist(raw: String): Pair<String, String> {
+    if (raw.contains(" - ")) {
+      val parts = raw.split(" - ", limit = 2)
+      if (parts.size == 2) {
+        return parts[1].trim() to parts[0].trim()
+      }
+    }
+    return raw.trim() to ""
   }
 
   private val GENIUS_CONTAINER_REGEX = Regex(

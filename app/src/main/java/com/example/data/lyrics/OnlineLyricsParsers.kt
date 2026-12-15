@@ -1,13 +1,16 @@
 package com.example.data.lyrics
 
+import java.text.Normalizer
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
 
 data class CleanTrackQuery(
   val title: String,
   val artist: String,
   val album: String,
-  val durationSec: Int
+  val durationSec: Int,
+  val artistInferredFromTitle: Boolean = false
 )
 
 data class TimedLyricCue(
@@ -40,6 +43,188 @@ object OnlineLyricsParsers {
   private val YRC_WORD_REGEX = Regex("""\((\d+),(\d+),\d+\)([^(\r\n]*)""")
   private val YRC_LINE_HEAD_REGEX = Regex("""^\[(\d+),(\d+)]""")
 
+  private val COMBINING_MARKS_REGEX = Regex("""\p{M}+""")
+  private val NON_ALNUM_REGEX = Regex("""[^\p{L}\p{N}\s]+""")
+  private val MULTI_SPACE_REGEX = Regex("""\s+""")
+  private val ARTIST_SPLIT_REGEX = Regex("""\s*(?:,|&|/|;|\band\b|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b|\bx\b)\s*""", RegexOption.IGNORE_CASE)
+  private val UNKNOWN_ARTIST_SET = setOf(
+    "",
+    "youtube",
+    "unknown artist",
+    "<unknown>",
+    "unknown",
+    "various artists",
+    "various",
+    "v.a.",
+    "va",
+    "n/a",
+    "none",
+    "artist",
+    "single / unknown"
+  )
+  private val FILLER_TITLE_TOKENS = setOf("the", "a", "an", "of", "and", "in", "on", "to", "for")
+
+  fun isUnknownArtistPlaceholder(artist: String): Boolean {
+    return artist.trim().lowercase(Locale.US) in UNKNOWN_ARTIST_SET
+  }
+
+  fun normalizeMatchText(raw: String): String {
+    if (raw.isBlank()) return ""
+    val decomposed = Normalizer.normalize(raw, Normalizer.Form.NFKD)
+      .replace(COMBINING_MARKS_REGEX, "")
+    return decomposed
+      .replace(BRACKET_NOISE_REGEX, " ")
+      .replace(FEAT_SUFFIX_REGEX, " ")
+      .replace(ARTIST_NOISE_REGEX, " ")
+      .lowercase(Locale.US)
+      .replace(NON_ALNUM_REGEX, " ")
+      .replace(MULTI_SPACE_REGEX, " ")
+      .trim()
+  }
+
+  private fun tokenizeMatchWords(normalized: String): List<String> {
+    if (normalized.isEmpty()) return emptyList()
+    return normalized.split(' ').filter { it.isNotEmpty() }.distinct()
+  }
+
+  private fun significantTokens(tokens: List<String>): List<String> {
+    val filtered = tokens.filterNot { it in FILLER_TITLE_TOKENS }
+    return if (filtered.isNotEmpty()) filtered else tokens
+  }
+
+  fun scoreTitleMatch(targetTitle: String, candidateTitle: String): Int {
+    if (targetTitle.isBlank() || candidateTitle.isBlank()) return 0
+    val tNorm = normalizeMatchText(targetTitle)
+    val cNorm = normalizeMatchText(candidateTitle)
+    if (tNorm.isEmpty() || cNorm.isEmpty()) return 0
+    if (tNorm == cNorm) return 1_200
+
+    val tTokens = significantTokens(tokenizeMatchWords(tNorm))
+    val cTokens = significantTokens(tokenizeMatchWords(cNorm))
+    if (tTokens.isEmpty() || cTokens.isEmpty()) return 0
+
+    val cSet = cTokens.toHashSet()
+    val overlap = tTokens.count { it in cSet }
+    if (overlap == 0) {
+      val cleanCompactT = tNorm.replace(" ", "")
+      val cleanCompactC = cNorm.replace(" ", "")
+      return if (
+        cleanCompactT.length >= 5 &&
+        cleanCompactC.length >= 5 &&
+        (cleanCompactC.contains(cleanCompactT) || cleanCompactT.contains(cleanCompactC)) &&
+        minOf(cleanCompactT.length, cleanCompactC.length).toFloat() / maxOf(cleanCompactT.length, cleanCompactC.length) >= 0.60f
+      ) {
+        650
+      } else {
+        -1_000
+      }
+    }
+
+    val recall = overlap.toDouble() / tTokens.size.toDouble()
+    val precision = overlap.toDouble() / cTokens.size.toDouble()
+    if (tTokens.size >= 2 && recall < 0.50) return -600
+    if (tTokens.size == 1 && cTokens.size >= 3 && precision < 0.45) return -400
+    if (precision < 0.34 && recall < 0.80) return -400
+
+    val containmentBonus = if (
+      minOf(tNorm.length, cNorm.length) >= 5 &&
+      (cNorm.contains(tNorm) || tNorm.contains(cNorm)) &&
+      overlap == minOf(tTokens.size, cTokens.size)
+    ) 180 else 0
+
+    return ((recall * 680.0) + (precision * 300.0)).toInt() + containmentBonus
+  }
+
+  fun scoreArtistMatch(targetArtist: String, candidateArtist: String): Int {
+    if (isUnknownArtistPlaceholder(targetArtist)) return 0
+    if (isUnknownArtistPlaceholder(candidateArtist)) return -150
+
+    val tNorm = normalizeMatchText(targetArtist)
+    val cNorm = normalizeMatchText(candidateArtist)
+    if (tNorm.isEmpty()) return 0
+    if (cNorm.isEmpty()) return -150
+    if (tNorm == cNorm) return 900
+
+    val tSegments = targetArtist.split(ARTIST_SPLIT_REGEX)
+      .map { normalizeMatchText(it) }
+      .filter { it.isNotEmpty() }
+    val cSegments = candidateArtist.split(ARTIST_SPLIT_REGEX)
+      .map { normalizeMatchText(it) }
+      .filter { it.isNotEmpty() }
+    if (tSegments.any { ts -> cSegments.any { cs -> ts == cs } }) {
+      return 800
+    }
+
+    val tTokens = tokenizeMatchWords(tNorm)
+    val cTokens = tokenizeMatchWords(cNorm)
+    if (tTokens.isEmpty() || cTokens.isEmpty()) return -150
+    val cSet = cTokens.toHashSet()
+    val overlap = tTokens.count { it in cSet }
+    if (overlap == 0) {
+      val tCompact = tNorm.replace(" ", "")
+      val cCompact = cNorm.replace(" ", "")
+      return if (
+        tCompact.length >= 4 &&
+        cCompact.length >= 4 &&
+        (cCompact.contains(tCompact) || tCompact.contains(cCompact))
+      ) {
+        520
+      } else {
+        -900
+      }
+    }
+
+    val recall = overlap.toDouble() / tTokens.size.toDouble()
+    val precision = overlap.toDouble() / cTokens.size.toDouble()
+    return ((recall * 550.0) + (precision * 200.0)).toInt()
+  }
+
+  fun scoreTrackCandidate(
+    targetTitle: String,
+    targetArtist: String,
+    candidateTitle: String,
+    candidateArtist: String,
+    targetDurationSec: Int = 0,
+    candidateDurationSec: Int = 0
+  ): Int? {
+    val hasTargetTitle = targetTitle.isNotBlank()
+    val hasTargetArtist = !isUnknownArtistPlaceholder(targetArtist)
+
+    var titleScore = 0
+    if (hasTargetTitle) {
+      if (candidateTitle.isBlank()) return null
+      titleScore = scoreTitleMatch(targetTitle, candidateTitle)
+      if (titleScore <= 0) return null
+    }
+
+    var artistScore = 0
+    if (hasTargetArtist) {
+      artistScore = scoreArtistMatch(targetArtist, candidateArtist)
+      if (artistScore <= -400) return null
+    }
+
+    var durationAdj = 0
+    if (targetDurationSec > 0 && candidateDurationSec > 0) {
+      val diff = abs(targetDurationSec - candidateDurationSec)
+      if (targetDurationSec >= 30 && diff > 90 && !(titleScore >= 1_150 && artistScore >= 750)) {
+        return null
+      }
+      durationAdj = if (diff <= 4) 120 else -diff * 12
+    }
+
+    return titleScore * 10 + artistScore * 8 + durationAdj
+  }
+
+  fun buildSwappedQueryIfInferred(cleaned: CleanTrackQuery): CleanTrackQuery? {
+    if (!cleaned.artistInferredFromTitle) return null
+    if (cleaned.artist.isBlank() || cleaned.title.isBlank()) return null
+    return cleaned.copy(
+      title = cleaned.artist,
+      artist = cleaned.title,
+      artistInferredFromTitle = false
+    )
+  }
+
   fun cleanTrackQuery(
     rawTitle: String,
     rawArtist: String,
@@ -49,23 +234,28 @@ object OnlineLyricsParsers {
     var title = rawTitle.trim()
       .replace(BRACKET_NOISE_REGEX, " ")
       .replace(FEAT_SUFFIX_REGEX, "")
-      .replace(Regex("""\s+"""), " ")
+      .replace(MULTI_SPACE_REGEX, " ")
       .trim()
     var artist = rawArtist.trim()
       .replace(ARTIST_NOISE_REGEX, "")
-      .replace(Regex("""\s+"""), " ")
+      .replace(MULTI_SPACE_REGEX, " ")
       .trim()
+    if (isUnknownArtistPlaceholder(artist)) {
+      artist = ""
+    }
 
-    if ((artist.isBlank() || artist.equals("YouTube", ignoreCase = true) || artist.equals("Unknown Artist", ignoreCase = true)) &&
-      title.contains(" - ")
-    ) {
+    var artistInferred = false
+    if (artist.isBlank() && title.contains(" - ")) {
       val split = title.split(" - ", limit = 2)
       if (split.size == 2 && split[0].trim().isNotEmpty() && split[1].trim().isNotEmpty()) {
         artist = split[0].trim()
         title = split[1].trim()
+        artistInferred = true
       }
     } else if (artist.isNotBlank() && title.startsWith("$artist - ", ignoreCase = true)) {
       title = title.substring(artist.length + 3).trim()
+    } else if (artist.isNotBlank() && title.endsWith(" - $artist", ignoreCase = true)) {
+      title = title.substring(0, title.length - artist.length - 3).trim()
     }
 
     val album = rawAlbum.trim()
@@ -76,7 +266,8 @@ object OnlineLyricsParsers {
       title = title.ifBlank { rawTitle.trim() },
       artist = artist,
       album = album,
-      durationSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
+      durationSec = (durationMs / 1000L).toInt().coerceAtLeast(0),
+      artistInferredFromTitle = artistInferred
     )
   }
 

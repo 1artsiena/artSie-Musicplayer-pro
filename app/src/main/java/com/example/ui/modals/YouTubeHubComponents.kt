@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,7 +34,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,7 +42,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.components.BlurredDropdownMenu
+import com.example.ui.components.BlurredMenuDivider
+import com.example.ui.components.blurredMenuItemColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -201,6 +206,514 @@ internal fun YouTubeSearchInputRow(
           fontSize = 11.5.sp,
           fontWeight = FontWeight.Bold
         )
+      }
+    }
+  }
+}
+
+@Composable
+internal fun YouTubeRecentlyPlayedCardView(
+  items: List<YouTubeTrackItem>,
+  currentTrackId: String?,
+  isPlaying: Boolean,
+  isLandscape: Boolean,
+  downloads: Map<String, YouTubeDownloadTask>,
+  audioQuality: YouTubeAudioQuality,
+  onPlayTrack: (YouTubeTrackItem, List<YouTubeTrackItem>) -> Unit,
+  onTogglePlayPause: () -> Unit,
+  onPlayNext: (YouTubeTrackItem) -> Unit,
+  onAddToQueue: (YouTubeTrackItem) -> Unit,
+  onStartRadio: (YouTubeTrackItem) -> Unit,
+  onDownload: (YouTubeTrackItem) -> Unit,
+  onRemoveRecent: (String) -> Unit,
+  onClearRecent: () -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val density = LocalDensity.current
+  val sharedTransition = LocalSharedArtworkTransition.current
+  val artRadiusPx = remember(density.density) { with(density) { 12.dp.toPx() } }
+  val cardShape = RoundedCornerShape(20.dp)
+
+  if (items.isEmpty()) {
+    val emptyBrush = remember(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom) {
+      Brush.verticalGradient(listOf(palette.elevatedSurfaceTop, palette.elevatedSurfaceBottom))
+    }
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .cleanGradientCard(
+          shape = cardShape,
+          brush = emptyBrush,
+          borderWidth = 1.dp,
+          borderColor = palette.subtleBorder,
+          shadowElevation = if (palette.isDark) 0.dp else 2.dp,
+          allowShadow = true,
+          shadowColor = palette.softShadowColor
+        )
+        .testTag("youtube_recently_played_card_empty")
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 14.dp, vertical = if (isLandscape) 9.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        Box(
+          modifier = Modifier
+            .size(if (isLandscape) 38.dp else 44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(palette.accentSoft),
+          contentAlignment = Alignment.Center
+        ) {
+          Icon(
+            imageVector = AppIcons.Schedule,
+            contentDescription = null,
+            tint = palette.accent,
+            modifier = Modifier.size(20.dp)
+          )
+        }
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+          Text(
+            text = "RECENTLY PLAYED",
+            fontFamily = PlusJakartaFontFamily,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.8.sp,
+            color = palette.accent
+          )
+          Text(
+            text = "Stream any song or playlist to swipe your recent picks here",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.muted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 16.sp
+          )
+        }
+      }
+    }
+    return
+  }
+
+  val pagerState = rememberPagerState(
+    initialPage = 0,
+    pageCount = { items.size }
+  )
+  val headVideoId = items.firstOrNull()?.videoId
+  LaunchedEffect(headVideoId) {
+    if (items.isNotEmpty() && pagerState.currentPage != 0) {
+      pagerState.animateScrollToPage(0)
+    }
+  }
+
+  val activePageItem = items.getOrNull(pagerState.currentPage) ?: items.first()
+  val ambientColor = rememberArtworkAmbientColor(
+    artworkPath = activePageItem.thumbnailUrl,
+    fallbackColor = palette.accent,
+    enabled = true
+  )
+  val animatedAccent by animateColorAsState(
+    targetValue = ambientColor,
+    animationSpec = tween(260),
+    label = "recentCardAccent"
+  )
+  val cardBrush = remember(
+    palette.elevatedSurfaceTop,
+    palette.elevatedSurfaceBottom,
+    palette.isDark,
+    animatedAccent
+  ) {
+    val top = lerp(
+      palette.elevatedSurfaceTop,
+      animatedAccent,
+      if (palette.isDark) 0.16f else 0.08f
+    )
+    Brush.verticalGradient(listOf(top, palette.elevatedSurfaceBottom))
+  }
+  val cardBorder = lerp(
+    palette.subtleBorder,
+    animatedAccent,
+    if (palette.isDark) 0.34f else 0.24f
+  )
+
+  Box(
+    modifier = Modifier
+      .fillMaxWidth()
+      .cleanGradientCard(
+        shape = cardShape,
+        brush = cardBrush,
+        borderWidth = 1.dp,
+        borderColor = cardBorder,
+        shadowElevation = if (palette.isDark) 0.dp else 3.dp,
+        allowShadow = true,
+        shadowColor = palette.softShadowColor
+      )
+      .testTag("youtube_recently_played_card")
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(
+          start = 12.dp,
+          end = 8.dp,
+          top = if (isLandscape) 7.dp else 10.dp,
+          bottom = if (isLandscape) 7.dp else 10.dp
+        ),
+      verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 8.dp)
+    ) {
+      // Compact card eyebrow header
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+          Icon(
+            imageVector = AppIcons.Schedule,
+            contentDescription = null,
+            tint = animatedAccent,
+            modifier = Modifier.size(13.dp)
+          )
+          Text(
+            text = "RECENTLY PLAYED",
+            fontFamily = PlusJakartaFontFamily,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.85.sp,
+            color = palette.muted
+          )
+        }
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          if (items.size > 1) {
+            Text(
+              text = "Swipe",
+              fontSize = 10.sp,
+              fontWeight = FontWeight.Medium,
+              color = palette.muted
+            )
+          }
+          Box(
+            modifier = Modifier
+              .clip(CircleShape)
+              .background(animatedAccent.copy(alpha = if (palette.isDark) 0.22f else 0.14f))
+              .padding(horizontal = 8.dp, vertical = 2.dp)
+          ) {
+            Text(
+              text = "${(pagerState.currentPage + 1).coerceIn(1, items.size)} / ${items.size}",
+              fontSize = 10.sp,
+              fontWeight = FontWeight.Bold,
+              color = animatedAccent
+            )
+          }
+        }
+      }
+
+      // Single-card HorizontalPager (swipeable left & right)
+      HorizontalPager(
+        state = pagerState,
+        pageSpacing = 12.dp,
+        key = { idx -> items[idx].videoId },
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("youtube_recently_played_pager")
+      ) { page ->
+        val item = items[page]
+        val isCurrentItem = currentTrackId == "yt_${item.videoId}"
+        val isActivePlaying = isCurrentItem && isPlaying
+        val downloadTask = downloads[item.videoId]
+        var menuExpanded by remember { mutableStateOf(false) }
+        var artworkBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+        val itemShape = RoundedCornerShape(14.dp)
+
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(itemShape)
+            .interactiveTap(focusShape = itemShape) {
+              sharedTransition?.captureTrackRowTap(
+                boundsInRoot = artworkBoundsInRoot,
+                cornerRadiusPx = artRadiusPx,
+                artworkPath = item.thumbnailUrl,
+                trackId = "yt_${item.videoId}"
+              )
+              onPlayTrack(item, items)
+            }
+            .padding(vertical = 2.dp)
+            .testTag("youtube_recent_item_${item.videoId}"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          val hideOriginForMorph = sharedTransition?.shouldHideTrackOrigin("yt_${item.videoId}") == true
+          val artSize = if (isLandscape) 46.dp else 54.dp
+          Box(
+            modifier = Modifier
+              .size(artSize)
+              .onGloballyPositioned { coords ->
+                if (coords.isAttached) {
+                  artworkBoundsInRoot = coords.boundsInRoot()
+                }
+              }
+              .graphicsLayer { alpha = if (hideOriginForMorph) 0f else 1f }
+              .clip(RoundedCornerShape(12.dp))
+              .border(
+                width = 0.85.dp,
+                color = if (isCurrentItem) animatedAccent.copy(alpha = 0.65f)
+                else if (palette.isDark) Color.White.copy(alpha = 0.14f)
+                else Color.Black.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(12.dp)
+              )
+          ) {
+            CoverArtImage(
+              artworkPath = item.thumbnailUrl,
+              contentDescription = item.title,
+              thumbnailSizeDp = artSize,
+              modifier = Modifier.fillMaxSize()
+            )
+            if (isCurrentItem) {
+              Box(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .background(
+                    Brush.radialGradient(
+                      listOf(
+                        animatedAccent.copy(alpha = 0.42f),
+                        Color.Black.copy(alpha = 0.50f)
+                      )
+                    )
+                  ),
+                contentAlignment = Alignment.Center
+              ) {
+                Icon(
+                  imageVector = if (isActivePlaying) AppIcons.GraphicEq else AppIcons.Pause,
+                  contentDescription = if (isActivePlaying) "Playing" else "Paused",
+                  tint = Color.White,
+                  modifier = Modifier.size(22.dp)
+                )
+              }
+            }
+          }
+
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+          ) {
+            Text(
+              text = item.title,
+              fontFamily = PlusJakartaFontFamily,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Bold,
+              color = if (isCurrentItem) animatedAccent else palette.text,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+            val durationPart = item.durationText.ifBlank { formatYouTubeDuration(item.durationMs) }
+            val metaLine = buildString {
+              append(item.artist.ifBlank { "YouTube Music" })
+              if (durationPart.isNotBlank()) {
+                append(" • ")
+                append(durationPart)
+              }
+            }
+            Text(
+              text = metaLine,
+              fontSize = 11.5.sp,
+              fontWeight = FontWeight.Medium,
+              color = palette.muted,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+
+          Surface(
+            onClick = {
+              if (isCurrentItem) {
+                onTogglePlayPause()
+              } else {
+                sharedTransition?.captureTrackRowTap(
+                  boundsInRoot = artworkBoundsInRoot,
+                  cornerRadiusPx = artRadiusPx,
+                  artworkPath = item.thumbnailUrl,
+                  trackId = "yt_${item.videoId}"
+                )
+                onPlayTrack(item, items)
+              }
+            },
+            shape = CircleShape,
+            color = animatedAccent,
+            contentColor = Color.White,
+            shadowElevation = if (palette.isDark) 0.dp else 2.dp,
+            modifier = Modifier
+              .size(40.dp)
+              .minimumInteractiveComponentSize()
+              .testTag("youtube_recent_play_${item.videoId}")
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = if (isActivePlaying) AppIcons.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (isActivePlaying) {
+                  "Pause ${item.title}"
+                } else {
+                  "Play ${item.title}"
+                },
+                tint = Color.White,
+                modifier = Modifier.size(21.dp)
+              )
+            }
+          }
+
+          Box {
+            IconButton(
+              onClick = { menuExpanded = true },
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("youtube_recent_more_${item.videoId}")
+            ) {
+              Icon(
+                imageVector = AppIcons.MoreHoriz,
+                contentDescription = "Recently played track options",
+                tint = palette.muted,
+                modifier = Modifier.size(19.dp)
+              )
+            }
+            val ytMenuColors = blurredMenuItemColors()
+            BlurredDropdownMenu(
+              expanded = menuExpanded,
+              onDismissRequest = { menuExpanded = false }
+            ) {
+              DropdownMenuItem(
+                text = { Text("Stream Now") },
+                leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                colors = ytMenuColors,
+                onClick = {
+                  menuExpanded = false
+                  onPlayTrack(item, items)
+                }
+              )
+              BlurredMenuDivider()
+              DropdownMenuItem(
+                text = { Text("Play Next") },
+                leadingIcon = { Icon(AppIcons.SkipNext, contentDescription = null) },
+                colors = ytMenuColors,
+                onClick = {
+                  menuExpanded = false
+                  onPlayNext(item)
+                }
+              )
+              BlurredMenuDivider()
+              DropdownMenuItem(
+                text = { Text("Add to Queue") },
+                leadingIcon = { Icon(AppIcons.PlaylistAdd, contentDescription = null) },
+                colors = ytMenuColors,
+                onClick = {
+                  menuExpanded = false
+                  onAddToQueue(item)
+                }
+              )
+              BlurredMenuDivider()
+              DropdownMenuItem(
+                text = { Text("Start YouTube Radio") },
+                leadingIcon = { Icon(AppIcons.Podcasts, contentDescription = null) },
+                colors = ytMenuColors,
+                onClick = {
+                  menuExpanded = false
+                  onStartRadio(item)
+                }
+              )
+              BlurredMenuDivider()
+              val dlLabel = when (downloadTask?.status) {
+                YouTubeDownloadStatus.COMPLETED -> "Downloaded (${audioQuality.shortLabel})"
+                YouTubeDownloadStatus.DOWNLOADING,
+                YouTubeDownloadStatus.QUEUED -> "Downloading…"
+                YouTubeDownloadStatus.FAILED -> "Retry Download"
+                null -> "Download (${audioQuality.shortLabel})"
+              }
+              DropdownMenuItem(
+                text = { Text(dlLabel) },
+                leadingIcon = { Icon(AppIcons.Download, contentDescription = null) },
+                colors = ytMenuColors,
+                onClick = {
+                  menuExpanded = false
+                  onDownload(item)
+                }
+              )
+              BlurredMenuDivider()
+              DropdownMenuItem(
+                text = { Text("Remove from Recent") },
+                leadingIcon = { Icon(AppIcons.PlaylistRemove, contentDescription = null) },
+                colors = ytMenuColors,
+                onClick = {
+                  menuExpanded = false
+                  onRemoveRecent(item.videoId)
+                }
+              )
+              if (items.size > 1) {
+                BlurredMenuDivider()
+                DropdownMenuItem(
+                  text = { Text("Clear Recently Played") },
+                  leadingIcon = { Icon(AppIcons.ClearAll, contentDescription = null) },
+                  colors = ytMenuColors,
+                  onClick = {
+                    menuExpanded = false
+                    onClearRecent()
+                  }
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // Page indicator dots when multiple recent items exist
+      if (items.size > 1) {
+        val maxDots = 7
+        val windowStart = when {
+          items.size <= maxDots -> 0
+          pagerState.currentPage <= maxDots / 2 -> 0
+          pagerState.currentPage >= items.size - (maxDots / 2) - 1 -> items.size - maxDots
+          else -> pagerState.currentPage - (maxDots / 2)
+        }
+        val windowEnd = (windowStart + minOf(maxDots, items.size))
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(end = 4.dp),
+          horizontalArrangement = Arrangement.Center,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          for (idx in windowStart until windowEnd) {
+            val isSelected = idx == pagerState.currentPage
+            val dotWidth by animateDpAsState(
+              targetValue = if (isSelected) 18.dp else 6.dp,
+              animationSpec = tween(220),
+              label = "recentDotWidth"
+            )
+            Box(
+              modifier = Modifier
+                .padding(horizontal = 2.5.dp)
+                .height(5.dp)
+                .width(dotWidth)
+                .clip(CircleShape)
+                .background(
+                  if (isSelected) animatedAccent
+                  else palette.muted.copy(alpha = if (palette.isDark) 0.38f else 0.28f)
+                )
+            )
+          }
+        }
       }
     }
   }
@@ -472,8 +985,7 @@ internal fun YouTubeTrackRow(
       IconButton(
         onClick = onDownload,
         modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .size(38.dp)
+          .size(44.dp)
           .testTag("youtube_download_${item.videoId}")
       ) {
         when (downloadTask?.status) {
@@ -519,8 +1031,7 @@ internal fun YouTubeTrackRow(
         IconButton(
           onClick = { menuExpanded = true },
           modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(38.dp)
+            .size(44.dp)
             .testTag("youtube_more_${item.videoId}")
         ) {
           Icon(
@@ -530,45 +1041,55 @@ internal fun YouTubeTrackRow(
             modifier = Modifier.size(19.dp)
           )
         }
-        DropdownMenu(
+        val ytMenuColors = blurredMenuItemColors()
+        BlurredDropdownMenu(
           expanded = menuExpanded,
           onDismissRequest = { menuExpanded = false }
         ) {
           DropdownMenuItem(
             text = { Text("Stream Now") },
             leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+            colors = ytMenuColors,
             onClick = {
               menuExpanded = false
               onPlay()
             }
           )
+          BlurredMenuDivider()
           DropdownMenuItem(
             text = { Text("Play Next") },
             leadingIcon = { Icon(AppIcons.SkipNext, contentDescription = null) },
+            colors = ytMenuColors,
             onClick = {
               menuExpanded = false
               onPlayNext()
             }
           )
+          BlurredMenuDivider()
           DropdownMenuItem(
             text = { Text("Add to Queue") },
             leadingIcon = { Icon(AppIcons.PlaylistAdd, contentDescription = null) },
+            colors = ytMenuColors,
             onClick = {
               menuExpanded = false
               onAddToQueue()
             }
           )
+          BlurredMenuDivider()
           DropdownMenuItem(
             text = { Text("Start YouTube Radio") },
             leadingIcon = { Icon(AppIcons.Podcasts, contentDescription = null) },
+            colors = ytMenuColors,
             onClick = {
               menuExpanded = false
               onStartRadio()
             }
           )
+          BlurredMenuDivider()
           DropdownMenuItem(
             text = { Text("Download (${audioQuality.shortLabel})") },
             leadingIcon = { Icon(AppIcons.Download, contentDescription = null) },
+            colors = ytMenuColors,
             onClick = {
               menuExpanded = false
               onDownload()

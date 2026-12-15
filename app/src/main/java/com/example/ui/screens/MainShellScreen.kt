@@ -235,16 +235,6 @@ fun MainShellScreen(
     if (pagerState.currentPage != targetIdx) {
       pagerState.scrollToPage(targetIdx)
     }
-  }
-
-  LaunchedEffect(pagerState.currentPage) {
-    val targetTab = mainTabs[pagerState.currentPage.coerceIn(0, mainTabCount - 1)]
-    if (targetTab != uiState.activeTab) {
-      viewModel.selectTab(targetTab)
-    }
-  }
-
-  LaunchedEffect(uiState.activeTab) {
     if (uiState.activeTab == MainTab.ONLINE) {
       viewModel.onOnlineTabVisible()
     }
@@ -1947,6 +1937,7 @@ private fun LibraryPagerContent(
                 downloads = ytDownloads,
                 settings = appSettings,
                 currentTrackId = activeTrackPlayback.first,
+                isPlaying = activeTrackPlayback.second,
                 isLandscape = isLandscape,
                 onQueryChange = { viewModel.updateYouTubeQuery(it) },
                 onSubmitQueryOrUrl = { viewModel.submitYouTubeQueryOrUrl(it) },
@@ -1959,6 +1950,7 @@ private fun LibraryPagerContent(
                   viewModel.playYouTubeTrack(item, ctx)
                   if (!isSplitPane) viewModel.openFullScreen(PlayerSheetTab.NOW_PLAYING)
                 },
+                onTogglePlayPause = { viewModel.togglePlayPause() },
                 onPlayNext = { viewModel.playYouTubeNext(it) },
                 onAddToQueue = { viewModel.addYouTubeToQueue(it) },
                 onStartRadio = { viewModel.startYouTubeRadio(it) },
@@ -1967,6 +1959,8 @@ private fun LibraryPagerContent(
                 onDownloadTrack = { viewModel.downloadYouTubeTrack(it) },
                 onDownloadPlaylist = { viewModel.downloadYouTubePlaylist(it) },
                 onClearFinishedDownloads = { viewModel.clearFinishedYouTubeDownloads() },
+                onRemoveRecent = { viewModel.removeYouTubeRecentlyPlayed(it) },
+                onClearRecent = { viewModel.clearYouTubeRecentlyPlayed() },
                 onSelectAudioQuality = { viewModel.setYouTubeAudioQuality(it) },
                 onToggleRadioAutoQueue = { viewModel.setYouTubeRadioAutoQueue(it) },
                 isSignedIn = ytSignedIn,

@@ -28,12 +28,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -83,11 +82,14 @@ import com.example.model.ThemePreset
 import com.example.model.VoiceDuckingBehavior
 import com.example.model.VoiceTalkBackPreset
 import com.example.ui.icons.AppIcons
+import com.example.ui.components.BlurredDropdownMenu
+import com.example.ui.components.BlurredMenuDivider
 import com.example.ui.components.ColorSwatchButton
 import com.example.ui.components.PillButton
 import com.example.ui.components.SettingsGroupCard
 import com.example.ui.components.StyledSlider
 import com.example.ui.components.StyledSwitch
+import com.example.ui.components.blurredMenuItemColors
 import com.example.ui.theme.LocalModalViewportBounds
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.ui.theme.PlusJakartaFontFamily
@@ -182,13 +184,19 @@ fun SettingsDialog(
           IconButton(
             onClick = onDismiss,
             modifier = Modifier
-              .size(30.dp)
-              .clip(CircleShape)
-              .background(palette.bg)
-              .border(1.dp, palette.border, CircleShape)
+              .size(44.dp)
               .testTag("settings_modal_close_button")
           ) {
-            Icon(Icons.Rounded.Close, contentDescription = "Close Settings", tint = palette.text, modifier = Modifier.size(16.dp))
+            Box(
+              modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(palette.bg)
+                .border(1.dp, palette.border, CircleShape),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(Icons.Rounded.Close, contentDescription = "Close Settings", tint = palette.text, modifier = Modifier.size(16.dp))
+            }
           }
         }
 
@@ -2093,12 +2101,13 @@ private fun <T> EnumDropdownSelector(
       border = BorderStroke(1.dp, palette.border),
       modifier = Modifier
         .fillMaxWidth()
+        .defaultMinSize(minHeight = 44.dp)
         .clip(CircleShape)
         .clickable { expanded = true }
         .testTag(testTag)
     ) {
       Row(
-        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
       ) {
@@ -2111,20 +2120,17 @@ private fun <T> EnumDropdownSelector(
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f)
         )
-        Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = palette.text, modifier = Modifier.size(16.dp))
+        Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = palette.text, modifier = Modifier.size(18.dp))
       }
     }
 
-    DropdownMenu(
+    BlurredDropdownMenu(
       expanded = expanded,
-      onDismissRequest = { expanded = false },
-      containerColor = palette.card,
-      shape = RoundedCornerShape(14.dp),
-      border = BorderStroke(1.dp, palette.border)
+      onDismissRequest = { expanded = false }
     ) {
       options.forEachIndexed { idx, (value, label) ->
         if (idx > 0) {
-          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+          BlurredMenuDivider()
         }
         val isSelected = label == selectedLabel
         DropdownMenuItem(
@@ -2136,7 +2142,7 @@ private fun <T> EnumDropdownSelector(
               color = if (isSelected) palette.accent else palette.text
             )
           },
-          colors = MenuDefaults.itemColors(textColor = palette.text),
+          colors = blurredMenuItemColors(highlighted = isSelected),
           onClick = {
             onSelect(value)
             expanded = false

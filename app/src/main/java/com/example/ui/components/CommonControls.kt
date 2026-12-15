@@ -4,6 +4,9 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
+import android.view.View
+import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -30,9 +33,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.MenuItemColors
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -43,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,18 +72,24 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.PopupProperties
 import com.example.ui.theme.LocalAppSettings
 import com.example.ui.theme.LocalModalViewportBounds
 import com.example.ui.theme.LocalPlayerPalette
@@ -667,4 +682,143 @@ fun formatMillis(ms: Long): String {
   val m = totalSec / 60L
   val s = totalSec % 60L
   return "%d:%02d".format(m, s)
+}
+
+@Composable
+fun BlurredDropdownMenu(
+  expanded: Boolean,
+  onDismissRequest: () -> Unit,
+  modifier: Modifier = Modifier,
+  offset: DpOffset = DpOffset(0.dp, 4.dp),
+  scrollState: ScrollState = rememberScrollState(),
+  maxHeight: Dp = 460.dp,
+  blurRadius: Dp = 24.dp,
+  shape: Shape = RoundedCornerShape(16.dp),
+  containerColor: Color? = null,
+  border: BorderStroke? = null,
+  properties: PopupProperties = PopupProperties(
+    focusable = true,
+    dismissOnBackPress = true,
+    dismissOnClickOutside = true,
+    clippingEnabled = true
+  ),
+  content: @Composable ColumnScope.() -> Unit
+) {
+  val palette = LocalPlayerPalette.current
+  val view = LocalView.current
+  val density = LocalDensity.current
+  val blurPx = remember(blurRadius, density) {
+    with(density) { blurRadius.roundToPx() }.coerceIn(1, 150)
+  }
+
+  val resolvedContainerColor = containerColor ?: lerp(
+    palette.card,
+    palette.bg,
+    if (palette.isDark) 0.24f else 0.08f
+  ).copy(alpha = if (palette.isDark) 0.68f else 0.80f)
+
+  val resolvedBorder = border ?: BorderStroke(
+    width = 1.dp,
+    color = if (palette.isDark) {
+      Color.White.copy(alpha = 0.16f)
+    } else {
+      palette.border.copy(alpha = 0.72f)
+    }
+  )
+
+  val sheenBrush = remember(palette.isDark) {
+    Brush.verticalGradient(
+      colors = if (palette.isDark) {
+        listOf(
+          Color.White.copy(alpha = 0.08f),
+          Color.White.copy(alpha = 0.02f),
+          Color.Black.copy(alpha = 0.08f)
+        )
+      } else {
+        listOf(
+          Color.White.copy(alpha = 0.44f),
+          Color.White.copy(alpha = 0.14f),
+          Color.Transparent
+        )
+      }
+    )
+  }
+
+  DropdownMenu(
+    expanded = expanded,
+    onDismissRequest = onDismissRequest,
+    modifier = modifier.heightIn(max = maxHeight),
+    offset = offset,
+    scrollState = scrollState,
+    properties = properties,
+    shape = shape,
+    containerColor = resolvedContainerColor,
+    tonalElevation = 0.dp,
+    shadowElevation = 0.dp,
+    border = resolvedBorder
+  ) {
+    LaunchedEffect(expanded, view, blurPx) {
+      if (expanded) {
+        applyBlurBehindToPopupRoot(view, blurPx)
+      }
+    }
+    Column(
+      modifier = Modifier
+        .background(sheenBrush)
+        .onGloballyPositioned {
+          if (expanded) {
+            applyBlurBehindToPopupRoot(view, blurPx)
+          }
+        },
+      content = content
+    )
+  }
+}
+
+@Composable
+fun blurredMenuItemColors(
+  highlighted: Boolean = false,
+  danger: Boolean = false
+): MenuItemColors {
+  val palette = LocalPlayerPalette.current
+  val fg = when {
+    danger -> Color(0xFFEF4444)
+    highlighted -> palette.accent
+    else -> palette.text
+  }
+  return MenuDefaults.itemColors(
+    textColor = fg,
+    leadingIconColor = fg,
+    trailingIconColor = fg.copy(alpha = 0.82f)
+  )
+}
+
+@Composable
+fun BlurredMenuDivider() {
+  val palette = LocalPlayerPalette.current
+  HorizontalDivider(
+    thickness = 0.5.dp,
+    color = if (palette.isDark) {
+      Color.White.copy(alpha = 0.11f)
+    } else {
+      palette.border.copy(alpha = 0.55f)
+    }
+  )
+}
+
+private fun applyBlurBehindToPopupRoot(view: View, blurPx: Int) {
+  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+  runCatching {
+    val wm = view.context.getSystemService(WindowManager::class.java) ?: return
+    if (!wm.isCrossWindowBlurEnabled) return
+    val popupRoot = view.rootView
+    if (!popupRoot.isAttachedToWindow) return
+    val lp = popupRoot.layoutParams as? WindowManager.LayoutParams ?: return
+    val targetFlags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+    if (lp.flags != targetFlags || lp.blurBehindRadius != blurPx) {
+      lp.flags = targetFlags
+      lp.blurBehindRadius = blurPx
+      wm.updateViewLayout(popupRoot, lp)
+    }
+  }
 }

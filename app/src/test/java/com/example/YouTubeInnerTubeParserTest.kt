@@ -261,4 +261,76 @@ class YouTubeInnerTubeParserTest {
     assertTrue(ytCandidates.contains("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"))
     assertTrue(ytCandidates.contains("https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg"))
   }
+
+  @Test
+  fun normalizePlaylistBrowseIdPreservesAlbumAndChannelPrefixes() {
+    assertEquals(
+      "MPREb_abc123XYZ",
+      com.example.data.youtube.InnerTubeClient.normalizePlaylistBrowseId("MPREb_abc123XYZ")
+    )
+    assertEquals(
+      "MPREb_abc123XYZ",
+      com.example.data.youtube.InnerTubeClient.normalizePlaylistBrowseId("VLMPREb_abc123XYZ")
+    )
+    assertEquals(
+      "VLPL99887766",
+      com.example.data.youtube.InnerTubeClient.normalizePlaylistBrowseId("PL99887766")
+    )
+    assertEquals(
+      "VLRDCLAK5uy_test",
+      com.example.data.youtube.InnerTubeClient.normalizePlaylistBrowseId("VLRDCLAK5uy_test")
+    )
+    assertEquals(
+      "FEmusic_charts",
+      com.example.data.youtube.InnerTubeClient.normalizePlaylistBrowseId("FEmusic_charts")
+    )
+  }
+
+  @Test
+  fun mergeRecentlyPlayedDeduplicatesPromotesNewestPreservesMetadataAndCaps() {
+    val controllerCompanion = com.example.viewmodel.YouTubeHubController
+    val seed = (1..25).map { idx ->
+      YouTubeTrackItem(
+        videoId = "vid_$idx",
+        title = "Song $idx",
+        artist = "Artist $idx",
+        album = "Album $idx",
+        durationText = "3:0$idx",
+        durationMs = 180_000L + idx,
+        thumbnailUrl = "https://img.example/$idx.jpg",
+        watchPlaylistId = "RDAMVMvid_$idx"
+      )
+    }
+
+    // Replaying an older item with stripped fallback metadata promotes it to index 0
+    // while keeping its richer artist/album/duration/watchPlaylistId.
+    val replayFromTrack = YouTubeTrackItem(
+      videoId = "vid_10",
+      title = "Song 10",
+      artist = "YouTube Music",
+      album = "YouTube Music",
+      durationText = "",
+      durationMs = 0L,
+      thumbnailUrl = ""
+    )
+    val reordered = controllerCompanion.mergeRecentlyPlayed(seed, replayFromTrack)
+    assertEquals(25, reordered.size)
+    assertEquals("vid_10", reordered.first().videoId)
+    assertEquals("Artist 10", reordered.first().artist)
+    assertEquals("Album 10", reordered.first().album)
+    assertEquals("3:010", reordered.first().durationText)
+    assertEquals("RDAMVMvid_10", reordered.first().watchPlaylistId)
+    assertEquals(1, reordered.count { it.videoId == "vid_10" })
+
+    // Adding a brand new 26th item evicts the oldest (vid_25)
+    val brandNew = YouTubeTrackItem(
+      videoId = "vid_new",
+      title = "Fresh Track",
+      artist = "New Artist"
+    )
+    val capped = controllerCompanion.mergeRecentlyPlayed(reordered, brandNew)
+    assertEquals(25, capped.size)
+    assertEquals("vid_new", capped.first().videoId)
+    assertFalse(capped.any { it.videoId == "vid_25" })
+  }
 }

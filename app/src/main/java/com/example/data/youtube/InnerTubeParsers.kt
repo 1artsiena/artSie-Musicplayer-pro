@@ -285,6 +285,10 @@ internal object InnerTubeParsers {
     val header = root.optJSONObject("header")
     val responsiveHeader = header?.optJSONObject("musicResponsiveHeaderRenderer")
     val detailHeader = header?.optJSONObject("musicDetailHeaderRenderer")
+    val playlistHeader = header?.optJSONObject("playlistHeaderRenderer")
+    val pageHeader = header?.optJSONObject("pageHeaderRenderer")
+      ?.optJSONObject("content")
+      ?.optJSONObject("pageHeaderViewModel")
     val twoColHeader = root.optJSONObject("contents")
       ?.optJSONObject("twoColumnBrowseResultsRenderer")
       ?.optJSONArray("tabs")
@@ -306,6 +310,23 @@ internal object InnerTubeParsers {
           ?.optJSONObject("thumbnail")
           ?: headerObj.optJSONObject("thumbnail")
       )
+    } else if (playlistHeader != null) {
+      title = readRunsText(playlistHeader.optJSONObject("title")).trim()
+      subtitle = readRunsText(playlistHeader.optJSONObject("ownerText"))
+        .ifBlank { readRunsText(playlistHeader.optJSONObject("numVideosText")) }
+        .trim()
+      thumb = pickBestThumbnail(
+        playlistHeader.optJSONObject("playlistHeaderBanner")
+          ?.optJSONObject("heroPlaylistThumbnailRenderer")
+          ?.optJSONObject("thumbnail")
+      )
+    } else if (pageHeader != null) {
+      title = pageHeader.optJSONObject("title")
+        ?.optJSONObject("dynamicTextViewModel")
+        ?.optJSONObject("text")
+        ?.optString("content")
+        ?.trim()
+        .orEmpty()
     }
 
     if (title.isBlank()) {
@@ -327,6 +348,16 @@ internal object InnerTubeParsers {
       thumbnailUrl = thumb,
       tracks = tracks.values.toList()
     )
+  }
+
+  fun extractFirstContinuationToken(root: JSONObject): String? {
+    val holder = arrayOfNulls<String>(1)
+    collectFromAnyJson(root, LinkedHashMap(), LinkedHashMap()) { token ->
+      if (holder[0] == null && token.isNotBlank()) {
+        holder[0] = token
+      }
+    }
+    return holder[0]
   }
 
   fun parseNextRadioTracks(root: JSONObject, seedVideoId: String?): List<YouTubeTrackItem> {
@@ -356,16 +387,25 @@ internal object InnerTubeParsers {
         node.optJSONObject("playlistPanelVideoRenderer")?.let { item ->
           parsePlaylistPanelVideo(item)?.let { t -> tracksOut.putIfAbsent(t.videoId, t) }
         }
+        node.optJSONObject("playlistVideoRenderer")?.let { item ->
+          parsePlaylistVideoRenderer(item)?.let { t -> tracksOut.putIfAbsent(t.videoId, t) }
+        }
         node.optJSONObject("videoRenderer")?.let { item ->
           parseStandardVideoRenderer(item)?.let { t -> tracksOut.putIfAbsent(t.videoId, t) }
         }
         node.optJSONObject("playlistRenderer")?.let { item ->
           parseStandardPlaylistRenderer(item)?.let { p -> playlistsOut.putIfAbsent(p.playlistId, p) }
         }
+        node.optJSONObject("lockupViewModel")?.let { item ->
+          parseLockupViewModel(item, tracksOut, playlistsOut)
+        }
         node.optJSONObject("musicCardShelfRenderer")?.let { card ->
           parseMusicCardShelf(card, tracksOut, playlistsOut)
         }
         node.optJSONObject("nextContinuationData")?.optString("continuation")
+          ?.takeIf { it.isNotBlank() }
+          ?.let(onContinuation)
+        node.optJSONObject("continuationCommand")?.optString("token")
           ?.takeIf { it.isNotBlank() }
           ?.let(onContinuation)
 
@@ -375,8 +415,10 @@ internal object InnerTubeParsers {
           if (k == "musicResponsiveListItemRenderer" ||
             k == "musicTwoRowItemRenderer" ||
             k == "playlistPanelVideoRenderer" ||
+            k == "playlistVideoRenderer" ||
             k == "videoRenderer" ||
             k == "playlistRenderer" ||
+            k == "lockupViewModel" ||
             k == "musicCardShelfRenderer"
           ) {
             continue
@@ -408,14 +450,14 @@ internal object InnerTubeParsers {
         ?.optJSONObject("thumbnail")
     )
 
-    val overlayVideoId = item.optJSONObject("overlay")
+    val playNavEndpoint = item.optJSONObject("overlay")
       ?.optJSONObject("musicItemThumbnailOverlayRenderer")
       ?.optJSONObject("content")
       ?.optJSONObject("musicPlayButtonRenderer")
       ?.optJSONObject("playNavigationEndpoint")
-      ?.optJSONObject("watchEndpoint")
-      ?.optString("videoId")
-      .orEmpty()
+    val overlayWatch = playNavEndpoint?.optJSONObject("watchEndpoint")
+    val overlayVideoId = overlayWatch?.optString("videoId").orEmpty()
+    val overlayPlaylistId = playNavEndpoint?.optJSONObject("watchPlaylistEndpoint")?.optString("playlistId").orEmpty()
 
     val playlistData = item.optJSONObject("playlistItemData")
     val dataVideoId = playlistData?.optString("videoId").orEmpty()
@@ -424,13 +466,24 @@ internal object InnerTubeParsers {
     val watchEndpoint = navEndpoint?.optJSONObject("watchEndpoint")
     val browseEndpoint = navEndpoint?.optJSONObject("browseEndpoint")
 
+    val col0Watch = readFlexColumnWatchEndpoint(flexColumns.optJSONObject(0))
+    val menuVideoId = extractVideoIdFromMenu(item.optJSONObject("menu"))
+
     val videoId = overlayVideoId
       .ifBlank { dataVideoId }
       .ifBlank { watchEndpoint?.optString("videoId").orEmpty() }
+      .ifBlank { col0Watch?.optString("videoId").orEmpty() }
+      .ifBlank { menuVideoId }
 
     if (videoId.isNotBlank()) {
       val (artist, album, durText) = splitMusicSubtitle(col1Text, col2Text)
+      val fixedDur = durText.ifBlank {
+        readFixedColumnsDuration(item.optJSONArray("fixedColumns"))
+      }
       val resolvedThumb = thumb.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+      val watchPlId = watchEndpoint?.optString("playlistId")?.takeIf { it.isNotBlank() }
+        ?: overlayWatch?.optString("playlistId")?.takeIf { it.isNotBlank() }
+        ?: col0Watch?.optString("playlistId")?.takeIf { it.isNotBlank() }
       tracksOut.putIfAbsent(
         videoId,
         YouTubeTrackItem(
@@ -438,24 +491,27 @@ internal object InnerTubeParsers {
           title = col0Text.ifBlank { "Untitled Track" },
           artist = artist.ifBlank { "YouTube Music" },
           album = album.ifBlank { "YouTube Music" },
-          durationText = durText,
-          durationMs = parseDurationMs(durText),
+          durationText = fixedDur,
+          durationMs = parseDurationMs(fixedDur),
           thumbnailUrl = resolvedThumb,
-          watchPlaylistId = watchEndpoint?.optString("playlistId")?.takeIf { it.isNotBlank() }
+          watchPlaylistId = watchPlId
         )
       )
       return
     }
 
     val browseId = browseEndpoint?.optString("browseId").orEmpty()
-    if (browseId.startsWith("VL") || browseId.startsWith("MPREb_")) {
-      val playlistId = browseId.removePrefix("VL")
-      if (col0Text.isNotBlank()) {
+    val resolvedListId = overlayPlaylistId.ifBlank {
+      if (browseId.startsWith("VL")) browseId.removePrefix("VL") else browseId
+    }
+    if (browseId.startsWith("VL") || browseId.startsWith("MPREb_") || overlayPlaylistId.isNotBlank()) {
+      val cleanBrowse = browseId.ifBlank { "VL$resolvedListId" }
+      if (col0Text.isNotBlank() && resolvedListId.isNotBlank()) {
         playlistsOut.putIfAbsent(
-          playlistId,
+          resolvedListId,
           YouTubePlaylistItem(
-            browseId = browseId,
-            playlistId = playlistId,
+            browseId = cleanBrowse,
+            playlistId = resolvedListId,
             title = col0Text,
             subtitle = col1Text,
             thumbnailUrl = thumb
@@ -482,7 +538,13 @@ internal object InnerTubeParsers {
 
     val nav = item.optJSONObject("navigationEndpoint")
     val watch = nav?.optJSONObject("watchEndpoint")
-    val videoId = watch?.optString("videoId").orEmpty()
+    val overlayPlayNav = item.optJSONObject("thumbnailOverlay")
+      ?.optJSONObject("musicItemThumbnailOverlayRenderer")
+      ?.optJSONObject("content")
+      ?.optJSONObject("musicPlayButtonRenderer")
+      ?.optJSONObject("playNavigationEndpoint")
+    val overlayWatchVideoId = overlayPlayNav?.optJSONObject("watchEndpoint")?.optString("videoId").orEmpty()
+    val videoId = watch?.optString("videoId").orEmpty().ifBlank { overlayWatchVideoId }
     if (videoId.isNotBlank()) {
       val (artist, album, durText) = splitMusicSubtitle(subtitle, "")
       tracksOut.putIfAbsent(
@@ -502,17 +564,18 @@ internal object InnerTubeParsers {
     }
 
     val browseId = nav?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
-    val overlayPlaylistId = item.optJSONObject("thumbnailOverlay")
-      ?.optJSONObject("musicItemThumbnailOverlayRenderer")
-      ?.optJSONObject("content")
-      ?.optJSONObject("musicPlayButtonRenderer")
-      ?.optJSONObject("playNavigationEndpoint")
+    val overlayPlaylistId = overlayPlayNav
       ?.optJSONObject("watchPlaylistEndpoint")
       ?.optString("playlistId")
       .orEmpty()
+      .ifBlank { nav?.optJSONObject("watchPlaylistEndpoint")?.optString("playlistId").orEmpty() }
 
     val playlistId = overlayPlaylistId.ifBlank {
-      if (browseId.startsWith("VL")) browseId.removePrefix("VL") else ""
+      when {
+        browseId.startsWith("VL") -> browseId.removePrefix("VL")
+        browseId.startsWith("MPREb_") -> browseId
+        else -> ""
+      }
     }
     if (playlistId.isNotBlank() || browseId.startsWith("VL") || browseId.startsWith("MPREb_")) {
       val resolvedBrowse = browseId.ifBlank { "VL$playlistId" }
@@ -559,6 +622,21 @@ internal object InnerTubeParsers {
           watchPlaylistId = playWatch?.optString("playlistId")?.takeIf { it.isNotBlank() }
         )
       )
+    } else {
+      val browseId = card.optJSONObject("onTap")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+      if ((browseId.startsWith("VL") || browseId.startsWith("MPREb_")) && title.isNotBlank()) {
+        val listId = browseId.removePrefix("VL")
+        playlistsOut.putIfAbsent(
+          listId,
+          YouTubePlaylistItem(
+            browseId = browseId,
+            playlistId = listId,
+            title = title,
+            subtitle = subtitle,
+            thumbnailUrl = thumb
+          )
+        )
+      }
     }
     val contents = card.optJSONArray("contents")
     if (contents != null) {
@@ -583,6 +661,33 @@ internal object InnerTubeParsers {
       album = album.ifBlank { "YouTube Music" },
       durationText = parsedDur.ifBlank { durText },
       durationMs = parseDurationMs(parsedDur.ifBlank { durText }),
+      thumbnailUrl = thumb
+    )
+  }
+
+  private fun parsePlaylistVideoRenderer(item: JSONObject): YouTubeTrackItem? {
+    val videoId = item.optString("videoId").takeIf { it.isNotBlank() } ?: return null
+    if (item.has("isPlayable") && !item.optBoolean("isPlayable", true)) {
+      return null
+    }
+    val title = readRunsText(item.optJSONObject("title")).trim().ifBlank { return null }
+    val lowerTitle = title.lowercase()
+    if (lowerTitle == "[deleted video]" || lowerTitle == "[private video]") return null
+    val channel = readRunsText(item.optJSONObject("shortBylineText"))
+      .ifBlank { readRunsText(item.optJSONObject("longBylineText")) }
+      .trim()
+      .ifBlank { "YouTube" }
+    val durText = readRunsText(item.optJSONObject("lengthText")).trim()
+    val durMs = item.optString("lengthSeconds").toLongOrNull()?.times(1000L) ?: parseDurationMs(durText)
+    val thumb = pickBestThumbnail(item.optJSONObject("thumbnail"))
+      .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+    return YouTubeTrackItem(
+      videoId = videoId,
+      title = title,
+      artist = channel,
+      album = "YouTube",
+      durationText = durText,
+      durationMs = durMs,
       thumbnailUrl = thumb
     )
   }
@@ -624,6 +729,106 @@ internal object InnerTubeParsers {
       subtitle = subtitle,
       thumbnailUrl = thumb
     )
+  }
+
+  private fun parseLockupViewModel(
+    item: JSONObject,
+    tracksOut: MutableMap<String, YouTubeTrackItem>,
+    playlistsOut: MutableMap<String, YouTubePlaylistItem>
+  ) {
+    val contentId = item.optString("contentId").trim()
+    val contentType = item.optString("contentType").uppercase()
+    val metadata = item.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")
+    val title = metadata?.optJSONObject("title")?.optString("content")?.trim().orEmpty()
+    if (contentId.isBlank() || title.isBlank()) return
+
+    val thumb = pickBestThumbnail(
+      item.optJSONObject("contentImage")
+        ?.optJSONObject("collectionThumbnailViewModel")
+        ?.optJSONObject("primaryThumbnail")
+        ?.optJSONObject("thumbnailViewModel")
+        ?.optJSONObject("image")
+        ?: item.optJSONObject("contentImage")
+          ?.optJSONObject("thumbnailViewModel")
+          ?.optJSONObject("image")
+    )
+    val subtitle = metadata?.optJSONObject("metadata")
+      ?.optJSONObject("contentMetadataViewModel")
+      ?.optJSONArray("metadataRows")
+      ?.optJSONObject(0)
+      ?.optJSONArray("metadataParts")
+      ?.optJSONObject(0)
+      ?.optJSONObject("text")
+      ?.optString("content")
+      ?.trim()
+      .orEmpty()
+
+    if (contentType.contains("PLAYLIST") || contentId.startsWith("PL") || contentId.startsWith("RD") || contentId.startsWith("OLAK")) {
+      playlistsOut.putIfAbsent(
+        contentId,
+        YouTubePlaylistItem(
+          browseId = "VL$contentId",
+          playlistId = contentId,
+          title = title,
+          subtitle = subtitle,
+          thumbnailUrl = thumb
+        )
+      )
+    } else if (isValidVideoId(contentId)) {
+      tracksOut.putIfAbsent(
+        contentId,
+        YouTubeTrackItem(
+          videoId = contentId,
+          title = title,
+          artist = subtitle.ifBlank { "YouTube" },
+          album = "YouTube",
+          thumbnailUrl = thumb.ifBlank { "https://i.ytimg.com/vi/$contentId/hqdefault.jpg" }
+        )
+      )
+    }
+  }
+
+  private fun readFlexColumnWatchEndpoint(columnObj: JSONObject?): JSONObject? {
+    val runs = columnObj
+      ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+      ?.optJSONObject("text")
+      ?.optJSONArray("runs")
+      ?: return null
+    for (i in 0 until runs.length()) {
+      val watch = runs.optJSONObject(i)
+        ?.optJSONObject("navigationEndpoint")
+        ?.optJSONObject("watchEndpoint")
+      if (watch != null && watch.optString("videoId").isNotBlank()) {
+        return watch
+      }
+    }
+    return null
+  }
+
+  private fun extractVideoIdFromMenu(menuObj: JSONObject?): String {
+    val items = menuObj?.optJSONObject("menuRenderer")?.optJSONArray("items") ?: return ""
+    for (i in 0 until items.length()) {
+      val entry = items.optJSONObject(i) ?: continue
+      val nav = entry.optJSONObject("menuNavigationItemRenderer")?.optJSONObject("navigationEndpoint")
+        ?: entry.optJSONObject("menuServiceItemRenderer")?.optJSONObject("serviceEndpoint")
+      val vid = nav?.optJSONObject("watchEndpoint")?.optString("videoId").orEmpty()
+      if (vid.isNotBlank()) return vid
+    }
+    return ""
+  }
+
+  private fun readFixedColumnsDuration(fixedColumns: JSONArray?): String {
+    if (fixedColumns == null) return ""
+    for (i in 0 until fixedColumns.length()) {
+      val textObj = fixedColumns.optJSONObject(i)
+        ?.optJSONObject("musicResponsiveListItemFixedColumnRenderer")
+        ?.optJSONObject("text")
+      val text = readRunsText(textObj).trim()
+      if (Regex("^\\d{1,2}:\\d{2}(:\\d{2})?$").matches(text)) {
+        return text
+      }
+    }
+    return ""
   }
 
   private fun splitMusicSubtitle(col1: String, col2: String): Triple<String, String, String> {

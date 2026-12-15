@@ -108,7 +108,12 @@ class YouTubeDownloadManager(
       it.copy(status = YouTubeDownloadStatus.DOWNLOADING, progressFraction = 0f, errorMessage = null)
     }
 
-    var resolved = InnerTubeClient.resolveAudioStreamBlocking(item.videoId, quality)
+    var resolved = InnerTubeClient.resolveAudioStreamBlocking(
+      videoId = item.videoId,
+      quality = quality,
+      fallbackTitle = item.title,
+      fallbackArtist = item.artist
+    )
     if (resolved == null) {
       updateTask(item.videoId) {
         it.copy(

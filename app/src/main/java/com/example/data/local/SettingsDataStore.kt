@@ -27,6 +27,7 @@ import com.example.model.TabTransitionStyle
 import com.example.model.ThemeConfig
 import com.example.model.VoiceDuckingBehavior
 import com.example.model.VoiceTalkBackPreset
+import com.example.model.YouTubeTrackItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -166,10 +167,15 @@ class SettingsDataStore(private val context: Context) {
     val LAST_TRACK_ID = stringPreferencesKey("session_last_track_id")
     val LAST_POSITION_MS = longPreferencesKey("session_last_position_ms")
     val LYRICS_OFFSETS_JSON = stringPreferencesKey("lyrics_offsets_json")
+    val YOUTUBE_RECENTLY_PLAYED_JSON = stringPreferencesKey("youtube_recently_played_json")
   }
 
   val lyricsOffsetsFlow: Flow<Map<String, Long>> = context.musicDataStore.data.map { p ->
     decodeLyricsOffsets(p[Keys.LYRICS_OFFSETS_JSON])
+  }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+  val youtubeRecentlyPlayedFlow: Flow<List<YouTubeTrackItem>> = context.musicDataStore.data.map { p ->
+    decodeYouTubeRecentlyPlayed(p[Keys.YOUTUBE_RECENTLY_PLAYED_JSON])
   }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
   val sessionStateFlow: Flow<PersistedSessionState> = context.musicDataStore.data.map { p ->
@@ -538,6 +544,20 @@ class SettingsDataStore(private val context: Context) {
     }
   }
 
+  suspend fun saveYouTubeRecentlyPlayed(items: List<YouTubeTrackItem>) {
+    val capped = items
+      .filter { it.videoId.isNotBlank() }
+      .distinctBy { it.videoId }
+      .take(MAX_YT_RECENTLY_PLAYED)
+    context.musicDataStore.edit { p ->
+      if (capped.isEmpty()) {
+        p.remove(Keys.YOUTUBE_RECENTLY_PLAYED_JSON)
+      } else {
+        p[Keys.YOUTUBE_RECENTLY_PLAYED_JSON] = encodeYouTubeRecentlyPlayed(capped)
+      }
+    }
+  }
+
   private inline fun <reified T : Enum<T>> safeEnum(name: String?, fallback: T): T {
     if (name.isNullOrBlank()) return fallback
     return runCatching { enumValueOf<T>(name) }.getOrDefault(fallback)
@@ -601,5 +621,60 @@ class SettingsDataStore(private val context: Context) {
         }
       }
     }.getOrDefault(emptyList())
+  }
+
+  private fun encodeYouTubeRecentlyPlayed(items: List<YouTubeTrackItem>): String {
+    if (items.isEmpty()) return ""
+    val arr = JSONArray()
+    items.take(MAX_YT_RECENTLY_PLAYED).forEach { item ->
+      if (item.videoId.isNotBlank()) {
+        val obj = JSONObject().apply {
+          put("videoId", item.videoId)
+          put("title", item.title)
+          put("artist", item.artist)
+          put("album", item.album)
+          put("durationText", item.durationText)
+          put("durationMs", item.durationMs)
+          put("thumbnailUrl", item.thumbnailUrl)
+          if (!item.watchPlaylistId.isNullOrBlank()) {
+            put("watchPlaylistId", item.watchPlaylistId)
+          }
+        }
+        arr.put(obj)
+      }
+    }
+    return arr.toString()
+  }
+
+  private fun decodeYouTubeRecentlyPlayed(raw: String?): List<YouTubeTrackItem> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+      val arr = JSONArray(raw)
+      buildList(arr.length()) {
+        for (i in 0 until arr.length()) {
+          val obj = arr.optJSONObject(i) ?: continue
+          val videoId = obj.optString("videoId", "").trim()
+          if (videoId.isBlank()) continue
+          add(
+            YouTubeTrackItem(
+              videoId = videoId,
+              title = obj.optString("title", "").ifBlank { "YouTube Track" },
+              artist = obj.optString("artist", "").ifBlank { "YouTube Music" },
+              album = obj.optString("album", "").ifBlank { "YouTube Music" },
+              durationText = obj.optString("durationText", ""),
+              durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L),
+              thumbnailUrl = obj.optString("thumbnailUrl", "").ifBlank {
+                "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+              },
+              watchPlaylistId = obj.optString("watchPlaylistId", "").takeIf { it.isNotBlank() }
+            )
+          )
+        }
+      }.distinctBy { it.videoId }.take(MAX_YT_RECENTLY_PLAYED)
+    }.getOrDefault(emptyList())
+  }
+
+  private companion object {
+    const val MAX_YT_RECENTLY_PLAYED = 25
   }
 }

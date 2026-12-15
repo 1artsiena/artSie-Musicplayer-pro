@@ -56,6 +56,7 @@ import com.example.model.YouTubePlaylistDetail
 import com.example.model.YouTubeSearchFilter
 import com.example.model.YouTubeTrackItem
 import com.example.model.buildYouTubeArtworkCandidateUrls
+import com.example.model.isYouTubeStream
 import com.example.model.upgradeYouTubeArtworkUrl
 import com.example.player.BitPerfectAudioCoordinator
 import com.example.player.PlaybackUiState
@@ -263,6 +264,11 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     getCurrentQueueIds = {
       val pb = playbackState.value
       (pb.upNextTrackIds + listOfNotNull(pb.currentTrackId)).toSet()
+    },
+    onRecentlyPlayedChanged = { updated ->
+      viewModelScope.launch {
+        settingsStore.saveYouTubeRecentlyPlayed(updated)
+      }
     }
   )
 
@@ -771,9 +777,23 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         persistNavigationState()
       }
       launch {
+        val restoredRecent = settingsStore.youtubeRecentlyPlayedFlow.first()
+        youtubeController.restoreRecentlyPlayed(restoredRecent)
+      }
+      launch {
         youtubeController.streamTracks.collect { map ->
           youtubeStreamTracksFlow.value = map
         }
+      }
+      launch {
+        currentTrack
+          .map { it?.takeIf { track -> track.isYouTubeStream } }
+          .distinctUntilChanged { old, new -> old?.id == new?.id }
+          .collect { ytTrack ->
+            if (ytTrack != null) {
+              youtubeController.recordRecentlyPlayedTrack(ytTrack)
+            }
+          }
       }
       launch {
         combine(
@@ -1083,6 +1103,14 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
   fun clearFinishedYouTubeDownloads() {
     youtubeController.clearFinishedDownloads()
+  }
+
+  fun removeYouTubeRecentlyPlayed(videoId: String) {
+    youtubeController.removeRecentlyPlayed(videoId)
+  }
+
+  fun clearYouTubeRecentlyPlayed() {
+    youtubeController.clearRecentlyPlayed()
   }
 
   fun setYouTubeSessionCookie(cookie: String) {

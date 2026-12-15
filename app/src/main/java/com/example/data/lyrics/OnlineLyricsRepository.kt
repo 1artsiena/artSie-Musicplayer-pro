@@ -45,7 +45,7 @@ class OnlineLyricsRepository private constructor(context: Context) {
   companion object {
     @Volatile private var instance: OnlineLyricsRepository? = null
 
-    private const val CACHE_SCHEMA_VERSION = 3
+    private const val CACHE_SCHEMA_VERSION = 4
     private const val LRCLIB_GET_ENDPOINT = "https://lrclib.net/api/get"
     private const val LRCLIB_SEARCH_ENDPOINT = "https://lrclib.net/api/search"
     internal const val APP_USER_AGENT = "artSie Music pro/1.0 (https://github.com/artsie/artsie-music-pro)"
@@ -357,18 +357,52 @@ class OnlineLyricsRepository private constructor(context: Context) {
       durationMs = track.durationMs
     )
     val title = cleaned.title.ifBlank { track.title.trim() }
-    val artist = cleaned.artist.ifBlank { track.artist.trim() }
+    val rawArtistTrimmed = track.artist.trim()
+    val artist = cleaned.artist.ifBlank {
+      if (OnlineLyricsParsers.isUnknownArtistPlaceholder(rawArtistTrimmed)) "" else rawArtistTrimmed
+    }
     val album = cleaned.album.ifBlank { track.album.trim() }
     val durationSec = cleaned.durationSec.takeIf { it > 0 } ?: (track.durationMs / 1000L).toInt().coerceAtLeast(0)
-    return CleanTrackQuery(title = title, artist = artist, album = album, durationSec = durationSec)
+    return CleanTrackQuery(
+      title = title,
+      artist = artist,
+      album = album,
+      durationSec = durationSec,
+      artistInferredFromTitle = cleaned.artistInferredFromTitle
+    )
+  }
+
+  private fun queryVariants(cleaned: CleanTrackQuery): List<CleanTrackQuery> {
+    val swapped = OnlineLyricsParsers.buildSwappedQueryIfInferred(cleaned)
+    return if (swapped != null) listOf(cleaned, swapped) else listOf(cleaned)
+  }
+
+  private inline fun firstVariantMatch(
+    cleaned: CleanTrackQuery,
+    block: (CleanTrackQuery) -> ParsedOnlineLyrics?
+  ): ParsedOnlineLyrics? {
+    for (variant in queryVariants(cleaned)) {
+      if (variant.title.isBlank()) continue
+      val result = block(variant)
+      if (result != null && result.rawLrc.isNotBlank()) return result
+    }
+    return null
   }
 
   private suspend fun resolveVideoId(track: Track, cleaned: CleanTrackQuery): String? {
     track.youTubeVideoId?.let { return it }
-    val query = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ").trim()
-    if (query.isBlank()) return null
+    val variants = queryVariants(cleaned)
     return withTimeoutOrNull(4_000L) {
-      InnerTubeClient.searchFirstVideoId(query)
+      for (variant in variants) {
+        if (variant.title.isBlank()) continue
+        val match = InnerTubeClient.searchBestVideoId(
+          title = variant.title,
+          artist = variant.artist,
+          durationMs = track.durationMs
+        )
+        if (!match.isNullOrBlank()) return@withTimeoutOrNull match
+      }
+      null
     }
   }
 
@@ -415,48 +449,53 @@ class OnlineLyricsRepository private constructor(context: Context) {
       "https://lyricsplus.binimum.org/v2/lyrics/get",
       "https://lyricsplus-seven.vercel.app/v2/lyrics/get"
     )
-    for (host in hosts) {
-      val params = ArrayList<String>(5)
-      params.add("title=${urlEncode(cleaned.title)}")
-      if (cleaned.artist.isNotBlank()) params.add("artist=${urlEncode(cleaned.artist)}")
-      if (cleaned.album.isNotBlank()) params.add("album=${urlEncode(cleaned.album)}")
-      if (cleaned.durationSec > 0) params.add("duration=${cleaned.durationSec}")
-      if (!sources.isNullOrBlank()) params.add("source=${urlEncode(sources)}")
-      val body = httpGet("$host?${params.joinToString("&")}", APP_USER_AGENT, timeoutMs = 3_500) ?: continue
-      OnlineLyricsJsonParsers.parseYouLyPlusPayload(body)?.let { return it }
+    return firstVariantMatch(cleaned) { q ->
+      for (host in hosts) {
+        val params = ArrayList<String>(5)
+        params.add("title=${urlEncode(q.title)}")
+        if (q.artist.isNotBlank()) params.add("artist=${urlEncode(q.artist)}")
+        if (q.album.isNotBlank()) params.add("album=${urlEncode(q.album)}")
+        if (q.durationSec > 0) params.add("duration=${q.durationSec}")
+        if (!sources.isNullOrBlank()) params.add("source=${urlEncode(sources)}")
+        val body = httpGet("$host?${params.joinToString("&")}", APP_USER_AGENT, timeoutMs = 3_500) ?: continue
+        OnlineLyricsJsonParsers.parseYouLyPlusPayload(body, targetTitle = q.title, targetArtist = q.artist)
+          ?.let { return@firstVariantMatch it }
+      }
+      null
     }
-    return null
   }
 
   private fun fetchBetterLyrics(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
-    val params = ArrayList<String>(4)
-    params.add("s=${urlEncode(cleaned.title)}")
-    if (cleaned.artist.isNotBlank()) params.add("a=${urlEncode(cleaned.artist)}")
-    if (cleaned.album.isNotBlank()) params.add("al=${urlEncode(cleaned.album)}")
-    if (cleaned.durationSec > 0) params.add("d=${cleaned.durationSec}")
-    val url = "https://lyrics-api.boidu.dev/getLyrics?${params.joinToString("&")}"
-    val body = httpGet(url, APP_USER_AGENT, timeoutMs = 3_500)
-    if (body != null) {
-      OnlineLyricsJsonParsers.parseBetterLyricsPayload(body)?.let { return it }
+    return firstVariantMatch(cleaned) { q ->
+      val params = ArrayList<String>(4)
+      params.add("s=${urlEncode(q.title)}")
+      if (q.artist.isNotBlank()) params.add("a=${urlEncode(q.artist)}")
+      if (q.album.isNotBlank()) params.add("al=${urlEncode(q.album)}")
+      if (q.durationSec > 0) params.add("d=${q.durationSec}")
+      val url = "https://lyrics-api.boidu.dev/getLyrics?${params.joinToString("&")}"
+      val body = httpGet(url, APP_USER_AGENT, timeoutMs = 3_500) ?: return@firstVariantMatch null
+      OnlineLyricsJsonParsers.parseBetterLyricsPayload(body, targetTitle = q.title, targetArtist = q.artist)
     }
-    return null
   }
 
   private fun fetchLrcRed(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
-    val params = ArrayList<String>(3)
-    params.add("title=${urlEncode(cleaned.title)}")
-    if (cleaned.artist.isNotBlank()) params.add("artist=${urlEncode(cleaned.artist)}")
-    if (cleaned.album.isNotBlank()) params.add("album=${urlEncode(cleaned.album)}")
-    val qs = params.joinToString("&")
-    val urls = listOf(
-      "https://api.lrc.cx/lyrics?$qs",
-      "https://lrc.red/api/lyrics?$qs"
-    )
-    for (u in urls) {
-      val body = httpGet(u, APP_USER_AGENT, timeoutMs = 3_200) ?: continue
-      OnlineLyricsJsonParsers.parseLrcRedPayload(body)?.let { return it }
+    return firstVariantMatch(cleaned) { q ->
+      val params = ArrayList<String>(3)
+      params.add("title=${urlEncode(q.title)}")
+      if (q.artist.isNotBlank()) params.add("artist=${urlEncode(q.artist)}")
+      if (q.album.isNotBlank()) params.add("album=${urlEncode(q.album)}")
+      val qs = params.joinToString("&")
+      val urls = listOf(
+        "https://api.lrc.cx/lyrics?$qs",
+        "https://lrc.red/api/lyrics?$qs"
+      )
+      for (u in urls) {
+        val body = httpGet(u, APP_USER_AGENT, timeoutMs = 3_200) ?: continue
+        OnlineLyricsJsonParsers.parseLrcRedPayload(body, targetTitle = q.title, targetArtist = q.artist)
+          ?.let { return@firstVariantMatch it }
+      }
+      null
     }
-    return null
   }
 
   private suspend fun fetchSimpMusic(
@@ -468,13 +507,23 @@ class OnlineLyricsRepository private constructor(context: Context) {
       val byIdUrl = "https://api-lyrics.simpmusic.org/v1/${urlEncode(vid)}"
       val byIdBody = httpGet(byIdUrl, APP_USER_AGENT, timeoutMs = 3_200)
       if (byIdBody != null) {
-        OnlineLyricsJsonParsers.parseSimpMusicPayload(byIdBody, cleaned.durationSec)?.let { return it }
+        OnlineLyricsJsonParsers.parseSimpMusicPayload(
+          rawResponse = byIdBody,
+          targetDurationSec = cleaned.durationSec
+        )?.let { return it }
       }
     }
-    val query = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
-    val searchUrl = "https://api-lyrics.simpmusic.org/v1/search?q=${urlEncode(query)}"
-    val searchBody = httpGet(searchUrl, APP_USER_AGENT, timeoutMs = 3_400) ?: return null
-    return OnlineLyricsJsonParsers.parseSimpMusicPayload(searchBody, cleaned.durationSec)
+    return firstVariantMatch(cleaned) { q ->
+      val query = listOf(q.title, q.artist).filter { it.isNotBlank() }.joinToString(" ")
+      val searchUrl = "https://api-lyrics.simpmusic.org/v1/search?q=${urlEncode(query)}"
+      val searchBody = httpGet(searchUrl, APP_USER_AGENT, timeoutMs = 3_400) ?: return@firstVariantMatch null
+      OnlineLyricsJsonParsers.parseSimpMusicPayload(
+        rawResponse = searchBody,
+        targetDurationSec = q.durationSec,
+        targetTitle = q.title,
+        targetArtist = q.artist
+      )
+    }
   }
 
   private suspend fun trackVideoIdQuickOrShared(sharedVideoIdAsync: Deferred<String?>): String? {
@@ -482,107 +531,176 @@ class OnlineLyricsRepository private constructor(context: Context) {
   }
 
   private fun fetchLrclib(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
-    val exactUrl = buildLrclibGetUrl(
-      title = cleaned.title,
-      artist = cleaned.artist,
-      album = cleaned.album,
-      durationSec = cleaned.durationSec
-    )
-    val exactBody = httpGet(exactUrl, APP_USER_AGENT, timeoutMs = 3_400)
-    if (exactBody != null) {
-      OnlineLyricsJsonParsers.parseLrclibPayload(exactBody, cleaned.durationSec)?.let { return it }
+    return firstVariantMatch(cleaned) { q ->
+      if (q.artist.isNotBlank()) {
+        val exactUrl = buildLrclibGetUrl(
+          title = q.title,
+          artist = q.artist,
+          album = q.album,
+          durationSec = q.durationSec
+        )
+        val exactBody = httpGet(exactUrl, APP_USER_AGENT, timeoutMs = 3_400)
+        if (exactBody != null) {
+          OnlineLyricsJsonParsers.parseLrclibPayload(
+            rawResponse = exactBody,
+            targetDurationSec = q.durationSec,
+            targetTitle = q.title,
+            targetArtist = q.artist
+          )?.let { return@firstVariantMatch it }
+        }
+        val searchUrl = buildLrclibSearchUrl(q.title, q.artist)
+        val searchBody = httpGet(searchUrl, APP_USER_AGENT, timeoutMs = 3_400)
+        if (searchBody != null) {
+          OnlineLyricsJsonParsers.parseLrclibPayload(
+            rawResponse = searchBody,
+            targetDurationSec = q.durationSec,
+            targetTitle = q.title,
+            targetArtist = q.artist
+          )?.let { return@firstVariantMatch it }
+        }
+      }
+      val fuzzyQ = listOf(q.title, q.artist).filter { it.isNotBlank() }.joinToString(" ")
+      val fuzzyUrl = buildLrclibSearchUrl(q.title, q.artist, q = fuzzyQ)
+      val fuzzyBody = httpGet(fuzzyUrl, APP_USER_AGENT, timeoutMs = 3_200) ?: return@firstVariantMatch null
+      OnlineLyricsJsonParsers.parseLrclibPayload(
+        rawResponse = fuzzyBody,
+        targetDurationSec = q.durationSec,
+        targetTitle = q.title,
+        targetArtist = q.artist
+      )
     }
-    val searchUrl = buildLrclibSearchUrl(cleaned.title, cleaned.artist)
-    val searchBody = httpGet(searchUrl, APP_USER_AGENT, timeoutMs = 3_400)
-    if (searchBody != null) {
-      OnlineLyricsJsonParsers.parseLrclibPayload(searchBody, cleaned.durationSec)?.let { return it }
-    }
-    val q = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
-    val fuzzyUrl = buildLrclibSearchUrl(cleaned.title, cleaned.artist, q = q)
-    val fuzzyBody = httpGet(fuzzyUrl, APP_USER_AGENT, timeoutMs = 3_200) ?: return null
-    return OnlineLyricsJsonParsers.parseLrclibPayload(fuzzyBody, cleaned.durationSec)
   }
 
   private fun fetchDeezerBacked(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
-    val query = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
-    val dzUrl = "https://api.deezer.com/search?q=${urlEncode(query)}&limit=3"
-    val dzBody = httpGet(dzUrl, APP_USER_AGENT, timeoutMs = 3_000)
-    val canonical = dzBody?.let { OnlineLyricsJsonParsers.parseDeezerSearchBestMeta(it) } ?: cleaned
-    val canonicalQuery = listOf(canonical.title, canonical.artist).filter { it.isNotBlank() }.joinToString(" ")
-    val textylUrl = "https://api.textyl.co/api/lyrics?q=${urlEncode(canonicalQuery)}"
-    httpGet(textylUrl, APP_USER_AGENT, timeoutMs = 3_200)?.let { body ->
-      OnlineLyricsJsonParsers.parseTextylLyricsPayload(body)?.let { return it }
-    }
-    if (canonical != cleaned) {
+    return firstVariantMatch(cleaned) { q ->
+      val query = listOf(q.title, q.artist).filter { it.isNotBlank() }.joinToString(" ")
+      val dzUrl = "https://api.deezer.com/search?q=${urlEncode(query)}&limit=5"
+      val dzBody = httpGet(dzUrl, APP_USER_AGENT, timeoutMs = 3_000) ?: return@firstVariantMatch null
+      val canonical = OnlineLyricsJsonParsers.parseDeezerSearchBestMeta(
+        jsonText = dzBody,
+        targetTitle = q.title,
+        targetArtist = q.artist,
+        targetDurationSec = q.durationSec
+      ) ?: return@firstVariantMatch null
+      val canonicalQuery = listOf(canonical.title, canonical.artist).filter { it.isNotBlank() }.joinToString(" ")
+      val textylUrl = "https://api.textyl.co/api/lyrics?q=${urlEncode(canonicalQuery)}"
+      httpGet(textylUrl, APP_USER_AGENT, timeoutMs = 3_200)?.let { body ->
+        OnlineLyricsJsonParsers.parseTextylLyricsPayload(body)?.let { return@firstVariantMatch it }
+      }
       val searchUrl = buildLrclibSearchUrl(canonical.title, canonical.artist)
       httpGet(searchUrl, APP_USER_AGENT, timeoutMs = 3_000)?.let { body ->
-        OnlineLyricsJsonParsers.parseLrclibPayload(body, canonical.durationSec)?.let { return it }
+        OnlineLyricsJsonParsers.parseLrclibPayload(
+          rawResponse = body,
+          targetDurationSec = canonical.durationSec,
+          targetTitle = canonical.title,
+          targetArtist = canonical.artist
+        )?.let { return@firstVariantMatch it }
       }
+      null
     }
-    return null
   }
 
   private fun fetchNetEase(cleaned: CleanTrackQuery, durationMs: Long): ParsedOnlineLyrics? {
-    val q = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
-    val searchUrl = "https://music.163.com/api/search/get?s=${urlEncode(q)}&type=1&limit=5"
     val headers = mapOf("Referer" to "https://music.163.com/")
-    val searchBody = httpGet(searchUrl, BROWSER_USER_AGENT, timeoutMs = 3_400, headers = headers) ?: return null
-    val songId = OnlineLyricsJsonParsers.parseNetEaseSearchBestSongId(searchBody, durationMs) ?: return null
-    val lyricUrl = "https://music.163.com/api/song/lyric?id=$songId&lv=1&kv=1&tv=-1&yv=1"
-    val lyricBody = httpGet(lyricUrl, BROWSER_USER_AGENT, timeoutMs = 3_400, headers = headers) ?: return null
-    return OnlineLyricsJsonParsers.parseNetEaseLyricPayload(lyricBody)
+    return firstVariantMatch(cleaned) { q ->
+      val query = listOf(q.title, q.artist).filter { it.isNotBlank() }.joinToString(" ")
+      val searchUrl = "https://music.163.com/api/search/get?s=${urlEncode(query)}&type=1&limit=8"
+      val searchBody = httpGet(searchUrl, BROWSER_USER_AGENT, timeoutMs = 3_400, headers = headers)
+        ?: return@firstVariantMatch null
+      val songId = OnlineLyricsJsonParsers.parseNetEaseSearchBestSongId(
+        jsonText = searchBody,
+        targetDurationMs = durationMs,
+        targetTitle = q.title,
+        targetArtist = q.artist
+      ) ?: return@firstVariantMatch null
+      val lyricUrl = "https://music.163.com/api/song/lyric?id=$songId&lv=1&kv=1&tv=-1&yv=1"
+      val lyricBody = httpGet(lyricUrl, BROWSER_USER_AGENT, timeoutMs = 3_400, headers = headers)
+        ?: return@firstVariantMatch null
+      OnlineLyricsJsonParsers.parseNetEaseLyricPayload(lyricBody)
+    }
   }
 
   private fun fetchQqMusic(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
-    val q = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
     val headers = mapOf("Referer" to "https://y.qq.com/")
-    val searchUrl = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=${urlEncode(q)}&format=json&n=5"
-    val searchBody = httpGet(searchUrl, BROWSER_USER_AGENT, timeoutMs = 3_400, headers = headers) ?: return null
-    val mid = OnlineLyricsJsonParsers.parseQqMusicSearchBestSongMid(searchBody) ?: return null
-    val lyricUrl =
-      "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${urlEncode(mid)}&format=json&nobase64=1"
-    val lyricBody = httpGet(lyricUrl, BROWSER_USER_AGENT, timeoutMs = 3_400, headers = headers) ?: return null
-    return OnlineLyricsJsonParsers.parseQqMusicLyricPayload(lyricBody)
+    return firstVariantMatch(cleaned) { q ->
+      val query = listOf(q.title, q.artist).filter { it.isNotBlank() }.joinToString(" ")
+      val searchUrl = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=${urlEncode(query)}&format=json&n=8"
+      val searchBody = httpGet(searchUrl, BROWSER_USER_AGENT, timeoutMs = 3_400, headers = headers)
+        ?: return@firstVariantMatch null
+      val mid = OnlineLyricsJsonParsers.parseQqMusicSearchBestSongMid(
+        jsonText = searchBody,
+        targetTitle = q.title,
+        targetArtist = q.artist
+      ) ?: return@firstVariantMatch null
+      val lyricUrl =
+        "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${urlEncode(mid)}&format=json&nobase64=1"
+      val lyricBody = httpGet(lyricUrl, BROWSER_USER_AGENT, timeoutMs = 3_400, headers = headers)
+        ?: return@firstVariantMatch null
+      OnlineLyricsJsonParsers.parseQqMusicLyricPayload(lyricBody)
+    }
   }
 
   private fun fetchKuGou(cleaned: CleanTrackQuery, durationMs: Long): ParsedOnlineLyrics? {
-    val keyword = listOf(cleaned.artist, cleaned.title).filter { it.isNotBlank() }.joinToString(" - ")
-    val durParam = if (durationMs > 0L) "&duration=$durationMs" else ""
-    val searchUrl = "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword=${urlEncode(keyword)}$durParam"
-    val searchBody = httpGet(searchUrl, BROWSER_USER_AGENT, timeoutMs = 3_400) ?: return null
-    val (id, accessKey) = OnlineLyricsJsonParsers.parseKuGouSearchCandidate(searchBody, durationMs) ?: return null
-    val dlUrl =
-      "https://lyrics.kugou.com/download?ver=1&client=pc&id=${urlEncode(id)}&accesskey=${urlEncode(accessKey)}&fmt=lrc&charset=utf8"
-    val dlBody = httpGet(dlUrl, BROWSER_USER_AGENT, timeoutMs = 3_400) ?: return null
-    return OnlineLyricsJsonParsers.parseKuGouDownloadPayload(dlBody)
+    return firstVariantMatch(cleaned) { q ->
+      val keyword = listOf(q.artist, q.title).filter { it.isNotBlank() }.joinToString(" - ")
+      val durParam = if (durationMs > 0L) "&duration=$durationMs" else ""
+      val searchUrl = "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword=${urlEncode(keyword)}$durParam"
+      val searchBody = httpGet(searchUrl, BROWSER_USER_AGENT, timeoutMs = 3_400)
+        ?: return@firstVariantMatch null
+      val (id, accessKey) = OnlineLyricsJsonParsers.parseKuGouSearchCandidate(
+        jsonText = searchBody,
+        targetDurationMs = durationMs,
+        targetTitle = q.title,
+        targetArtist = q.artist
+      ) ?: return@firstVariantMatch null
+      val dlUrl =
+        "https://lyrics.kugou.com/download?ver=1&client=pc&id=${urlEncode(id)}&accesskey=${urlEncode(accessKey)}&fmt=lrc&charset=utf8"
+      val dlBody = httpGet(dlUrl, BROWSER_USER_AGENT, timeoutMs = 3_400) ?: return@firstVariantMatch null
+      OnlineLyricsJsonParsers.parseKuGouDownloadPayload(dlBody)
+    }
   }
 
   private fun fetchUnison(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
-    val q = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
-    val textylUrl = "https://api.textyl.co/api/lyrics?q=${urlEncode(q)}"
-    httpGet(textylUrl, APP_USER_AGENT, timeoutMs = 3_200)?.let { body ->
-      OnlineLyricsJsonParsers.parseTextylLyricsPayload(body)?.let { return it }
+    return firstVariantMatch(cleaned) { q ->
+      if (q.artist.isNotBlank()) {
+        fetchLyricsOvhSingle(q)?.let { return@firstVariantMatch it }
+      }
+      val query = listOf(q.title, q.artist).filter { it.isNotBlank() }.joinToString(" ")
+      val textylUrl = "https://api.textyl.co/api/lyrics?q=${urlEncode(query)}"
+      httpGet(textylUrl, APP_USER_AGENT, timeoutMs = 3_200)?.let { body ->
+        OnlineLyricsJsonParsers.parseTextylLyricsPayload(body)?.let { return@firstVariantMatch it }
+      }
+      null
     }
-    return fetchLyricsOvh(cleaned)
   }
 
   private fun fetchLyricsOvh(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
-    if (cleaned.artist.isBlank() || cleaned.title.isBlank()) return null
-    val artistEnc = urlEncode(cleaned.artist).replace("+", "%20")
-    val titleEnc = urlEncode(cleaned.title).replace("+", "%20")
+    return firstVariantMatch(cleaned) { q ->
+      fetchLyricsOvhSingle(q)
+    }
+  }
+
+  private fun fetchLyricsOvhSingle(q: CleanTrackQuery): ParsedOnlineLyrics? {
+    if (q.artist.isBlank() || q.title.isBlank()) return null
+    val artistEnc = urlEncode(q.artist).replace("+", "%20")
+    val titleEnc = urlEncode(q.title).replace("+", "%20")
     val url = "https://api.lyrics.ovh/v1/$artistEnc/$titleEnc"
     val body = httpGet(url, APP_USER_AGENT, timeoutMs = 3_200) ?: return null
     return OnlineLyricsJsonParsers.parseLyricsOvhPayload(body)
   }
 
   private fun fetchGenius(cleaned: CleanTrackQuery): ParsedOnlineLyrics? {
-    val q = listOf(cleaned.title, cleaned.artist).filter { it.isNotBlank() }.joinToString(" ")
-    val searchUrl = "https://genius.com/api/search/song?per_page=5&q=${urlEncode(q)}"
-    val searchBody = httpGet(searchUrl, BROWSER_USER_AGENT, timeoutMs = 3_500) ?: return null
-    val songUrl = OnlineLyricsJsonParsers.parseGeniusSearchUrl(searchBody, cleaned.title, cleaned.artist) ?: return null
-    val html = httpGet(songUrl, BROWSER_USER_AGENT, timeoutMs = 2_600, accept = "text/html,application/xhtml+xml")
-      ?: return null
-    return OnlineLyricsJsonParsers.extractGeniusLyricsFromHtml(html)
+    return firstVariantMatch(cleaned) { q ->
+      val query = listOf(q.title, q.artist).filter { it.isNotBlank() }.joinToString(" ")
+      val searchUrl = "https://genius.com/api/search/song?per_page=8&q=${urlEncode(query)}"
+      val searchBody = httpGet(searchUrl, BROWSER_USER_AGENT, timeoutMs = 3_500)
+        ?: return@firstVariantMatch null
+      val songUrl = OnlineLyricsJsonParsers.parseGeniusSearchUrl(searchBody, q.title, q.artist)
+        ?: return@firstVariantMatch null
+      val html = httpGet(songUrl, BROWSER_USER_AGENT, timeoutMs = 2_600, accept = "text/html,application/xhtml+xml")
+        ?: return@firstVariantMatch null
+      OnlineLyricsJsonParsers.extractGeniusLyricsFromHtml(html)
+    }
   }
 
   private fun httpGet(
@@ -639,6 +757,7 @@ class OnlineLyricsRepository private constructor(context: Context) {
       runCatching {
         val obj = JSONObject(file.readText(Charsets.UTF_8))
         val schemaVersion = obj.optInt("schemaVersion", 1)
+        if (schemaVersion < CACHE_SCHEMA_VERSION) return@runCatching null
         val activeName = obj.optString("activeProvider").takeIf { it.isNotBlank() }
         val activeProvider = activeName?.let { name -> LyricsProvider.entries.find { it.name == name } }
         val manualOverride = obj.optBoolean("manualOverride", false)

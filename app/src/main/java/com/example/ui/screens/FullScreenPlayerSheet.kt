@@ -72,15 +72,15 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
+import com.example.ui.components.BlurredDropdownMenu
+import com.example.ui.components.BlurredMenuDivider
+import com.example.ui.components.blurredMenuItemColors
 import com.example.ui.icons.AppIcons
 import com.example.ui.modals.NowPlayingLayoutPickerModal
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -303,15 +303,11 @@ fun FullScreenPlayerSheet(
     }
   }
 
-  LaunchedEffect(playerPagerState.currentPage) {
-    val targetTab = tabs[playerPagerState.currentPage.coerceIn(0, tabCount - 1)]
-    if (targetTab != activeTab) {
-      onSelectTab(targetTab)
-    }
-  }
-
-  LaunchedEffect(activeTab, settings.nowPlayingLayout, isLandscape, isSplitPane) {
+  val isSheetMostlyCollapsed = !isSplitPane && expandP < 0.08f
+  LaunchedEffect(activeTab, settings.nowPlayingLayout, isLandscape, isSplitPane, track?.id, showLayoutPickerModal, isSheetMostlyCollapsed) {
     showMoreMenu = false
+  }
+  LaunchedEffect(settings.nowPlayingLayout, isLandscape, isSplitPane) {
     if (!isSplitPane) {
       sharedTransition?.resetTargetBoundsIfLayoutChanged(settings.nowPlayingLayout, isLandscape)
     }
@@ -1750,41 +1746,56 @@ internal fun FullScreenMoreMenuButton(
   border: BorderStroke? = null,
   iconTint: Color = Color.White
 ) {
-  val palette = LocalPlayerPalette.current
   val btnSize = buttonSizeDp ?: if (compact) 34.dp else 40.dp
   val iconSize = if (buttonSizeDp != null) (btnSize * 0.52f).coerceIn(17.dp, 22.dp) else if (compact) 19.dp else 21.dp
-  Box {
-    IconButton(
-      onClick = { onShowMoreMenuChange(true) },
-      modifier = Modifier
-        .minimumInteractiveComponentSize()
-        .size(btnSize)
-        .clip(CircleShape)
-        .background(containerColor)
-        .then(if (border != null) Modifier.border(border, CircleShape) else Modifier)
-        .testTag("fs_more_button")
-    ) {
-      Icon(
-        imageVector = AppIcons.MoreHoriz,
-        contentDescription = "More options",
-        tint = iconTint,
-        modifier = Modifier.size(iconSize)
-      )
+  Box(contentAlignment = Alignment.Center) {
+    if (buttonSizeDp == null) {
+      IconButton(
+        onClick = { onShowMoreMenuChange(true) },
+        modifier = Modifier
+          .size(48.dp)
+          .testTag("fs_more_button")
+      ) {
+        Box(
+          modifier = Modifier
+            .size(btnSize)
+            .clip(CircleShape)
+            .background(containerColor)
+            .then(if (border != null) Modifier.border(border, CircleShape) else Modifier),
+          contentAlignment = Alignment.Center
+        ) {
+          Icon(
+            imageVector = AppIcons.MoreHoriz,
+            contentDescription = "More options",
+            tint = iconTint,
+            modifier = Modifier.size(iconSize)
+          )
+        }
+      }
+    } else {
+      Box(
+        modifier = Modifier
+          .size(btnSize)
+          .clip(CircleShape)
+          .background(containerColor)
+          .then(if (border != null) Modifier.border(border, CircleShape) else Modifier)
+          .clickable { onShowMoreMenuChange(true) }
+          .testTag("fs_more_button"),
+        contentAlignment = Alignment.Center
+      ) {
+        Icon(
+          imageVector = AppIcons.MoreHoriz,
+          contentDescription = "More options",
+          tint = iconTint,
+          modifier = Modifier.size(iconSize)
+        )
+      }
     }
-    val menuItemColors = MenuDefaults.itemColors(
-      textColor = palette.text,
-      leadingIconColor = palette.text
-    )
-    val dangerMenuItemColors = MenuDefaults.itemColors(
-      textColor = Color(0xFFEF4444),
-      leadingIconColor = Color(0xFFEF4444)
-    )
-    DropdownMenu(
+    val menuItemColors = blurredMenuItemColors()
+    val dangerMenuItemColors = blurredMenuItemColors(danger = true)
+    BlurredDropdownMenu(
       expanded = showMoreMenu,
-      onDismissRequest = { onShowMoreMenuChange(false) },
-      containerColor = palette.card,
-      shape = RoundedCornerShape(14.dp),
-      border = BorderStroke(1.dp, palette.border)
+      onDismissRequest = { onShowMoreMenuChange(false) }
     ) {
       if (currentLayout != null && onSwitchNowPlayingLayout != null) {
         DropdownMenuItem(
@@ -1796,7 +1807,7 @@ internal fun FullScreenMoreMenuButton(
             onSwitchNowPlayingLayout()
           }
         )
-        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        BlurredMenuDivider()
       }
       if (track != null) {
         DropdownMenuItem(
@@ -1808,7 +1819,7 @@ internal fun FullScreenMoreMenuButton(
             onEditTrack()
           }
         )
-        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        BlurredMenuDivider()
         DropdownMenuItem(
           text = { Text("Search Cover Art (YT Music)") },
           leadingIcon = { Icon(AppIcons.Album, contentDescription = null) },
@@ -1819,7 +1830,7 @@ internal fun FullScreenMoreMenuButton(
             onSearchCoverArt()
           }
         )
-        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        BlurredMenuDivider()
         DropdownMenuItem(
           text = { Text("Edit / Paste Lyrics") },
           leadingIcon = { Icon(AppIcons.Lyrics, contentDescription = null) },
@@ -1829,7 +1840,7 @@ internal fun FullScreenMoreMenuButton(
             onEditLyrics()
           }
         )
-        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        BlurredMenuDivider()
         DropdownMenuItem(
           text = { Text("Choose Lyrics Provider") },
           leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
@@ -1839,7 +1850,7 @@ internal fun FullScreenMoreMenuButton(
             onOpenLyricsProvider()
           }
         )
-        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        BlurredMenuDivider()
         DropdownMenuItem(
           text = { Text("Import .LRC File") },
           leadingIcon = { Icon(AppIcons.UploadFile, contentDescription = null) },
@@ -1849,7 +1860,7 @@ internal fun FullScreenMoreMenuButton(
             onImportLrc()
           }
         )
-        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        BlurredMenuDivider()
         DropdownMenuItem(
           text = {
             Text(
@@ -1865,7 +1876,7 @@ internal fun FullScreenMoreMenuButton(
             onOpenLyricsOffset()
           }
         )
-        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        BlurredMenuDivider()
         DropdownMenuItem(
           text = { Text("Add to Playlist") },
           leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
@@ -1875,7 +1886,7 @@ internal fun FullScreenMoreMenuButton(
             onAddToPlaylist()
           }
         )
-        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        BlurredMenuDivider()
         DropdownMenuItem(
           text = { Text("Open Album") },
           leadingIcon = { Icon(AppIcons.Album, contentDescription = null) },
@@ -1886,7 +1897,7 @@ internal fun FullScreenMoreMenuButton(
             onOpenAlbum()
           }
         )
-        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        BlurredMenuDivider()
         DropdownMenuItem(
           text = { Text("Open Artist") },
           leadingIcon = { Icon(AppIcons.PersonOutline, contentDescription = null) },
@@ -1897,7 +1908,7 @@ internal fun FullScreenMoreMenuButton(
             onOpenArtist()
           }
         )
-        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        BlurredMenuDivider()
         DropdownMenuItem(
           text = { Text("Song Info") },
           leadingIcon = { Icon(AppIcons.InfoOutline, contentDescription = null) },
@@ -1908,7 +1919,7 @@ internal fun FullScreenMoreMenuButton(
             onOpenSongInfo()
           }
         )
-        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        BlurredMenuDivider()
       }
       DropdownMenuItem(
         text = { Text("Sleep Timer") },
@@ -1919,7 +1930,7 @@ internal fun FullScreenMoreMenuButton(
           onOpenSleepTimer()
         }
       )
-      HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+      BlurredMenuDivider()
       DropdownMenuItem(
         text = { Text("Audio & Lyrics Settings") },
         leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
@@ -1929,7 +1940,7 @@ internal fun FullScreenMoreMenuButton(
           onOpenSettings()
         }
       )
-      HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+      BlurredMenuDivider()
       DropdownMenuItem(
         text = { Text("Copy Log") },
         leadingIcon = { Icon(AppIcons.ContentCopy, contentDescription = null) },
@@ -1941,7 +1952,7 @@ internal fun FullScreenMoreMenuButton(
         }
       )
       if (track != null) {
-        HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+        BlurredMenuDivider()
         DropdownMenuItem(
           text = { Text("Remove from Library") },
           leadingIcon = { Icon(AppIcons.PlaylistRemove, contentDescription = null) },
@@ -1953,7 +1964,7 @@ internal fun FullScreenMoreMenuButton(
           }
         )
         if (!track.uriString.startsWith("yt://")) {
-          HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+          BlurredMenuDivider()
           DropdownMenuItem(
             text = { Text("Delete from Mobile") },
             leadingIcon = { Icon(AppIcons.DeleteOutline, contentDescription = null) },
@@ -2020,18 +2031,23 @@ private fun FullScreenTopBar(
     IconButton(
       onClick = onClose,
       modifier = modifier
-        .minimumInteractiveComponentSize()
-        .size(btnSize)
-        .clip(CircleShape)
-        .background(primaryTint.copy(alpha = 0.14f))
+        .size(48.dp)
         .testTag("fs_collapse_button")
     ) {
-      Icon(
-        imageVector = Icons.Rounded.KeyboardArrowDown,
-        contentDescription = "Minimize player",
-        tint = primaryTint,
-        modifier = Modifier.size(if (compact) 20.dp else 24.dp)
-      )
+      Box(
+        modifier = Modifier
+          .size(btnSize)
+          .clip(CircleShape)
+          .background(primaryTint.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.KeyboardArrowDown,
+          contentDescription = "Minimize player",
+          tint = primaryTint,
+          modifier = Modifier.size(if (compact) 20.dp else 24.dp)
+        )
+      }
     }
   }
 
@@ -2040,21 +2056,26 @@ private fun FullScreenTopBar(
     IconButton(
       onClick = onMicTap,
       modifier = Modifier
-        .minimumInteractiveComponentSize()
-        .size(btnSize)
-        .clip(CircleShape)
-        .background(if (isVoiceActive) palette.accent else primaryTint.copy(alpha = 0.14f))
-        .then(
-          if (isVoiceActive) Modifier.border(1.5.dp, primaryTint, CircleShape) else Modifier
-        )
+        .size(48.dp)
         .testTag("fs_voice_mic_button")
     ) {
-      Icon(
-        imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
-        contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
-        tint = primaryTint,
-        modifier = Modifier.size(if (compact) 18.dp else 20.dp)
-      )
+      Box(
+        modifier = Modifier
+          .size(btnSize)
+          .clip(CircleShape)
+          .background(if (isVoiceActive) palette.accent else primaryTint.copy(alpha = 0.14f))
+          .then(
+            if (isVoiceActive) Modifier.border(1.5.dp, primaryTint, CircleShape) else Modifier
+          ),
+        contentAlignment = Alignment.Center
+      ) {
+        Icon(
+          imageVector = if (isVoiceActive) AppIcons.Mic else AppIcons.MicNone,
+          contentDescription = if (isVoiceActive) "Stop voice listening" else "Speak voice command",
+          tint = primaryTint,
+          modifier = Modifier.size(if (compact) 18.dp else 20.dp)
+        )
+      }
     }
   }
 

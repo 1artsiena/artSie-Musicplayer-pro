@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal object YouTubeWebViewExtractor {
 
-  private const val EXTRACT_TIMEOUT_MS = 6_200L
+  private const val EXTRACT_TIMEOUT_MS = 9_000L
   private const val YT_ORIGIN = "https://www.youtube.com"
   private const val MWEB_ORIGIN = "https://m.youtube.com"
   private const val FIRST_CRASH_COOLDOWN_MS = 180_000L
@@ -225,16 +225,25 @@ internal object YouTubeWebViewExtractor {
                   var st = pr && pr.playabilityStatus ? (pr.playabilityStatus.status || '') : '';
                   var reason = pr && pr.playabilityStatus ? (pr.playabilityStatus.reason || '') : '';
                   var streams = null;
+                  var hasDirectUrl = false;
                   if (pr && pr.streamingData) {
-                    streams = JSON.stringify({
-                      adaptiveFormats: pr.streamingData.adaptiveFormats || [],
-                      formats: pr.streamingData.formats || [],
-                      dur: pr.videoDetails && pr.videoDetails.lengthSeconds ? pr.videoDetails.lengthSeconds : '0'
-                    });
+                    var af = pr.streamingData.adaptiveFormats || [];
+                    var fm = pr.streamingData.formats || [];
+                    for (var i = 0; i < af.length; i++) { if (af[i] && af[i].url) { hasDirectUrl = true; break; } }
+                    if (!hasDirectUrl) {
+                      for (var j = 0; j < fm.length; j++) { if (fm[j] && fm[j].url) { hasDirectUrl = true; break; } }
+                    }
+                    if (hasDirectUrl) {
+                      streams = JSON.stringify({
+                        adaptiveFormats: af,
+                        formats: fm,
+                        dur: pr.videoDetails && pr.videoDetails.lengthSeconds ? pr.videoDetails.lengthSeconds : '0'
+                      });
+                    }
                   }
                   var v = document.querySelector('video');
                   var vSrc = v && v.currentSrc ? v.currentSrc : (v && v.src ? v.src : '');
-                  if (!streams && v) {
+                  if (!hasDirectUrl && v) {
                     v.muted = true;
                     v.volume = 0;
                     var p = v.play();

@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,6 +34,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.components.BlurredDropdownMenu
+import com.example.ui.components.BlurredMenuDivider
+import com.example.ui.components.blurredMenuItemColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +76,7 @@ fun YouTubeOnlineTabPane(
   downloads: Map<String, YouTubeDownloadTask>,
   settings: AppSettings,
   currentTrackId: String?,
+  isPlaying: Boolean = false,
   isLandscape: Boolean = false,
   onQueryChange: (String) -> Unit,
   onSubmitQueryOrUrl: (String?) -> Unit,
@@ -83,6 +86,7 @@ fun YouTubeOnlineTabPane(
   onClosePlaylist: () -> Unit,
   onSetDownloadsTab: (Boolean) -> Unit,
   onPlayTrack: (YouTubeTrackItem, List<YouTubeTrackItem>) -> Unit,
+  onTogglePlayPause: () -> Unit = {},
   onPlayNext: (YouTubeTrackItem) -> Unit,
   onAddToQueue: (YouTubeTrackItem) -> Unit,
   onStartRadio: (YouTubeTrackItem) -> Unit,
@@ -91,6 +95,8 @@ fun YouTubeOnlineTabPane(
   onDownloadTrack: (YouTubeTrackItem) -> Unit,
   onDownloadPlaylist: (YouTubePlaylistDetail) -> Unit,
   onClearFinishedDownloads: () -> Unit,
+  onRemoveRecent: (String) -> Unit = {},
+  onClearRecent: () -> Unit = {},
   onSelectAudioQuality: (YouTubeAudioQuality) -> Unit,
   onToggleRadioAutoQueue: (Boolean) -> Unit,
   isSignedIn: Boolean = false,
@@ -173,13 +179,23 @@ fun YouTubeOnlineTabPane(
             fontWeight = FontWeight.SemiBold
           )
         }
-        DropdownMenu(
+        BlurredDropdownMenu(
           expanded = qualityMenuExpanded,
           onDismissRequest = { qualityMenuExpanded = false }
         ) {
-          YouTubeAudioQuality.entries.forEach { quality ->
+          YouTubeAudioQuality.entries.forEachIndexed { idx, quality ->
+            if (idx > 0) {
+              BlurredMenuDivider()
+            }
+            val selectedQuality = quality == settings.ytAudioQuality
             DropdownMenuItem(
-              text = { Text(quality.label) },
+              text = {
+                Text(
+                  text = quality.label,
+                  fontWeight = if (selectedQuality) FontWeight.Bold else FontWeight.Normal
+                )
+              },
+              colors = blurredMenuItemColors(highlighted = selectedQuality),
               onClick = {
                 qualityMenuExpanded = false
                 onSelectAudioQuality(quality)
@@ -226,6 +242,30 @@ fun YouTubeOnlineTabPane(
         onSubmitQueryOrUrl(null)
       }
     )
+
+    // Single swipeable left/right Recently Played card view directly below search bar
+    if (!state.showDownloadsTab &&
+      state.activePlaylist == null &&
+      state.suggestions.isEmpty() &&
+      !state.hasSubmittedSearch
+    ) {
+      YouTubeRecentlyPlayedCardView(
+        items = state.recentlyPlayed,
+        currentTrackId = currentTrackId,
+        isPlaying = isPlaying,
+        isLandscape = isLandscape,
+        downloads = downloads,
+        audioQuality = settings.ytAudioQuality,
+        onPlayTrack = onPlayTrack,
+        onTogglePlayPause = onTogglePlayPause,
+        onPlayNext = onPlayNext,
+        onAddToQueue = onAddToQueue,
+        onStartRadio = onStartRadio,
+        onDownload = onDownloadTrack,
+        onRemoveRecent = onRemoveRecent,
+        onClearRecent = onClearRecent
+      )
+    }
 
     val botTrackTitle = state.botCheckRequiredForTitle
     if (!botTrackTitle.isNullOrBlank()) {

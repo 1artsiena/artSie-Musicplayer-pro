@@ -50,7 +50,7 @@ object YouTubeStreamPrewarmer {
   private val scope = CoroutineScope(SupervisorJob() + prewarmDispatcher)
 
   private val recentlyWarmedAt = ConcurrentHashMap<String, Long>()
-  private val failedPrefetchIds = ConcurrentHashMap.newKeySet<String>()
+  private val failedPrefetchUntilMs = ConcurrentHashMap<String, Long>()
   private val activeWriters = ConcurrentHashMap<String, CacheWriter>()
   private val _warmedTracks = MutableStateFlow<Map<String, WarmedStreamInfo>>(emptyMap())
   val warmedTracks: StateFlow<Map<String, WarmedStreamInfo>> = _warmedTracks.asStateFlow()
@@ -60,6 +60,7 @@ object YouTubeStreamPrewarmer {
   @Volatile private var queueWarmJob: Job? = null
 
   private const val WARM_COOLDOWN_MS = 10 * 60_000L
+  private const val FAILED_PREFETCH_COOLDOWN_MS = 90_000L
 
   fun init(context: Context) {
     appContext = context.applicationContext
@@ -77,7 +78,20 @@ object YouTubeStreamPrewarmer {
   }
 
   fun clearFailedPrefetch(videoId: String) {
-    failedPrefetchIds.remove(videoId.trim())
+    failedPrefetchUntilMs.remove(videoId.trim())
+  }
+
+  private fun isRecentlyFailedPrefetch(videoId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+    val until = failedPrefetchUntilMs[videoId] ?: return false
+    if (nowMs >= until) {
+      failedPrefetchUntilMs.remove(videoId, until)
+      return false
+    }
+    return true
+  }
+
+  private fun markFailedPrefetch(videoId: String) {
+    failedPrefetchUntilMs[videoId] = System.currentTimeMillis() + FAILED_PREFETCH_COOLDOWN_MS
   }
 
   fun isInstantReady(videoId: String): Boolean {
@@ -171,7 +185,7 @@ object YouTubeStreamPrewarmer {
     val ctx = appContext ?: return
     val cleanIds = videoIds.asSequence()
       .map { it.trim() }
-      .filter { it.isNotBlank() && it !in failedPrefetchIds }
+      .filter { it.isNotBlank() && !isRecentlyFailedPrefetch(it) }
       .distinct()
       .take(resolveCount)
       .toList()
@@ -186,7 +200,7 @@ object YouTubeStreamPrewarmer {
         cleanIds.mapIndexed { index, vid ->
           async {
             limiter.withPermit {
-              if (vid in failedPrefetchIds) return@withPermit
+              if (isRecentlyFailedPrefetch(vid)) return@withPermit
               val now = System.currentTimeMillis()
               val last = recentlyWarmedAt[vid] ?: 0L
               val shouldPrebuffer = index < prebufferCount
@@ -228,14 +242,14 @@ object YouTubeStreamPrewarmer {
                   if (buffered) {
                     YouTubeStreamCache.recordSessionHeadCodec(vid, quality, resolved)
                   } else {
-                    failedPrefetchIds.add(vid)
+                    markFailedPrefetch(vid)
                     InnerTubeClient.reportStreamFailure(vid, resolved)
                     YouTubeStreamCache.evict(ctx, vid)
                   }
                 }
                 recordWarmedTrack(vid, latencyMs = latencyMs, headBuffered = buffered, codecLabel = resolved.codecLabel)
               } else {
-                failedPrefetchIds.add(vid)
+                markFailedPrefetch(vid)
               }
             }
           }
@@ -255,7 +269,7 @@ object YouTubeStreamPrewarmer {
     val nextTargets = upcomingVideoIds
       .asSequence()
       .map { it.trim() }
-      .filter { it.isNotBlank() && it != activeVideoId && it !in failedPrefetchIds }
+      .filter { it.isNotBlank() && it != activeVideoId && !isRecentlyFailedPrefetch(it) }
       .distinct()
       .take(4)
       .toList()
@@ -268,7 +282,7 @@ object YouTubeStreamPrewarmer {
       delay(if (activeCached) 80L else 200L)
       val quality = YouTubeStreamCache.getActiveQuality()
       for ((index, vid) in nextTargets.withIndex()) {
-        if (vid in failedPrefetchIds) continue
+        if (isRecentlyFailedPrefetch(vid)) continue
         val hint = YouTubeStreamCache.getTrackHint(vid)
         val startNs = System.nanoTime()
         val resolved = InnerTubeClient.resolveAudioStreamBlocking(
@@ -280,7 +294,7 @@ object YouTubeStreamPrewarmer {
           allowWebViewFallback = false
         )
         if (resolved == null) {
-          failedPrefetchIds.add(vid)
+          markFailedPrefetch(vid)
           continue
         }
         val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(10L)
@@ -292,7 +306,7 @@ object YouTubeStreamPrewarmer {
           if (buffered) {
             YouTubeStreamCache.recordSessionHeadCodec(vid, quality, resolved)
           } else {
-            failedPrefetchIds.add(vid)
+            markFailedPrefetch(vid)
             InnerTubeClient.reportStreamFailure(vid, resolved)
             YouTubeStreamCache.evict(ctx, vid)
           }

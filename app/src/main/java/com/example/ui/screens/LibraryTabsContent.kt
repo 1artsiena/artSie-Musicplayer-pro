@@ -46,16 +46,16 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.ripple
+import com.example.ui.components.BlurredDropdownMenu
+import com.example.ui.components.BlurredMenuDivider
+import com.example.ui.components.blurredMenuItemColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -1258,14 +1258,20 @@ private fun SongsTabContent(
         },
         trailingIcon = if (searchQuery.isNotEmpty()) {
           {
-            Icon(
-              Icons.Rounded.Close,
-              contentDescription = "Clear search",
-              tint = palette.muted,
+            Box(
               modifier = Modifier
-                .size(16.dp)
-                .clickable { onSearchQueryChange("") }
-            )
+                .size(32.dp)
+                .clip(CircleShape)
+                .clickable { onSearchQueryChange("") },
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(
+                Icons.Rounded.Close,
+                contentDescription = "Clear search",
+                tint = palette.muted,
+                modifier = Modifier.size(16.dp)
+              )
+            }
           }
         } else null,
         modifier = Modifier
@@ -1280,26 +1286,24 @@ private fun SongsTabContent(
         ) {
           Icon(AppIcons.Sort, contentDescription = "Sort", modifier = Modifier.size(16.dp))
         }
-        DropdownMenu(
+        BlurredDropdownMenu(
           expanded = showSortMenu,
-          onDismissRequest = { showSortMenu = false },
-          containerColor = palette.card,
-          shape = RoundedCornerShape(14.dp),
-          border = BorderStroke(1.dp, palette.border)
+          onDismissRequest = { showSortMenu = false }
         ) {
           SortOrder.entries.forEachIndexed { idx, order ->
             if (idx > 0) {
-              HorizontalDivider(thickness = 0.5.dp, color = palette.border)
+              BlurredMenuDivider()
             }
+            val selectedOrder = order == sortOrder
             DropdownMenuItem(
               text = {
                 Text(
                   text = order.label,
-                  fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
-                  color = if (order == sortOrder) palette.accent else palette.text
+                  fontWeight = if (selectedOrder) FontWeight.Bold else FontWeight.Normal,
+                  color = if (selectedOrder) palette.accent else palette.text
                 )
               },
-              colors = MenuDefaults.itemColors(textColor = palette.text),
+              colors = blurredMenuItemColors(highlighted = selectedOrder),
               onClick = {
                 onSortOrderChange(order)
                 showSortMenu = false
@@ -1845,12 +1849,12 @@ fun TrackRow(
           )
           Box(
             modifier = Modifier
-              .size(26.dp)
+              .size(32.dp)
               .clip(CircleShape)
               .tvFocusHighlight(shape = CircleShape)
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(bounded = false, radius = 16.dp),
+                indication = ripple(bounded = false, radius = 18.dp),
                 onClick = onToggleFavorite
               )
               .testTag("track_fav_${track.id}"),
@@ -1871,12 +1875,12 @@ fun TrackRow(
         ) {
           Box(
             modifier = Modifier
-              .size(26.dp)
+              .size(32.dp)
               .clip(CircleShape)
               .tvFocusHighlight(shape = CircleShape)
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(bounded = false, radius = 16.dp),
+                indication = ripple(bounded = false, radius = 18.dp),
                 onClick = onEdit
               )
               .testTag("track_edit_${track.id}"),
@@ -1891,12 +1895,12 @@ fun TrackRow(
           }
           Box(
             modifier = Modifier
-              .size(26.dp)
+              .size(32.dp)
               .clip(CircleShape)
               .tvFocusHighlight(shape = CircleShape)
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(bounded = false, radius = 16.dp),
+                indication = ripple(bounded = false, radius = 18.dp),
                 onClick = onAddToPlaylist
               )
               .testTag("track_playlist_${track.id}"),

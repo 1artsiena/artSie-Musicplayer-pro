@@ -2,6 +2,7 @@ package com.example.data.youtube
 
 import android.content.Context
 import android.webkit.CookieManager
+import com.example.data.lyrics.OnlineLyricsParsers
 import com.example.model.YouTubeAudioQuality
 import com.example.model.YouTubeHomeFeed
 import com.example.model.YouTubeMoodCategory
@@ -483,13 +484,27 @@ object InnerTubeClient {
     }
   }
 
+  internal fun normalizePlaylistBrowseId(rawPlaylistId: String): String {
+    val trimmed = rawPlaylistId.trim()
+    val unprefixed = trimmed.removePrefix("VL").trim()
+    return when {
+      unprefixed.startsWith("MPREb_") ||
+        unprefixed.startsWith("FEmusic_") ||
+        unprefixed.startsWith("UC") -> unprefixed
+      trimmed.startsWith("VL") -> trimmed
+      else -> "VL$trimmed"
+    }
+  }
+
   suspend fun fetchPlaylistDetail(rawPlaylistId: String): Result<YouTubePlaylistDetail> = withContext(Dispatchers.IO) {
     runCatching {
-      val cleanId = rawPlaylistId.removePrefix("VL").trim()
+      val trimmed = rawPlaylistId.trim()
+      val cleanId = trimmed.removePrefix("VL").trim()
       require(cleanId.isNotEmpty()) { "Invalid playlist ID" }
+      val browseId = normalizePlaylistBrowseId(trimmed)
 
       val browseBody = buildWebRemixContext().apply {
-        put("browseId", "VL$cleanId")
+        put("browseId", browseId)
       }
       val browseResp = postJson(
         url = "$YTM_ORIGIN/youtubei/v1/browse?prettyPrint=false",
@@ -502,9 +517,32 @@ object InnerTubeClient {
       )
       var detail = browseResp?.let { InnerTubeParsers.parsePlaylistDetail(it, cleanId) }
 
-      if (detail == null || detail.tracks.isEmpty()) {
+      if (browseResp != null && detail != null && detail.tracks.isNotEmpty()) {
+        val contToken = InnerTubeParsers.extractFirstContinuationToken(browseResp)
+        if (!contToken.isNullOrBlank() && detail.tracks.size < 100) {
+          val contBody = buildWebRemixContext().apply {
+            put("continuation", contToken)
+          }
+          val contResp = postJson(
+            url = "$YTM_ORIGIN/youtubei/v1/browse?prettyPrint=false",
+            body = contBody,
+            userAgent = WEB_UA,
+            origin = YTM_ORIGIN,
+            clientHeaderId = WEB_REMIX_CLIENT_ID,
+            clientVersion = WEB_REMIX_VERSION,
+            useCookieAuth = true
+          )
+          val extra = contResp?.let { InnerTubeParsers.parsePlaylistDetail(it, cleanId).tracks }.orEmpty()
+          if (extra.isNotEmpty()) {
+            detail = detail.copy(tracks = (detail.tracks + extra).distinctBy { it.videoId })
+          }
+        }
+      }
+
+      if ((detail == null || detail.tracks.isEmpty()) && !cleanId.startsWith("MPREb_")) {
         val nextBody = buildWebRemixContext().apply {
           put("playlistId", cleanId)
+          put("isAudioOnly", true)
         }
         val nextResp = postJson(
           url = "$YTM_ORIGIN/youtubei/v1/next?prettyPrint=false",
@@ -523,6 +561,59 @@ object InnerTubeClient {
                 tracks = fallbackTracks,
                 thumbnailUrl = detail?.thumbnailUrl?.ifBlank { fallbackTracks.first().thumbnailUrl }
                   ?: fallbackTracks.first().thumbnailUrl
+              )
+          }
+        }
+      }
+
+      // Standard YouTube WEB fallback for user/non-YTM playlists (PL..., UU..., RD...)
+      if ((detail == null || detail.tracks.isEmpty()) && !cleanId.startsWith("MPREb_")) {
+        val webBrowseBody = buildWebContext().apply {
+          put("browseId", "VL$cleanId")
+        }
+        val webBrowseResp = postJson(
+          url = "$YT_ORIGIN/youtubei/v1/browse?prettyPrint=false",
+          body = webBrowseBody,
+          userAgent = WEB_UA,
+          origin = YT_ORIGIN,
+          clientHeaderId = WEB_CLIENT_ID,
+          clientVersion = WEB_VERSION,
+          useCookieAuth = true
+        )
+        val webDetail = webBrowseResp?.let { InnerTubeParsers.parsePlaylistDetail(it, cleanId) }
+        if (webDetail != null && webDetail.tracks.isNotEmpty()) {
+          detail = if (detail != null && detail.title != "YouTube Playlist") {
+            detail.copy(
+              tracks = webDetail.tracks,
+              thumbnailUrl = detail.thumbnailUrl.ifBlank { webDetail.thumbnailUrl }
+            )
+          } else {
+            webDetail
+          }
+        }
+      }
+
+      if ((detail == null || detail.tracks.isEmpty()) && !cleanId.startsWith("MPREb_")) {
+        val webNextBody = buildWebContext().apply {
+          put("playlistId", cleanId)
+        }
+        val webNextResp = postJson(
+          url = "$YT_ORIGIN/youtubei/v1/next?prettyPrint=false",
+          body = webNextBody,
+          userAgent = WEB_UA,
+          origin = YT_ORIGIN,
+          clientHeaderId = WEB_CLIENT_ID,
+          clientVersion = WEB_VERSION,
+          useCookieAuth = true
+        )
+        if (webNextResp != null) {
+          val webTracks = InnerTubeParsers.parseNextRadioTracks(webNextResp, null)
+          if (webTracks.isNotEmpty()) {
+            detail = (detail ?: YouTubePlaylistDetail(playlistId = cleanId, title = "YouTube Playlist"))
+              .copy(
+                tracks = webTracks,
+                thumbnailUrl = detail?.thumbnailUrl?.ifBlank { webTracks.first().thumbnailUrl }
+                  ?: webTracks.first().thumbnailUrl
               )
           }
         }
@@ -607,6 +698,41 @@ object InnerTubeClient {
     if (clean.isEmpty()) return@withContext null
     val res = search(clean, YouTubeSearchFilter.SONGS).getOrNull()
     res?.tracks?.firstOrNull()?.videoId
+  }
+
+  suspend fun searchBestVideoId(
+    title: String,
+    artist: String,
+    durationMs: Long = 0L
+  ): String? = withContext(Dispatchers.IO) {
+    val cleanTitle = title.trim()
+    val cleanArtist = artist.trim()
+    val query = listOf(cleanTitle, cleanArtist).filter { it.isNotEmpty() }.joinToString(" ").trim()
+    if (query.isEmpty()) return@withContext null
+    val tracks = search(query, YouTubeSearchFilter.SONGS).getOrNull()?.tracks.orEmpty()
+    if (tracks.isEmpty()) return@withContext null
+    if (cleanTitle.isEmpty()) return@withContext tracks.firstOrNull()?.videoId
+
+    val targetDurationSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
+    var bestVideoId: String? = null
+    var bestScore = Int.MIN_VALUE
+    tracks.forEachIndexed { index, item ->
+      val candDurationSec = (item.durationMs / 1000L).toInt().coerceAtLeast(0)
+      val matchScore = OnlineLyricsParsers.scoreTrackCandidate(
+        targetTitle = cleanTitle,
+        targetArtist = cleanArtist,
+        candidateTitle = item.title,
+        candidateArtist = item.artist,
+        targetDurationSec = targetDurationSec,
+        candidateDurationSec = candDurationSec
+      ) ?: return@forEachIndexed
+      val score = matchScore - index * 15
+      if (score > bestScore) {
+        bestScore = score
+        bestVideoId = item.videoId
+      }
+    }
+    bestVideoId
   }
 
   suspend fun fetchYouTubeMusicLyrics(videoId: String): com.example.data.lyrics.ParsedOnlineLyrics? =
@@ -909,8 +1035,9 @@ object InnerTubeClient {
       put("racyCheckOk", true)
       put("contentCheckOk", true)
     }
+    val playerOrigin = if (profile.clientName == "ANDROID_MUSIC") YTM_ORIGIN else YT_ORIGIN
     val res = postJsonWithStatus(
-      url = buildPlayerUrl(includeWebApiKey = true),
+      url = buildPlayerUrl(includeWebApiKey = true, origin = playerOrigin),
       body = body,
       userAgent = profile.userAgent,
       origin = if (profile.sendOriginReferer) profile.requestOrigin else null,
@@ -1235,28 +1362,32 @@ object InnerTubeClient {
       it.equals("YouTube", true) || it.equals("YouTube Music", true) || it.equals("Unknown Artist", true)
     }.orEmpty()
     val query = listOf(cleanTitle, cleanArtist, "audio").filter { it.isNotBlank() }.joinToString(" ")
-    val body = buildWebRemixContext().apply {
-      put("query", query)
-      put("params", "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D")
+    val alternateIds = LinkedHashSet<String>()
+    for (params in listOf("EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D", null)) {
+      val body = buildWebRemixContext().apply {
+        put("query", query)
+        if (params != null) put("params", params)
+      }
+      val json = postJsonWithStatus(
+        url = "$YTM_ORIGIN/youtubei/v1/search?prettyPrint=false",
+        body = body,
+        userAgent = WEB_UA,
+        origin = YTM_ORIGIN,
+        clientHeaderId = WEB_REMIX_CLIENT_ID,
+        clientVersion = WEB_REMIX_VERSION,
+        useCookieAuth = false,
+        connectTimeoutMs = 3_000,
+        readTimeoutMs = 4_000
+      ).json ?: continue
+      val parsed = InnerTubeParsers.parseWebRemixSearch(json)
+      parsed.tracks.forEach { t ->
+        if (t.videoId.isNotBlank() && t.videoId != originalVideoId && alternateIds.size < 4) {
+          alternateIds.add(t.videoId)
+        }
+      }
+      if (alternateIds.size >= 3) break
     }
-    val json = postJsonWithStatus(
-      url = "$YTM_ORIGIN/youtubei/v1/search?prettyPrint=false",
-      body = body,
-      userAgent = WEB_UA,
-      origin = YTM_ORIGIN,
-      clientHeaderId = WEB_REMIX_CLIENT_ID,
-      clientVersion = WEB_REMIX_VERSION,
-      useCookieAuth = false,
-      connectTimeoutMs = 3_000,
-      readTimeoutMs = 4_000
-    ).json ?: return null
-    val parsed = InnerTubeParsers.parseWebRemixSearch(json)
-    val alternateIds = parsed.tracks
-      .asSequence()
-      .map { it.videoId }
-      .filter { it.isNotBlank() && it != originalVideoId }
-      .take(3)
-      .toList()
+    if (alternateIds.isEmpty()) return null
     val candidateProfiles = orderedPlayerProfiles().take(4)
     for (altId in alternateIds) {
       for (profile in candidateProfiles) {
@@ -1292,12 +1423,12 @@ object InnerTubeClient {
     )
   }
 
-  private fun buildPlayerUrl(includeWebApiKey: Boolean = true): String {
+  private fun buildPlayerUrl(includeWebApiKey: Boolean = true, origin: String = YT_ORIGIN): String {
     val key = if (includeWebApiKey) cachedApiKey else ""
     return if (key.isNotBlank()) {
-      "$YT_ORIGIN/youtubei/v1/player?prettyPrint=false&key=$key"
+      "$origin/youtubei/v1/player?prettyPrint=false&key=$key"
     } else {
-      "$YT_ORIGIN/youtubei/v1/player?prettyPrint=false"
+      "$origin/youtubei/v1/player?prettyPrint=false"
     }
   }
 

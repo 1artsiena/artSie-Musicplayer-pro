@@ -44,7 +44,8 @@ data class YouTubeHubUiState(
   val showDownloadsTab: Boolean = false,
   val errorMessage: String? = null,
   val hasSubmittedSearch: Boolean = false,
-  val botCheckRequiredForTitle: String? = null
+  val botCheckRequiredForTitle: String? = null,
+  val recentlyPlayed: List<YouTubeTrackItem> = emptyList()
 )
 
 class YouTubeHubController(
@@ -54,7 +55,8 @@ class YouTubeHubController(
   private val onPlayQueue: (Track, List<Track>) -> Unit,
   private val onPlayNext: (Track, List<Track>) -> Unit,
   private val onAddTracksToQueue: (List<Track>) -> Unit,
-  private val getCurrentQueueIds: () -> Set<String>
+  private val getCurrentQueueIds: () -> Set<String>,
+  private val onRecentlyPlayedChanged: (List<YouTubeTrackItem>) -> Unit = {}
 ) {
   private val _uiState = MutableStateFlow(YouTubeHubUiState())
   val uiState: StateFlow<YouTubeHubUiState> = _uiState.asStateFlow()
@@ -334,6 +336,7 @@ class YouTubeHubController(
     lastRequestedPlayQueue = domainTracks
     pendingBotCheckTrack = null
     _uiState.update { it.copy(botCheckRequiredForTitle = null) }
+    recordRecentlyPlayed(item)
     onPlayQueue(target, domainTracks)
 
     if (radioAutoQueue && domainTracks.size <= 3) {
@@ -378,6 +381,7 @@ class YouTubeHubController(
     lastRequestedPlayQueue = listOf(seedTrack)
     pendingBotCheckTrack = null
     _uiState.update { it.copy(botCheckRequiredForTitle = null) }
+    recordRecentlyPlayed(item)
     onPlayQueue(seedTrack, listOf(seedTrack))
     appendRadioTracksAsync(item.videoId, item.watchPlaylistId, showNotice = true)
   }
@@ -398,6 +402,7 @@ class YouTubeHubController(
     lastRequestedPlayQueue = domainTracks
     pendingBotCheckTrack = null
     _uiState.update { it.copy(botCheckRequiredForTitle = null) }
+    recordRecentlyPlayed(first)
     onPlayQueue(domainTracks.first(), domainTracks)
   }
 
@@ -525,6 +530,112 @@ class YouTubeHubController(
     _streamTracks.update { current ->
       val existing = current[trackId] ?: return@update current
       current + (trackId to existing.copy(artworkPath = newArtworkPath))
+    }
+  }
+
+  fun restoreRecentlyPlayed(items: List<YouTubeTrackItem>) {
+    if (items.isEmpty()) return
+    val current = _uiState.value.recentlyPlayed
+    val merged = (current + items)
+      .filter { it.videoId.isNotBlank() }
+      .distinctBy { it.videoId }
+      .take(MAX_RECENTLY_PLAYED)
+    if (merged == current) return
+    _uiState.update { it.copy(recentlyPlayed = merged) }
+    YouTubeStreamCache.registerTrackHints(merged)
+    registerStreamTracks(merged.map { it.toStreamTrack() })
+  }
+
+  fun recordRecentlyPlayed(item: YouTubeTrackItem) {
+    val current = _uiState.value.recentlyPlayed
+    val next = mergeRecentlyPlayed(current = current, incoming = item)
+    if (next == current) return
+    _uiState.update { it.copy(recentlyPlayed = next) }
+    onRecentlyPlayedChanged(next)
+  }
+
+  fun recordRecentlyPlayedTrack(track: Track) {
+    val videoId = track.youTubeVideoId ?: return
+    val st = _uiState.value
+    val existing = st.recentlyPlayed.firstOrNull { it.videoId == videoId }
+      ?: st.homeTracks.firstOrNull { it.videoId == videoId }
+      ?: st.searchTracks.firstOrNull { it.videoId == videoId }
+      ?: st.activePlaylist?.tracks?.firstOrNull { it.videoId == videoId }
+    val durationText = existing?.durationText?.takeIf { it.isNotBlank() }
+      ?: formatDurationText(track.durationMs)
+    val candidate = YouTubeTrackItem(
+      videoId = videoId,
+      title = track.title.takeIf { it.isNotBlank() && it != "YouTube Track" }
+        ?: existing?.title.orEmpty(),
+      artist = track.artist.takeIf { it.isNotBlank() && it != "YouTube Music" }
+        ?: existing?.artist.orEmpty(),
+      album = track.album.takeIf { it.isNotBlank() && it != "YouTube Music" }
+        ?: existing?.album.orEmpty(),
+      durationText = durationText,
+      durationMs = if (track.durationMs > 0L) track.durationMs else (existing?.durationMs ?: 0L),
+      thumbnailUrl = track.artworkPath?.takeIf { it.isNotBlank() }
+        ?: existing?.thumbnailUrl.orEmpty(),
+      watchPlaylistId = existing?.watchPlaylistId
+    )
+    recordRecentlyPlayed(candidate)
+  }
+
+  fun removeRecentlyPlayed(videoId: String) {
+    val current = _uiState.value.recentlyPlayed
+    val next = current.filterNot { it.videoId == videoId }
+    if (next.size == current.size) return
+    _uiState.update { it.copy(recentlyPlayed = next) }
+    onRecentlyPlayedChanged(next)
+  }
+
+  fun clearRecentlyPlayed() {
+    if (_uiState.value.recentlyPlayed.isEmpty()) return
+    _uiState.update { it.copy(recentlyPlayed = emptyList()) }
+    onRecentlyPlayedChanged(emptyList())
+  }
+
+  companion object {
+    const val MAX_RECENTLY_PLAYED = 25
+
+    internal fun mergeRecentlyPlayed(
+      current: List<YouTubeTrackItem>,
+      incoming: YouTubeTrackItem,
+      maxItems: Int = MAX_RECENTLY_PLAYED
+    ): List<YouTubeTrackItem> {
+      val cleanId = incoming.videoId.trim()
+      if (cleanId.isBlank()) return current
+      val existing = current.firstOrNull { it.videoId == cleanId }
+      val normalized = YouTubeTrackItem(
+        videoId = cleanId,
+        title = incoming.title.ifBlank { existing?.title.orEmpty() }.ifBlank { "YouTube Track" },
+        artist = incoming.artist.takeIf { it.isNotBlank() && it != "YouTube Music" }
+          ?: existing?.artist?.takeIf { it.isNotBlank() }
+          ?: incoming.artist.ifBlank { "YouTube Music" },
+        album = incoming.album.takeIf { it.isNotBlank() && it != "YouTube Music" }
+          ?: existing?.album?.takeIf { it.isNotBlank() }
+          ?: incoming.album.ifBlank { "YouTube Music" },
+        durationText = incoming.durationText.ifBlank { existing?.durationText.orEmpty() },
+        durationMs = if (incoming.durationMs > 0L) incoming.durationMs else (existing?.durationMs ?: 0L),
+        thumbnailUrl = incoming.thumbnailUrl.ifBlank {
+          existing?.thumbnailUrl?.takeIf { it.isNotBlank() }
+            ?: "https://i.ytimg.com/vi/$cleanId/hqdefault.jpg"
+        },
+        watchPlaylistId = incoming.watchPlaylistId ?: existing?.watchPlaylistId
+      )
+      return (listOf(normalized) + current.filterNot { it.videoId == cleanId }).take(maxItems)
+    }
+
+    private fun formatDurationText(durationMs: Long): String {
+      if (durationMs <= 0L) return ""
+      val totalSec = durationMs / 1000L
+      val hours = totalSec / 3600L
+      val minutes = (totalSec % 3600L) / 60L
+      val seconds = totalSec % 60L
+      return if (hours > 0L) {
+        String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+      } else {
+        String.format(java.util.Locale.US, "%d:%02d", minutes, seconds)
+      }
     }
   }
 }
