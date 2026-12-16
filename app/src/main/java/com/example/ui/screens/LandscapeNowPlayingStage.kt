@@ -58,6 +58,7 @@ import com.example.model.PlaybackSource
 import com.example.model.PlayerSheetTab
 import com.example.model.Track
 import com.example.player.PlaybackUiState
+import com.example.ui.components.SwipeableNowPlayingSingleLineLyrics
 import com.example.ui.components.VinylTurntableStage
 import com.example.ui.components.interactiveTap
 import com.example.ui.icons.AppIcons
@@ -65,6 +66,7 @@ import com.example.ui.theme.ArtworkAmbientPalette
 import com.example.ui.theme.FavoritePink
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.ui.theme.PlusJakartaFontFamily
+import com.example.ui.theme.resolveLyricsFontFamily
 import com.example.viewmodel.ActiveLyricsSourceMeta
 import com.example.voice.VoiceUiState
 
@@ -118,6 +120,7 @@ internal fun LandscapeNowPlayingRechordStage(
   onOpenSettings: () -> Unit,
   onOpenAudioSettings: () -> Unit,
   onSwitchLayout: () -> Unit = {},
+  onToggleOrientation: () -> Unit = {},
   onSelectTab: (PlayerSheetTab) -> Unit,
   lyricsOffsetMs: Long = 0L,
   onOpenAlbum: () -> Unit = {},
@@ -133,16 +136,8 @@ internal fun LandscapeNowPlayingRechordStage(
   val secondaryTint = ambientPalette.onAmbientSecondary
   val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "Playing from $it" }
     ?: "Playing from Songs"
-
-  val activeLyricIndex by remember(lyrics, lyricsClockSecState) {
-    derivedStateOf { findActiveLyricIndex(lyrics, lyricsClockSecState.value) }
-  }
-  val inlineLyricText = remember(lyrics, activeLyricIndex, lyricsMeta.isAutoSearching) {
-    when {
-      lyrics.isNotEmpty() -> lyrics.getOrNull(activeLyricIndex)?.text?.trim().orEmpty()
-      lyricsMeta.isAutoSearching -> "Searching lyrics…"
-      else -> "Lyrics not available"
-    }
+  val lyricsFontFamily = remember(settings.lyrics.font, settings.lyrics.activeCustomFontId, settings.lyrics.customFonts) {
+    resolveLyricsFontFamily(settings.lyrics)
   }
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -256,19 +251,17 @@ internal fun LandscapeNowPlayingRechordStage(
 
           Spacer(modifier = Modifier.height(if (compact) 4.dp else 6.dp))
 
-          Text(
-            text = inlineLyricText,
-            fontSize = if (compact) 13.5.sp else 14.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (lyrics.isNotEmpty()) primaryTint.copy(alpha = 0.90f) else secondaryTint.copy(alpha = 0.78f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-              .fillMaxWidth()
-              .clip(RoundedCornerShape(6.dp))
-              .clickable { onSelectTab(PlayerSheetTab.LYRICS) }
-              .padding(vertical = 2.dp)
-              .testTag("fs_now_playing_lyrics_ribbon")
+          SwipeableNowPlayingSingleLineLyrics(
+            lyrics = lyrics,
+            lyricsClockSecState = lyricsClockSecState,
+            lyricsMeta = lyricsMeta,
+            fontFamily = lyricsFontFamily,
+            primaryColor = primaryTint.copy(alpha = 0.92f),
+            secondaryColor = secondaryTint.copy(alpha = 0.80f),
+            compact = compact,
+            maxAvailableHeightDp = if (compact) 36f else 54f,
+            isStageVisible = isStageVisible,
+            onClick = { onSelectTab(PlayerSheetTab.LYRICS) }
           )
         }
 
@@ -287,6 +280,7 @@ internal fun LandscapeNowPlayingRechordStage(
           onNext = onNext,
           onToggleFavorite = onToggleFavorite,
           onSwitchLayout = onSwitchLayout,
+          onToggleOrientation = onToggleOrientation,
           onEditTrack = onEditTrack,
           onSearchCoverArt = onSearchCoverArt,
           onEditLyrics = onEditLyrics,
@@ -384,6 +378,7 @@ internal fun LandscapeRechordActionRow(
   onNext: () -> Unit,
   onToggleFavorite: () -> Unit,
   onSwitchLayout: () -> Unit,
+  onToggleOrientation: () -> Unit = {},
   onEditTrack: () -> Unit,
   onSearchCoverArt: () -> Unit = {},
   onEditLyrics: () -> Unit,
@@ -508,17 +503,17 @@ internal fun LandscapeRechordActionRow(
         iconTint = primaryTint
       )
 
-      // 6. Layout Switcher
+      // 6. Portrait / Landscape Rotate
       RechordCircleActionButton(
         size = btnSize,
         containerColor = circleBg,
         border = circleBorder,
-        onClick = onSwitchLayout,
-        modifier = Modifier.testTag("fs_layout_picker_button")
+        onClick = onToggleOrientation,
+        modifier = Modifier.testTag("fs_rotate_orientation_button")
       ) {
         Icon(
-          imageVector = AppIcons.LayoutSwitch,
-          contentDescription = "Switch Now Playing layout",
+          imageVector = AppIcons.ScreenRotation,
+          contentDescription = "Switch to portrait mode",
           tint = primaryTint,
           modifier = Modifier.size((iconSize * 0.96f).coerceAtLeast(16.dp))
         )

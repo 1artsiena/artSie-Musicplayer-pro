@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -93,6 +94,10 @@ class MainActivity : ComponentActivity() {
       }
     }
     enableEdgeToEdge()
+    val isTv = isTvDevice(this)
+    if (!isTv) {
+      requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
     if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
       pendingSearchIntentState.value = intent
     }
@@ -109,6 +114,20 @@ class MainActivity : ComponentActivity() {
       val ytState by viewModel.youtubeState.collectAsStateWithLifecycle()
       val context = LocalContext.current
       val lifecycleOwner = LocalLifecycleOwner.current
+
+      val wantNowPlayingLandscape = uiState.isFullScreenOpen && uiState.isNowPlayingLandscape
+      LaunchedEffect(wantNowPlayingLandscape, isTv) {
+        if (!isTv) {
+          val desiredOrientation = if (wantNowPlayingLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+          } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+          }
+          if (requestedOrientation != desiredOrientation) {
+            requestedOrientation = desiredOrientation
+          }
+        }
+      }
 
       fun safeLaunch(unavailableMsg: String, block: () -> Unit) {
         runCatching(block).onFailure {

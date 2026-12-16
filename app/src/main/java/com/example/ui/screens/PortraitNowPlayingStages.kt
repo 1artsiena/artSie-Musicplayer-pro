@@ -106,12 +106,14 @@ import com.example.model.Track
 import com.example.player.PlaybackUiState
 import com.example.ui.components.CoverArtImage
 import com.example.ui.components.LocalSharedArtworkTransition
+import com.example.ui.components.SwipeableNowPlayingSingleLineLyrics
 import com.example.ui.components.VinylTurntableStage
 import com.example.ui.components.interactiveTap
 import com.example.ui.icons.AppIcons
 import com.example.ui.theme.ArtworkAmbientPalette
 import com.example.ui.theme.FavoritePink
 import com.example.ui.theme.PlusJakartaFontFamily
+import com.example.ui.theme.resolveLyricsFontFamily
 import com.example.util.AudioFileTechInfo
 import com.example.util.AudioTechInspector
 import com.example.util.AudioTechSummaryCache
@@ -246,6 +248,7 @@ internal fun DefaultNowPlayingPortraitStage(
   onOpenSleepTimer: () -> Unit,
   onOpenSettings: () -> Unit,
   onOpenLayoutPicker: () -> Unit,
+  onToggleOrientation: () -> Unit = {},
   onSelectTab: (PlayerSheetTab) -> Unit,
   lyricsOffsetMs: Long = 0L,
   onOpenAlbum: () -> Unit = {},
@@ -281,17 +284,6 @@ internal fun DefaultNowPlayingPortraitStage(
   val activeSecondaryTint = ambientPalette.onAmbientSecondary
   val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "Playing from $it" }
     ?: "Playing from Songs"
-
-  val activeLyricIndex by remember(lyrics, lyricsClockSecState) {
-    derivedStateOf { findActiveLyricIndex(lyrics, lyricsClockSecState.value) }
-  }
-  val inlineLyricText = remember(lyrics, activeLyricIndex, lyricsMeta.isAutoSearching) {
-    when {
-      lyrics.isNotEmpty() -> lyrics.getOrNull(activeLyricIndex)?.text?.trim().orEmpty()
-      lyricsMeta.isAutoSearching -> "Searching lyrics…"
-      else -> "Lyrics not available"
-    }
-  }
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val stageW = maxWidth
@@ -515,8 +507,23 @@ internal fun DefaultNowPlayingPortraitStage(
 
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp)
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+          RechordCircleActionButton(
+            size = circleSize,
+            containerColor = circleBg,
+            border = circleBorder,
+            onClick = onToggleOrientation,
+            modifier = Modifier.testTag("fs_rotate_orientation_button")
+          ) {
+            Icon(
+              imageVector = AppIcons.ScreenRotation,
+              contentDescription = "Switch to landscape mode",
+              tint = activePrimaryTint,
+              modifier = Modifier.size(if (compact) 17.dp else 19.dp)
+            )
+          }
+
           RechordCircleActionButton(
             size = circleSize,
             containerColor = circleBg,
@@ -582,19 +589,17 @@ internal fun DefaultNowPlayingPortraitStage(
           },
         verticalArrangement = Arrangement.spacedBy(4.dp)
       ) {
-        Text(
-          text = inlineLyricText,
-          fontSize = if (compact) 12.5.sp else 13.5.sp,
-          fontWeight = FontWeight.Medium,
-          color = activeSecondaryTint,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable { onSelectTab(PlayerSheetTab.LYRICS) }
-            .padding(vertical = 3.dp)
-            .testTag("fs_now_playing_lyrics_ribbon")
+        SwipeableNowPlayingSingleLineLyrics(
+          lyrics = lyrics,
+          lyricsClockSecState = lyricsClockSecState,
+          lyricsMeta = lyricsMeta,
+          fontFamily = PlusJakartaFontFamily,
+          primaryColor = activePrimaryTint.copy(alpha = 0.92f),
+          secondaryColor = activeSecondaryTint,
+          compact = compact,
+          maxAvailableHeightDp = if (compact) 36f else 52f,
+          isStageVisible = isStageVisible,
+          onClick = { onSelectTab(PlayerSheetTab.LYRICS) }
         )
 
         Box(
@@ -792,6 +797,9 @@ internal fun VinylPortraitRechordStage(
   positionMsProvider: () -> Long,
   deferUncachedRemoteArtwork: Boolean,
   bassEnergyProvider: () -> Float,
+  lyrics: List<LyricLine>,
+  lyricsClockSecState: State<Float>,
+  lyricsMeta: ActiveLyricsSourceMeta,
   bitPerfectStatus: BitPerfectStatus,
   isFavorite: Boolean,
   compact: Boolean,
@@ -826,6 +834,7 @@ internal fun VinylPortraitRechordStage(
   onOpenSleepTimer: () -> Unit,
   onOpenSettings: () -> Unit,
   onOpenLayoutPicker: () -> Unit,
+  onToggleOrientation: () -> Unit = {},
   onSelectTab: (PlayerSheetTab) -> Unit,
   lyricsOffsetMs: Long = 0L,
   onOpenAlbum: () -> Unit = {},
@@ -912,6 +921,9 @@ internal fun VinylPortraitRechordStage(
         .padding(bottom = if (compact) 4.dp else 6.dp),
       verticalArrangement = Arrangement.Bottom
     ) {
+      val lyricsFontFamily = remember(settings.lyrics.font, settings.lyrics.activeCustomFontId, settings.lyrics.customFonts) {
+        resolveLyricsFontFamily(settings.lyrics)
+      }
       Box(
         modifier = Modifier
           .weight(1f)
@@ -919,7 +931,7 @@ internal fun VinylPortraitRechordStage(
           .padding(horizontal = sidePadDp)
           .testTag("fs_player_controls_body")
       ) {
-        // Bottom-left Title / Artist / Playing from
+        // Bottom-left Swipeable Single-Line Lyrics + Title / Artist / Playing from
         Column(
           modifier = Modifier
             .align(Alignment.BottomStart)
@@ -931,6 +943,21 @@ internal fun VinylPortraitRechordStage(
             },
           verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
+          SwipeableNowPlayingSingleLineLyrics(
+            lyrics = lyrics,
+            lyricsClockSecState = lyricsClockSecState,
+            lyricsMeta = lyricsMeta,
+            fontFamily = lyricsFontFamily,
+            primaryColor = ambientPalette.onAmbientPrimary.copy(alpha = 0.94f),
+            secondaryColor = ambientPalette.onAmbientSecondary,
+            compact = compact,
+            maxAvailableHeightDp = if (compact || stageH < 680.dp) 44f else 66f,
+            isStageVisible = isStageVisible,
+            onClick = { onSelectTab(PlayerSheetTab.LYRICS) },
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(bottom = if (compact) 4.dp else 8.dp)
+          )
           Text(
             text = track?.title ?: "No track selected",
             fontFamily = PlusJakartaFontFamily,
@@ -981,6 +1008,7 @@ internal fun VinylPortraitRechordStage(
           showMoreMenu = showMoreMenu,
           onShowMoreMenuChange = onShowMoreMenuChange,
           onOpenLayoutPicker = onOpenLayoutPicker,
+          onToggleOrientation = onToggleOrientation,
           onToggleFavorite = onToggleFavorite,
           onPrev = onPrev,
           onTogglePlayPause = onTogglePlayPause,
@@ -1043,6 +1071,7 @@ internal fun RechordRightActionColumn(
   showMoreMenu: Boolean,
   onShowMoreMenuChange: (Boolean) -> Unit,
   onOpenLayoutPicker: () -> Unit,
+  onToggleOrientation: () -> Unit = {},
   onToggleFavorite: () -> Unit,
   onPrev: () -> Unit,
   onTogglePlayPause: () -> Unit,
@@ -1075,17 +1104,17 @@ internal fun RechordRightActionColumn(
     verticalArrangement = Arrangement.spacedBy(gap),
     horizontalAlignment = Alignment.CenterHorizontally
   ) {
-    // 1. Layout Switcher
+    // 1. Portrait / Landscape Rotate
     RechordCircleActionButton(
       size = buttonSize,
       containerColor = circleBg,
       border = circleBorder,
-      onClick = onOpenLayoutPicker,
-      modifier = Modifier.testTag("fs_layout_picker_button")
+      onClick = onToggleOrientation,
+      modifier = Modifier.testTag("fs_rotate_orientation_button")
     ) {
       Icon(
-        imageVector = AppIcons.LayoutSwitch,
-        contentDescription = "Switch Now Playing layout",
+        imageVector = AppIcons.ScreenRotation,
+        contentDescription = "Switch to landscape mode",
         tint = primaryTint,
         modifier = Modifier.size(iconSize)
       )

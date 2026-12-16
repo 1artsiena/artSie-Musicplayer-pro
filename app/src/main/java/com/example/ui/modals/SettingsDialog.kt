@@ -79,6 +79,7 @@ import com.example.model.LyricsFontOption
 import com.example.model.NowPlayingLayout
 import com.example.model.ThemeConfig
 import com.example.model.ThemePreset
+import com.example.model.VinylAppearance
 import com.example.model.VoiceDuckingBehavior
 import com.example.model.VoiceTalkBackPreset
 import com.example.ui.icons.AppIcons
@@ -2059,6 +2060,28 @@ private fun LazyListScope.motionAndUiSettingsItems(
           .weight(1f)
           .testTag("cover_size_slider")
       )
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      EnumDropdownSelector(
+        selectedLabel = "Vinyl: ${settings.vinylAppearance.label}",
+        options = VinylAppearance.entries.map { it to it.label },
+        onSelect = { chosen -> onUpdateSettings { it.copy(vinylAppearance = chosen) } },
+        testTag = "vinyl_appearance_dropdown",
+        modifier = Modifier.weight(1f)
+      )
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Spin Art", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        StyledSwitch(
+          checked = settings.spinCoverArt,
+          onCheckedChange = { checked -> onUpdateSettings { it.copy(spinCoverArt = checked) } },
+          modifier = Modifier.testTag("settings_spin_cover_art_switch")
+        )
+      }
     }
     }
   }

@@ -25,6 +25,7 @@ import com.example.model.RepeatMode
 import com.example.model.SortOrder
 import com.example.model.TabTransitionStyle
 import com.example.model.ThemeConfig
+import com.example.model.VinylAppearance
 import com.example.model.VoiceDuckingBehavior
 import com.example.model.VoiceTalkBackPreset
 import com.example.model.YouTubeTrackItem
@@ -126,10 +127,13 @@ class SettingsDataStore(private val context: Context) {
     val COVER_BOUNCE_INTENSITY = floatPreferencesKey("cover_bounce_intensity")
     val COVER_DISC_SIZE_PERCENT = floatPreferencesKey("cover_disc_size_percent")
     val NOW_PLAYING_LAYOUT = stringPreferencesKey("now_playing_layout")
+    val VINYL_APPEARANCE = stringPreferencesKey("vinyl_appearance")
+    val SPIN_COVER_ART = booleanPreferencesKey("spin_cover_art")
     val TAB_TRANSITION = stringPreferencesKey("tab_transition")
     val INFINITE_SWIPE = booleanPreferencesKey("infinite_swipe")
     val CORNER_RADIUS = floatPreferencesKey("corner_radius")
     val MOTION_UI_DEFAULT_MIGRATED = booleanPreferencesKey("motion_ui_default_migrated")
+    val COVER_BOUNCE_OFF_V2_MIGRATED = booleanPreferencesKey("cover_bounce_off_v2_migrated")
     val AUTO_SYNC = booleanPreferencesKey("auto_sync")
     val PRUNE_DELETED = booleanPreferencesKey("prune_deleted")
     val HAS_COMPLETED_SYNC_ONBOARDING = booleanPreferencesKey("has_completed_sync_onboarding")
@@ -302,7 +306,10 @@ class SettingsDataStore(private val context: Context) {
       } else {
         p[Keys.COVER_SPEED] ?: d.coverAnimSpeed
       },
-      coverBeatBounce = if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true) {
+      coverBeatBounce = if (
+        p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true ||
+        p[Keys.COVER_BOUNCE_OFF_V2_MIGRATED] != true
+      ) {
         d.coverBeatBounce
       } else {
         p[Keys.COVER_BEAT_BOUNCE] ?: d.coverBeatBounce
@@ -316,6 +323,8 @@ class SettingsDataStore(private val context: Context) {
         else p[Keys.COVER_DISC_SIZE_PERCENT] ?: d.coverDiscSizePercent
         ).coerceIn(60f, 130f),
       nowPlayingLayout = safeEnum(p[Keys.NOW_PLAYING_LAYOUT], d.nowPlayingLayout),
+      vinylAppearance = safeEnum(p[Keys.VINYL_APPEARANCE], d.vinylAppearance),
+      spinCoverArt = p[Keys.SPIN_COVER_ART] ?: d.spinCoverArt,
       tabTransition = TabTransitionStyle.NONE,
       infiniteSwipe = false,
       cornerRadiusDp = if (p[Keys.MOTION_UI_DEFAULT_MIGRATED] != true) {
@@ -436,10 +445,13 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.COVER_BOUNCE_INTENSITY] = s.coverBounceIntensity.coerceIn(0f, 2f)
       p[Keys.COVER_DISC_SIZE_PERCENT] = s.coverDiscSizePercent.coerceIn(60f, 130f)
       p[Keys.NOW_PLAYING_LAYOUT] = s.nowPlayingLayout.name
+      p[Keys.VINYL_APPEARANCE] = s.vinylAppearance.name
+      p[Keys.SPIN_COVER_ART] = s.spinCoverArt
       p[Keys.TAB_TRANSITION] = s.tabTransition.name
       p[Keys.INFINITE_SWIPE] = s.infiniteSwipe
       p[Keys.CORNER_RADIUS] = s.cornerRadiusDp
       p[Keys.MOTION_UI_DEFAULT_MIGRATED] = true
+      p[Keys.COVER_BOUNCE_OFF_V2_MIGRATED] = true
       p[Keys.AUTO_SYNC] = s.autoSyncOnStart
       p[Keys.PRUNE_DELETED] = s.pruneDeletedOnSync
       p[Keys.HAS_COMPLETED_SYNC_ONBOARDING] = s.hasCompletedSyncOnboarding

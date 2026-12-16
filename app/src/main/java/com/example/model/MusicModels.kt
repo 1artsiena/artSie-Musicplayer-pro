@@ -98,6 +98,16 @@ enum class NowPlayingLayout(val label: String) {
   CURVED_COVER("Poster")
 }
 
+enum class VinylAppearance(val label: String) {
+  CLASSIC_WAX("Classic Wax"),
+  SHIMMER("Shimmer"),
+  METALLIC("Metallic"),
+  GLITTER("Glitter"),
+  PICTURE_DISC("Picture disc"),
+  PINWHEEL("Pinwheel"),
+  TRI_COLOR("Tri-Color")
+}
+
 enum class TabTransitionStyle(val label: String) {
   CUBE("3D Cube Rotate (Best)"),
   FLIP("3D Card Flip (180°)"),
@@ -389,10 +399,12 @@ data class AppSettings(
   val lyrics: LyricsSettings = LyricsSettings(),
   val coverAnim: CoverAnimStyle = CoverAnimStyle.SPIN,
   val coverAnimSpeed: Float = 1.0f,
-  val coverBeatBounce: Boolean = true,
+  val coverBeatBounce: Boolean = false,
   val coverBounceIntensity: Float = 1.0f,
   val coverDiscSizePercent: Float = 100f,
   val nowPlayingLayout: NowPlayingLayout = NowPlayingLayout.DEFAULT,
+  val vinylAppearance: VinylAppearance = VinylAppearance.CLASSIC_WAX,
+  val spinCoverArt: Boolean = true,
   val tabTransition: TabTransitionStyle = TabTransitionStyle.NONE,
   val infiniteSwipe: Boolean = false,
   val cornerRadiusDp: Float = 15f,

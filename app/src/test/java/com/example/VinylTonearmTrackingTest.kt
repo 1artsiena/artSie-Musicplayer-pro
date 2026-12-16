@@ -2,17 +2,26 @@ package com.example
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import com.example.model.AppSettings
 import com.example.model.DuetPart
 import com.example.model.LyricLine
 import com.example.model.WordTiming
+import com.example.model.VinylAppearance
+import com.example.ui.components.NowPlayingLyricSizeTier
 import com.example.ui.components.TONEARM_REST_WAND_FRACTION
 import com.example.ui.components.buildNowPlayingKaraokeAnnotatedText
+import com.example.ui.components.buildNowPlayingWordSwipeAnnotatedText
+import com.example.ui.components.buildVinylGlitterSpecks
 import com.example.ui.components.computeKaraokeLineProgress
+import com.example.ui.components.computeNowPlayingLyricSizeSpec
+import com.example.ui.components.resolveNowPlayingWordTimings
 import com.example.ui.components.computeTonearmParkDeltaDeg
 import com.example.ui.components.computeTonearmRestSpec
 import com.example.ui.components.computeTonearmScrubArcSpec
 import com.example.ui.components.computeTonearmScrubProgressFromPoint
 import com.example.ui.components.computeTonearmSweepDeltaDeg
+import com.example.ui.components.computeVinylShadowPadDpFloat
+import com.example.ui.components.computeVinylSwipeSpansPx
 import com.example.ui.components.isPointOnTonearmScrubArc
 import com.example.ui.components.isPointOnTonearmScrubZone
 import org.junit.Assert.assertEquals
@@ -466,5 +475,218 @@ class VinylTonearmTrackingTest {
       )
       assertTrue("Landscape scrub arc must have clear travel range", arcSpec.sweepAngleDeg > 8f)
     }
+  }
+
+  @Test
+  fun swipe_tracks_never_overlap_across_portrait_landscape_and_compact_stages() {
+    data class StageCase(
+      val name: String,
+      val stageW: Float,
+      val discCenterX: Float,
+      val discRadius: Float,
+      val landscape: Boolean
+    )
+    val cases = listOf(
+      StageCase("fullBleedPortrait", 1080f, 1080f * 0.87f - 1080f * 0.74f, 1080f * 0.74f, false),
+      StageCase("fullBleedPortraitWide", 1200f, 1200f * 0.87f - 1200f * 0.74f, 1200f * 0.74f, false),
+      StageCase("fullBleedLandscape", 2200f, 2200f * 0.415f - 620f, 620f, true),
+      StageCase("compactStage", 900f, 450f, 320f, false)
+    )
+    val edgePadPx = 96f
+    val gapPx = 84f
+    val maxScale = 1.045f
+
+    for (case in cases) {
+      val (leftSpan, rightSpan) = computeVinylSwipeSpansPx(
+        stageWidthPx = case.stageW,
+        discCenterXPx = case.discCenterX,
+        discRadiusPx = case.discRadius,
+        edgePadPx = edgePadPx,
+        gapPx = gapPx,
+        fullBleedLandscape = case.landscape
+      )
+      val minAllowedCenterDistance = (case.discRadius * 2f) * maxScale + gapPx * 0.9f
+      for (step in -20..20) {
+        if (step == 0) continue
+        val p = step / 20f
+        val activeTx = if (p < 0f) p * leftSpan else p * rightSpan
+        val incomingU = if (p < 0f) 1f + p else p - 1f
+        val incomingTx = if (incomingU < 0f) incomingU * leftSpan else incomingU * rightSpan
+        val centerDistance = kotlin.math.abs(activeTx - incomingTx)
+        assertTrue(
+          "${case.name} at p=$p: vinyl overlap! dist=$centerDistance < required=$minAllowedCenterDistance",
+          centerDistance >= minAllowedCenterDistance
+        )
+      }
+    }
+  }
+
+  @Test
+  fun now_playing_single_line_lyrics_adapt_across_five_tiers_by_words_letters_and_space() {
+    val normalW = 300f
+    val normalH = 60f
+
+    val veryLarge = computeNowPlayingLyricSizeSpec(
+      text = "Stay now",
+      availableWidthDp = normalW,
+      availableHeightDp = normalH,
+      compact = false,
+      hasLyrics = true
+    )
+    val large = computeNowPlayingLyricSizeSpec(
+      text = "Dancing all night",
+      availableWidthDp = normalW,
+      availableHeightDp = normalH,
+      compact = false,
+      hasLyrics = true
+    )
+    val medium = computeNowPlayingLyricSizeSpec(
+      text = "Dancing under neon city lights",
+      availableWidthDp = normalW,
+      availableHeightDp = normalH,
+      compact = false,
+      hasLyrics = true
+    )
+    val small = computeNowPlayingLyricSizeSpec(
+      text = "We were running through the rain until the morning",
+      availableWidthDp = normalW,
+      availableHeightDp = normalH,
+      compact = false,
+      hasLyrics = true
+    )
+    val verySmall = computeNowPlayingLyricSizeSpec(
+      text = "Every single memory keeps echoing forever in this crowded avenue tonight",
+      availableWidthDp = normalW,
+      availableHeightDp = normalH,
+      compact = false,
+      hasLyrics = true
+    )
+
+    assertEquals(NowPlayingLyricSizeTier.VERY_LARGE, veryLarge.tier)
+    assertEquals(NowPlayingLyricSizeTier.LARGE, large.tier)
+    assertEquals(NowPlayingLyricSizeTier.MEDIUM, medium.tier)
+    assertEquals(NowPlayingLyricSizeTier.SMALL, small.tier)
+    assertEquals(NowPlayingLyricSizeTier.VERY_SMALL, verySmall.tier)
+
+    assertTrue(veryLarge.fontSizeSp > large.fontSizeSp)
+    assertTrue(large.fontSizeSp > medium.fontSizeSp)
+    assertTrue(medium.fontSizeSp > small.fontSizeSp)
+    assertTrue(small.fontSizeSp > verySmall.fontSizeSp)
+
+    // Tighter screen space scales the same short phrase down safely
+    val cramped = computeNowPlayingLyricSizeSpec(
+      text = "Stay now",
+      availableWidthDp = 180f,
+      availableHeightDp = 30f,
+      compact = true,
+      hasLyrics = true
+    )
+    assertTrue("Tight screen space must step down from VERY_LARGE", cramped.tier.level < veryLarge.tier.level)
+
+    // Long single word with many letters steps down from max tier
+    val longWord = computeNowPlayingLyricSizeSpec(
+      text = "Unbelievable",
+      availableWidthDp = normalW,
+      availableHeightDp = normalH,
+      compact = false,
+      hasLyrics = true
+    )
+    assertTrue("Long word with many letters must shrink below VERY_LARGE", longWord.tier.level <= NowPlayingLyricSizeTier.LARGE.level)
+  }
+
+  @Test
+  fun vinyl_shadow_stage_encloses_maximum_lifted_shadow_across_all_disc_sizes() {
+    val discSizesDp = listOf(96f, 140f, 220f, 340f, 520f, 680f, 800f)
+    val maxLift = 1.2f
+    val maxOffsetY = 13.0f + 13.0f * maxLift
+    val maxOffsetX = 4.5f + 5.5f * maxLift
+
+    for (discDp in discSizesDp) {
+      val discRadius = discDp / 2f
+      val shadowPadDp = computeVinylShadowPadDpFloat(discDp)
+      val shadowStageRadius = discRadius + shadowPadDp
+      val maxAmbientRadius = discRadius * (1.13f + 0.06f * maxLift)
+
+      assertTrue(
+        "Bottom ambient shadow extent must fit inside shadowStageDp for discDp=$discDp",
+        maxOffsetY + maxAmbientRadius < shadowStageRadius
+      )
+      assertTrue(
+        "Right ambient shadow extent must fit inside shadowStageDp for discDp=$discDp",
+        maxOffsetX + maxAmbientRadius < shadowStageRadius
+      )
+    }
+  }
+
+  @Test
+  fun vinyl_appearances_and_glitter_specks_match_expected_variants_and_bounds() {
+    assertEquals(
+      listOf("Classic Wax", "Shimmer", "Metallic", "Glitter", "Picture disc", "Pinwheel", "Tri-Color"),
+      VinylAppearance.entries.map { it.label }
+    )
+    val specksA = buildVinylGlitterSpecks(180)
+    val specksB = buildVinylGlitterSpecks(180)
+    assertEquals(180, specksA.size)
+    assertEquals(specksA, specksB)
+    assertTrue(specksA.all { it.radiusRatio in 0.0f..1.0f && it.alpha in 0.0f..1.0f && it.tintIndex in 0..3 })
+  }
+
+  @Test
+  fun cover_art_bounce_defaults_to_off_and_now_playing_lyrics_swipe_word_by_word() {
+    assertFalse("Cover art beat bounce must be off by default", AppSettings().coverBeatBounce)
+
+    val active = Color.White
+    val bright = Color(0xFFFFFFFF)
+    val unsung = Color.White.copy(alpha = 0.36f)
+
+    // Standard line-timed LRC without wordTimings synthesizes ordered per-word swipe timings
+    val lineOnly = LyricLine(
+      timeSec = 10.0f,
+      endSec = 14.0f,
+      text = "Moonlight on the water",
+      part = DuetPart.V1
+    )
+    val synthesized = resolveNowPlayingWordTimings(lineOnly)
+    assertEquals(4, synthesized.size)
+    assertEquals("Moonlight ", synthesized[0].text)
+    assertEquals("water", synthesized[3].text)
+    assertTrue(synthesized.zipWithNext().all { (a, b) -> a.endSec <= b.startSec + 0.001f && a.endSec > a.startSec })
+
+    // Mid-line timestamp marks early words active, current word swiping, trailing words unsung
+    val midAnnotated = buildNowPlayingWordSwipeAnnotatedText(
+      line = lineOnly,
+      curSec = synthesized[1].startSec + (synthesized[1].endSec - synthesized[1].startSec) * 0.5f,
+      activeColor = active,
+      brightEdgeColor = bright,
+      unsungColor = unsung
+    )
+    assertEquals("Moonlight on the water", midAnnotated.text)
+    assertEquals(active, midAnnotated.spanStyles.first().item.color)
+    assertEquals(unsung, midAnnotated.spanStyles.last().item.color)
+
+    // Explicit word-timed line preserves exact timings & supports editorial first-word styling
+    val wordTimed = LyricLine(
+      timeSec = 2.0f,
+      endSec = 5.0f,
+      text = "Golden hour",
+      part = DuetPart.CENTER,
+      wordTimings = listOf(
+        WordTiming(2.0f, 3.2f, "Golden "),
+        WordTiming(3.2f, 5.0f, "hour")
+      )
+    )
+    val editorialMid = buildNowPlayingWordSwipeAnnotatedText(
+      line = wordTimed,
+      curSec = 4.1f,
+      activeColor = active,
+      brightEdgeColor = bright,
+      unsungColor = unsung,
+      firstWordFontSizeSp = 30f,
+      remainderFontSizeSp = 20f
+    )
+    assertEquals("Golden hour", editorialMid.text)
+    assertEquals(active, editorialMid.spanStyles.first { it.start == 0 && it.item.color != Color.Unspecified }.item.color)
+    assertTrue(editorialMid.spanStyles.any { it.start == 0 && it.item.fontSize.value == 30f })
+    assertTrue(editorialMid.spanStyles.any { it.start > 0 && it.item.fontSize.value == 20f })
   }
 }

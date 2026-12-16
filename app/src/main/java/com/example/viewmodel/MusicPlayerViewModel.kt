@@ -120,6 +120,7 @@ data class MusicUiState(
   val searchQuery: String = "",
   val sortOrder: SortOrder = SortOrder.ADDED_DESC,
   val isFullScreenOpen: Boolean = false,
+  val isNowPlayingLandscape: Boolean = false,
   val activePlayerTab: PlayerSheetTab = PlayerSheetTab.NOW_PLAYING,
   val isLibraryPaneHidden: Boolean = false,
   val showThemeModal: Boolean = false,
@@ -771,7 +772,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
           it.copy(
             activeTab = MainTab.ONLINE,
             subFilter = null,
-            isFullScreenOpen = false
+            isFullScreenOpen = false,
+            isNowPlayingLandscape = false
           )
         }
         persistNavigationState()
@@ -988,7 +990,22 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   }
 
   fun closeFullScreen() {
-    _uiState.update { it.copy(isFullScreenOpen = false) }
+    _uiState.update {
+      it.copy(
+        isFullScreenOpen = false,
+        isNowPlayingLandscape = false
+      )
+    }
+  }
+
+  fun toggleNowPlayingOrientation() {
+    _uiState.update {
+      if (it.isFullScreenOpen) {
+        it.copy(isNowPlayingLandscape = !it.isNowPlayingLandscape)
+      } else {
+        it.copy(isNowPlayingLandscape = false)
+      }
+    }
   }
 
   fun selectPlayerTab(tab: PlayerSheetTab) {
@@ -1394,6 +1411,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     _uiState.update {
       it.copy(
         isFullScreenOpen = false,
+        isNowPlayingLandscape = false,
         isLibraryPaneHidden = false,
         activeTab = MainTab.SONGS,
         searchQuery = "",
@@ -1409,6 +1427,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     _uiState.update {
       it.copy(
         isFullScreenOpen = false,
+        isNowPlayingLandscape = false,
         isLibraryPaneHidden = false,
         activeTab = MainTab.ARTISTS,
         subFilter = SubFilter("artist", artistName)

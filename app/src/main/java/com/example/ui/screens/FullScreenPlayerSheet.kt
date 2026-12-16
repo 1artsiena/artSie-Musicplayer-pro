@@ -156,6 +156,7 @@ import com.example.model.PlayerSheetTab
 import com.example.model.RepeatMode
 import com.example.model.ThemeConfig
 import com.example.model.Track
+import com.example.model.VinylAppearance
 import com.example.player.PlaybackUiState
 import com.example.player.SpectrumFrame
 import com.example.ui.components.BackgroundVideoPlayer
@@ -254,6 +255,10 @@ fun FullScreenPlayerSheet(
   onOpenLyricsProvider: () -> Unit = {},
   onSwitchNowPlayingLayout: () -> Unit = {},
   onSelectNowPlayingLayout: (NowPlayingLayout) -> Unit = { onSwitchNowPlayingLayout() },
+  onApplyNowPlayingLayoutOptions: (NowPlayingLayout, VinylAppearance, Boolean) -> Unit = { layout, _, _ ->
+    onSelectNowPlayingLayout(layout)
+  },
+  onToggleNowPlayingOrientation: () -> Unit = {},
   lyricsOffsetMs: Long = 0L,
   onOpenAlbum: () -> Unit = {},
   onOpenArtist: () -> Unit = {},
@@ -387,12 +392,16 @@ fun FullScreenPlayerSheet(
   }
   val hasAnyBackdrop = bgImageModel != null || bgVideoFile != null
 
+  val isSheetVisibleForLyrics = isSplitPane || expandP > 0.04f
+  val isKaraokeScreenVisible = isSheetVisibleForLyrics && activeTab == PlayerSheetTab.LYRICS
+  val shouldTickNowPlayingInlineLyrics = isSheetVisibleForLyrics &&
+    activeTab == PlayerSheetTab.NOW_PLAYING &&
+    lyrics.isNotEmpty()
+
   val rawLyricsClockSecState = rememberSmoothPlaybackSecState(
     positionMsProvider = positionMsProvider,
-    isPlaying = playbackState.isPlaying && (
-      activeTab == PlayerSheetTab.LYRICS ||
-        (activeTab == PlayerSheetTab.NOW_PLAYING && lyrics.isNotEmpty())
-      ),
+    trackUpdates = isKaraokeScreenVisible || shouldTickNowPlayingInlineLyrics,
+    isPlaying = playbackState.isPlaying && (isKaraokeScreenVisible || shouldTickNowPlayingInlineLyrics),
     playbackSpeed = playbackState.playbackSpeed
   )
   val lyricsClockSecState = remember(rawLyricsClockSecState, lyricsOffsetMs) {
@@ -405,7 +414,7 @@ fun FullScreenPlayerSheet(
       onSeekTo(LyricsOffsetMath.computeLineSeekTargetMs(lineMs / 1000f, lyricsOffsetMs))
     }
   }
-  val isKineticSpotlightActive = activeTab == PlayerSheetTab.LYRICS &&
+  val isKineticSpotlightActive = isKaraokeScreenVisible &&
     settings.lyrics.style == LyricsAnimStyle.KINETIC_SPOTLIGHT &&
     lyrics.isNotEmpty()
   val kineticBeats = remember(isKineticSpotlightActive, lyrics) {
@@ -462,7 +471,7 @@ fun FullScreenPlayerSheet(
     }
   }
   val lyricsWallpaperAlpha by animateFloatAsState(
-    targetValue = if (activeTab == PlayerSheetTab.LYRICS) 1f else 0f,
+    targetValue = if (isKaraokeScreenVisible) 1f else 0f,
     animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
     label = "lyricsWallpaperAlpha"
   )
@@ -739,6 +748,7 @@ fun FullScreenPlayerSheet(
                       onOpenSleepTimer = onOpenSleepTimer,
                       onOpenSettings = onOpenSettings,
                       onOpenLayoutPicker = { showLayoutPickerModal = true },
+                      onToggleOrientation = onToggleNowPlayingOrientation,
                       onSelectTab = onSelectTab,
                       lyricsOffsetMs = lyricsOffsetMs,
                       onOpenAlbum = onOpenAlbum,
@@ -760,6 +770,9 @@ fun FullScreenPlayerSheet(
                       positionMsProvider = positionMsProvider,
                       deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,
                       bassEnergyProvider = { spectrumProvider().bassEnergy },
+                      lyrics = lyrics,
+                      lyricsClockSecState = lyricsClockSecState,
+                      lyricsMeta = lyricsMeta,
                       bitPerfectStatus = bitPerfectStatus,
                       isFavorite = isFavorite,
                       compact = isCompactHeight,
@@ -794,6 +807,7 @@ fun FullScreenPlayerSheet(
                       onOpenSleepTimer = onOpenSleepTimer,
                       onOpenSettings = onOpenSettings,
                       onOpenLayoutPicker = { showLayoutPickerModal = true },
+                      onToggleOrientation = onToggleNowPlayingOrientation,
                       onSelectTab = onSelectTab,
                       lyricsOffsetMs = lyricsOffsetMs,
                       onOpenAlbum = onOpenAlbum,
@@ -852,6 +866,7 @@ fun FullScreenPlayerSheet(
                       onOpenSettings = onOpenSettings,
                       onOpenAudioSettings = onOpenAudioSettings,
                       onSwitchLayout = { showLayoutPickerModal = true },
+                      onToggleOrientation = onToggleNowPlayingOrientation,
                       onSelectTab = onSelectTab,
                       lyricsOffsetMs = lyricsOffsetMs,
                       onOpenAlbum = onOpenAlbum,
@@ -929,6 +944,8 @@ fun FullScreenPlayerSheet(
                       .padding(vertical = 4.dp),
                     contentAlignment = Alignment.Center
                   ) {
+                    val isLyricsPageActive = isKaraokeScreenVisible &&
+                      (playerPagerState.currentPage == pageIdx || playerPagerState.targetPage == pageIdx)
                     KaraokeLyricsStage(
                       lyrics = lyrics,
                       curSecState = lyricsClockSecState,
@@ -938,10 +955,11 @@ fun FullScreenPlayerSheet(
                       showSourceToggle = true,
                       isLandscape = false,
                       isSplitPane = false,
+                      isStageActive = isLyricsPageActive,
                       settings = settings,
                       precomputedKineticBeats = kineticBeats,
                       onKineticBoundsPositioned = { centerInRoot, sizePx ->
-                        if (playerPagerState.currentPage == pageIdx) {
+                        if (isLyricsPageActive && playerPagerState.currentPage == pageIdx) {
                           val prevC = kineticSpotCenterInRoot
                           if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
                             kineticSpotCenterInRoot = centerInRoot
@@ -1160,6 +1178,7 @@ fun FullScreenPlayerSheet(
                       onOpenSettings = onOpenSettings,
                       onOpenAudioSettings = onOpenAudioSettings,
                       onSwitchLayout = { showLayoutPickerModal = true },
+                      onToggleOrientation = onToggleNowPlayingOrientation,
                       onSelectTab = onSelectTab,
                       lyricsOffsetMs = lyricsOffsetMs,
                       onOpenAlbum = onOpenAlbum,
@@ -1220,6 +1239,7 @@ fun FullScreenPlayerSheet(
                       onOpenSettings = onOpenSettings,
                       onOpenAudioSettings = onOpenAudioSettings,
                       onSwitchLayout = { showLayoutPickerModal = true },
+                      onToggleOrientation = onToggleNowPlayingOrientation,
                       onSelectTab = onSelectTab,
                       lyricsOffsetMs = lyricsOffsetMs,
                       onOpenAlbum = onOpenAlbum,
@@ -1295,6 +1315,8 @@ fun FullScreenPlayerSheet(
                         .fillMaxWidth(),
                       contentAlignment = Alignment.Center
                     ) {
+                      val isLyricsPageActive = isKaraokeScreenVisible &&
+                        (playerPagerState.currentPage == pageIdx || playerPagerState.targetPage == pageIdx)
                       KaraokeLyricsStage(
                         lyrics = lyrics,
                         curSecState = lyricsClockSecState,
@@ -1304,10 +1326,11 @@ fun FullScreenPlayerSheet(
                         showSourceToggle = false,
                         isLandscape = true,
                         isSplitPane = false,
+                        isStageActive = isLyricsPageActive,
                         settings = settings,
                         precomputedKineticBeats = kineticBeats,
                         onKineticBoundsPositioned = { centerInRoot, sizePx ->
-                          if (playerPagerState.currentPage == pageIdx) {
+                          if (isLyricsPageActive && playerPagerState.currentPage == pageIdx) {
                             val prevC = kineticSpotCenterInRoot
                             if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
                               kineticSpotCenterInRoot = centerInRoot
@@ -1553,6 +1576,8 @@ fun FullScreenPlayerSheet(
                   }
 
                   PlayerSheetTab.LYRICS -> {
+                    val isLyricsPageActive = isKaraokeScreenVisible &&
+                      (playerPagerState.currentPage == pageIdx || playerPagerState.targetPage == pageIdx)
                     KaraokeLyricsStage(
                       lyrics = lyrics,
                       curSecState = lyricsClockSecState,
@@ -1562,10 +1587,11 @@ fun FullScreenPlayerSheet(
                       showSourceToggle = !landscapeMode,
                       isLandscape = landscapeMode,
                       isSplitPane = isSplitPane,
+                      isStageActive = isLyricsPageActive,
                       settings = settings,
                       precomputedKineticBeats = kineticBeats,
                       onKineticBoundsPositioned = { centerInRoot, sizePx ->
-                        if (playerPagerState.currentPage == pageIdx) {
+                        if (isLyricsPageActive && playerPagerState.currentPage == pageIdx) {
                           val prevC = kineticSpotCenterInRoot
                           if (prevC == null || abs(centerInRoot.x - prevC.x) > 0.5f || abs(centerInRoot.y - prevC.y) > 0.5f) {
                             kineticSpotCenterInRoot = centerInRoot
@@ -1701,15 +1727,31 @@ fun FullScreenPlayerSheet(
     if (showLayoutPickerModal) {
       val pickerAudioSpec = rememberAudioSpecSummary(track = track, bitPerfectStatus = bitPerfectStatus)
       val pickerAudioOutput = rememberAudioOutputDeviceLabel(bitPerfectStatus = bitPerfectStatus)
+      val activeLyricLinePreview = remember(lyrics, lyricsClockSecState.value) {
+        if (lyrics.isEmpty()) {
+          ""
+        } else {
+          val idx = findActiveLyricIndex(lyrics, lyricsClockSecState.value)
+          if (idx in lyrics.indices) lyrics[idx].text.replace(Regex("\\s+"), " ").trim() else ""
+        }
+      }
       NowPlayingLayoutPickerModal(
         currentLayout = settings.nowPlayingLayout,
+        currentVinylAppearance = settings.vinylAppearance,
+        currentSpinCoverArt = settings.spinCoverArt,
+        coverAnim = settings.coverAnim,
+        coverAnimSpeed = settings.coverAnimSpeed,
         artworkPath = effectiveArtworkPath,
+        trackTitle = track?.title.orEmpty(),
+        trackArtist = track?.artist.orEmpty(),
+        trackAlbum = track?.album.orEmpty(),
+        activeLyricLine = activeLyricLinePreview,
         ambientPalette = ambientPalette,
         audioSpecLine = pickerAudioSpec,
         audioOutputLabel = pickerAudioOutput,
         onDismiss = { showLayoutPickerModal = false },
-        onApply = { chosen ->
-          onSelectNowPlayingLayout(chosen)
+        onApply = { chosenLayout, chosenAppearance, chosenSpinCoverArt ->
+          onApplyNowPlayingLayoutOptions(chosenLayout, chosenAppearance, chosenSpinCoverArt)
           showLayoutPickerModal = false
         }
       )
@@ -2861,6 +2903,7 @@ private fun DynamicAmbientBackdropLayer(
 @Composable
 private fun rememberSmoothPlaybackSecState(
   positionMsProvider: () -> Long,
+  trackUpdates: Boolean,
   isPlaying: Boolean,
   playbackSpeed: Float
 ): State<Float> {
@@ -2869,7 +2912,8 @@ private fun rememberSmoothPlaybackSecState(
   var anchorWallMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
   val smoothSecState = remember { mutableFloatStateOf(anchorPosMs / 1000f) }
 
-  LaunchedEffect(isPlaying) {
+  LaunchedEffect(trackUpdates, isPlaying) {
+    if (!trackUpdates) return@LaunchedEffect
     snapshotFlow { currentPosProvider() }.collect { posMs ->
       anchorPosMs = posMs
       anchorWallMs = System.currentTimeMillis()
@@ -3023,6 +3067,7 @@ private fun KaraokeLyricsStage(
   showSourceToggle: Boolean = true,
   isLandscape: Boolean = false,
   isSplitPane: Boolean = false,
+  isStageActive: Boolean = true,
   settings: AppSettings,
   precomputedKineticBeats: List<KineticBeat> = emptyList(),
   precomputedKineticFrame: KineticSpotlightFrame? = null,
@@ -3032,6 +3077,11 @@ private fun KaraokeLyricsStage(
   lyricsMeta: ActiveLyricsSourceMeta = ActiveLyricsSourceMeta(),
   onOpenLyricsProvider: () -> Unit = {}
 ) {
+  if (!isStageActive) {
+    Box(modifier = Modifier.fillMaxSize())
+    return
+  }
+
   val palette = LocalPlayerPalette.current
   val ls = settings.lyrics
   val clockState = curSecState ?: rememberUpdatedState(curSec)

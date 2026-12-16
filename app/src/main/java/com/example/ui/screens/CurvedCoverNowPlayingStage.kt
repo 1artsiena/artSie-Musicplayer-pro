@@ -4,9 +4,12 @@ import android.content.Context
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -15,6 +18,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -83,6 +89,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -98,6 +105,8 @@ import com.example.model.Track
 import com.example.player.PlaybackUiState
 import com.example.ui.components.CoverArtImage
 import com.example.ui.components.LocalSharedArtworkTransition
+import com.example.ui.components.buildNowPlayingWordSwipeAnnotatedText
+import com.example.ui.components.resolveNowPlayingWordSwipePalette
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.IntOffset
 import com.example.ui.theme.ArtworkAmbientPalette
@@ -301,6 +310,7 @@ internal fun CurvedCoverPortraitStage(
   onOpenSettings: () -> Unit,
   onOpenAudioSettings: () -> Unit,
   onSwitchLayout: () -> Unit,
+  onToggleOrientation: () -> Unit = {},
   onSelectTab: (PlayerSheetTab) -> Unit,
   lyricsOffsetMs: Long = 0L,
   onOpenAlbum: () -> Unit = {},
@@ -608,18 +618,22 @@ internal fun CurvedCoverPortraitStage(
             },
           verticalArrangement = Arrangement.SpaceBetween
         ) {
-          Text(
-            text = posterHeadlineAnnotated,
-            color = primaryTint,
-            lineHeight = if (compact) 28.sp else 34.sp,
+          EditorialWordSwipeHeadline(
+            lyrics = lyrics,
+            activeLyricIndex = activeLyricIndex,
+            lyricsClockSecState = lyricsClockSecState,
+            fallbackRawText = posterHeadlineRaw,
+            fallbackAnnotated = posterHeadlineAnnotated,
+            primarySizeSp = if (compact) 25f else 30f,
+            secondarySizeSp = if (compact) 17f else 20f,
+            lineHeightSp = if (compact) 28f else 34f,
             maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
+            primaryTint = primaryTint,
+            isStageVisible = isStageVisible,
+            onClick = { onSelectTab(PlayerSheetTab.LYRICS) },
             modifier = Modifier
               .fillMaxWidth()
-              .clip(RoundedCornerShape(10.dp))
-              .clickable { onSelectTab(PlayerSheetTab.LYRICS) }
               .padding(top = 6.dp, bottom = 4.dp)
-              .testTag("fs_now_playing_lyrics_ribbon")
           )
 
           Column(
@@ -676,6 +690,7 @@ internal fun CurvedCoverPortraitStage(
           showMoreMenu = showMoreMenu,
           onShowMoreMenuChange = onShowMoreMenuChange,
           onOpenLayoutPicker = onSwitchLayout,
+          onToggleOrientation = onToggleOrientation,
           onToggleFavorite = onToggleFavorite,
           onPrev = onPrev,
           onTogglePlayPause = onTogglePlayPause,
@@ -771,6 +786,7 @@ internal fun CurvedCoverLandscapeStage(
   onOpenSettings: () -> Unit,
   onOpenAudioSettings: () -> Unit,
   onSwitchLayout: () -> Unit,
+  onToggleOrientation: () -> Unit = {},
   onSelectTab: (PlayerSheetTab) -> Unit,
   lyricsOffsetMs: Long = 0L,
   onOpenAlbum: () -> Unit = {},
@@ -1108,18 +1124,22 @@ internal fun CurvedCoverLandscapeStage(
 
         Spacer(modifier = Modifier.height(if (compact) 8.dp else 12.dp))
 
-        Text(
-          text = posterHeadlineAnnotated,
-          color = primaryTint,
-          lineHeight = if (compact) 27.sp else 31.sp,
+        EditorialWordSwipeHeadline(
+          lyrics = lyrics,
+          activeLyricIndex = activeLyricIndex,
+          lyricsClockSecState = lyricsClockSecState,
+          fallbackRawText = posterHeadlineRaw,
+          fallbackAnnotated = posterHeadlineAnnotated,
+          primarySizeSp = if (compact) 25f else 28f,
+          secondarySizeSp = if (compact) 16.5f else 19f,
+          lineHeightSp = if (compact) 27f else 31f,
           maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
+          primaryTint = primaryTint,
+          isStageVisible = isStageVisible,
+          onClick = { onSelectTab(PlayerSheetTab.LYRICS) },
           modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable { onSelectTab(PlayerSheetTab.LYRICS) }
             .padding(vertical = 2.dp)
-            .testTag("fs_now_playing_lyrics_ribbon")
         )
       }
 
@@ -1148,6 +1168,7 @@ internal fun CurvedCoverLandscapeStage(
           onNext = onNext,
           onToggleFavorite = onToggleFavorite,
           onSwitchLayout = onSwitchLayout,
+          onToggleOrientation = onToggleOrientation,
           onEditTrack = onEditTrack,
           onSearchCoverArt = onSearchCoverArt,
           onEditLyrics = onEditLyrics,
@@ -1387,4 +1408,146 @@ private fun formatSimpleDuration(ms: Long): String {
   val min = totalSec / 60L
   val sec = totalSec % 60L
   return "%d:%02d".format(min, sec)
+}
+
+@Composable
+private fun EditorialWordSwipeHeadline(
+  lyrics: List<LyricLine>,
+  activeLyricIndex: Int,
+  lyricsClockSecState: State<Float>,
+  fallbackRawText: String,
+  fallbackAnnotated: AnnotatedString,
+  primarySizeSp: Float,
+  secondarySizeSp: Float,
+  lineHeightSp: Float,
+  maxLines: Int,
+  primaryTint: Color,
+  isStageVisible: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val hasLyrics = lyrics.isNotEmpty()
+  val (swipeActiveColor, swipeBrightEdgeColor, swipeUnsungColor) = remember(primaryTint) {
+    resolveNowPlayingWordSwipePalette(primaryTint)
+  }
+  val swipeGlowColor = remember(swipeBrightEdgeColor, primaryTint) {
+    val lum = 0.299f * primaryTint.red + 0.587f * primaryTint.green + 0.114f * primaryTint.blue
+    if (lum >= 0.45f) swipeBrightEdgeColor.copy(alpha = 0.62f) else primaryTint.copy(alpha = 0.28f)
+  }
+
+  Box(
+    modifier = modifier
+      .clip(RoundedCornerShape(10.dp))
+      .clickable(onClick = onClick)
+      .testTag("fs_now_playing_lyrics_ribbon")
+  ) {
+    if (!hasLyrics) {
+      Text(
+        text = fallbackAnnotated,
+        color = primaryTint,
+        lineHeight = lineHeightSp.sp,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth()
+      )
+    } else if (!isStageVisible) {
+      val line = lyrics.getOrNull(activeLyricIndex)
+      val curSec = lyricsClockSecState.value
+      val text = remember(
+        line,
+        curSec,
+        fallbackAnnotated,
+        primarySizeSp,
+        secondarySizeSp,
+        swipeActiveColor,
+        swipeBrightEdgeColor,
+        swipeUnsungColor,
+        swipeGlowColor
+      ) {
+        if (line != null && line.text.isNotBlank()) {
+          buildNowPlayingWordSwipeAnnotatedText(
+            line = line,
+            curSec = curSec,
+            activeColor = swipeActiveColor,
+            brightEdgeColor = swipeBrightEdgeColor,
+            unsungColor = swipeUnsungColor,
+            glowColor = swipeGlowColor,
+            firstWordFontSizeSp = primarySizeSp,
+            remainderFontSizeSp = secondarySizeSp,
+            firstWordFontWeight = FontWeight.ExtraBold,
+            remainderFontWeight = FontWeight.SemiBold
+          )
+        } else {
+          fallbackAnnotated
+        }
+      }
+      Text(
+        text = text,
+        color = primaryTint,
+        lineHeight = lineHeightSp.sp,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth()
+      )
+    } else {
+      AnimatedContent(
+        targetState = activeLyricIndex to fallbackRawText,
+        transitionSpec = {
+          val forward = targetState.first >= initialState.first
+          val enter = slideInHorizontally(
+            animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)
+          ) { fullWidth ->
+            if (forward) (fullWidth * 0.30f).roundToInt() else -(fullWidth * 0.30f).roundToInt()
+          } + fadeIn(animationSpec = tween(durationMillis = 210))
+          val exit = slideOutHorizontally(
+            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
+          ) { fullWidth ->
+            if (forward) -(fullWidth * 0.30f).roundToInt() else (fullWidth * 0.30f).roundToInt()
+          } + fadeOut(animationSpec = tween(durationMillis = 160))
+          (enter togetherWith exit).using(SizeTransform(clip = false))
+        },
+        label = "posterEditorialWordSwipe",
+        modifier = Modifier.fillMaxWidth()
+      ) { (targetIdx, _) ->
+        val targetLine = lyrics.getOrNull(targetIdx)
+        val curSec = lyricsClockSecState.value
+        val annotated = remember(
+          targetLine,
+          curSec,
+          fallbackAnnotated,
+          primarySizeSp,
+          secondarySizeSp,
+          swipeActiveColor,
+          swipeBrightEdgeColor,
+          swipeUnsungColor,
+          swipeGlowColor
+        ) {
+          if (targetLine != null && targetLine.text.isNotBlank()) {
+            buildNowPlayingWordSwipeAnnotatedText(
+              line = targetLine,
+              curSec = curSec,
+              activeColor = swipeActiveColor,
+              brightEdgeColor = swipeBrightEdgeColor,
+              unsungColor = swipeUnsungColor,
+              glowColor = swipeGlowColor,
+              firstWordFontSizeSp = primarySizeSp,
+              remainderFontSizeSp = secondarySizeSp,
+              firstWordFontWeight = FontWeight.ExtraBold,
+              remainderFontWeight = FontWeight.SemiBold
+            )
+          } else {
+            fallbackAnnotated
+          }
+        }
+        Text(
+          text = annotated,
+          color = primaryTint,
+          lineHeight = lineHeightSp.sp,
+          maxLines = maxLines,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.fillMaxWidth()
+        )
+      }
+    }
+  }
 }

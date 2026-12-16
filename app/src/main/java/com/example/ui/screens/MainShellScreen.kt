@@ -291,7 +291,8 @@ fun MainShellScreen(
     val containerMaxHeight = maxHeight
     val isTv = remember(context) { isTvDevice(context) }
     val isLandscape = maxWidth > maxHeight
-    val showBackdrop = (bgImageModel != null || bgVideoFile != null) && (!isLandscape || themeConfig.showBgInLandscape)
+    val isMainScreenLandscape = isLandscape && isTv
+    val showBackdrop = (bgImageModel != null || bgVideoFile != null) && (!isMainScreenLandscape || themeConfig.showBgInLandscape)
 
     val sharedArtworkTransition = rememberSharedArtworkTransitionState()
     LaunchedEffect(appSettings.nowPlayingLayout, isLandscape) {
@@ -431,7 +432,7 @@ fun MainShellScreen(
       val navPadding = WindowInsets.navigationBars.asPaddingValues()
       val navStartDp = navPadding.calculateStartPadding(layoutDirection)
       val navBottomDp = navPadding.calculateBottomPadding()
-      val landscapeLeftReduction = if (isLandscape && !isTv) 25.dp else 0.dp
+      val landscapeLeftReduction = if (isMainScreenLandscape && !isTv) 25.dp else 0.dp
       val tvHPadding = if (isTv) 24.dp else 0.dp
       val tvVPadding = if (isTv) 16.dp else 0.dp
 
@@ -523,7 +524,7 @@ fun MainShellScreen(
                 top = (statusTopDp - 15.dp).coerceAtLeast(2.dp),
                 bottom = 10.dp
               ),
-            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 7.dp else 10.dp)
+            verticalArrangement = Arrangement.spacedBy(if (isMainScreenLandscape) 7.dp else 10.dp)
           ) {
             AppHeaderSection(
               isImporting = uiState.isImporting,
@@ -531,7 +532,7 @@ fun MainShellScreen(
               importTotal = uiState.importTotal,
               importLabel = uiState.importLabel,
               voiceState = voiceState,
-              isLandscape = isLandscape,
+              isLandscape = isMainScreenLandscape,
               onMicTap = onMicTap,
               onOpenDonation = { viewModel.setShowDonationModal(true) },
               onOpenPolicy = { viewModel.setShowPolicyModal(true) }
@@ -548,7 +549,7 @@ fun MainShellScreen(
               LibraryPagerContent(
                 pagerState = pagerState,
                 cornerRadiusDp = appSettings.cornerRadiusDp,
-                isLandscape = isLandscape,
+                isLandscape = isMainScreenLandscape,
                 isSplitPane = false,
                 viewModel = viewModel,
                 onPickAudioFiles = onPickAudioFiles,
@@ -579,7 +580,7 @@ fun MainShellScreen(
 
           MainBottomTabBar(
             activeTab = uiState.activeTab,
-            isLandscape = isLandscape,
+            isLandscape = isMainScreenLandscape,
             applyNavigationBarsPadding = true,
             onSelectTab = { viewModel.selectTab(it) }
           )
@@ -1543,6 +1544,16 @@ private fun FullScreenPlayerSheetSection(
     onSelectNowPlayingLayout = { chosen ->
       viewModel.updateSettings { current -> current.copy(nowPlayingLayout = chosen) }
     },
+    onApplyNowPlayingLayoutOptions = { chosenLayout, chosenAppearance, chosenSpinCoverArt ->
+      viewModel.updateSettings { current ->
+        current.copy(
+          nowPlayingLayout = chosenLayout,
+          vinylAppearance = chosenAppearance,
+          spinCoverArt = chosenSpinCoverArt
+        )
+      }
+    },
+    onToggleNowPlayingOrientation = { viewModel.toggleNowPlayingOrientation() },
     lyricsOffsetMs = lyricsOffsetMs,
     onOpenAlbum = { track?.let { viewModel.openAlbumForTrack(it) } },
     onOpenArtist = { track?.let { viewModel.openArtistForTrack(it) } },

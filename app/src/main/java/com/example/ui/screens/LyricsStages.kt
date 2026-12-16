@@ -690,10 +690,17 @@ fun ClassicLineLyricsStage(
   val listState = rememberLazyListState()
   val clampedActive = activeIndex.coerceIn(0, lyrics.lastIndex)
 
+  var didInitialSnap by remember(lyrics) { mutableStateOf(false) }
+
   LaunchedEffect(clampedActive, lyrics.size) {
     if (lyrics.isNotEmpty() && clampedActive in lyrics.indices) {
       val targetScroll = (clampedActive - 1).coerceAtLeast(0)
-      listState.animateScrollToItem(index = targetScroll)
+      if (!didInitialSnap) {
+        listState.scrollToItem(index = targetScroll)
+        didInitialSnap = true
+      } else {
+        listState.animateScrollToItem(index = targetScroll)
+      }
     }
   }
 

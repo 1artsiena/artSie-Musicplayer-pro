@@ -84,6 +84,7 @@ import com.example.model.AppSettings
 import com.example.model.CoverAnimStyle
 import com.example.model.NowPlayingLayout
 import com.example.model.Track
+import com.example.model.VinylAppearance
 import com.example.ui.theme.ArtworkAmbientPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -408,6 +409,20 @@ fun VinylTurntableStage(
     animationSpec = tween(durationMillis = 150),
     label = "vinylTonearmScrubGlow"
   )
+  val curSwipeFraction = abs(progressAnim.value).coerceIn(0f, 1f)
+  val swipeFloatTarget = when {
+    isDragging -> (0.55f + 0.45f * curSwipeFraction).coerceIn(0f, 1f)
+    isTransitionActive -> 1f
+    else -> 0f
+  }
+  val swipeFloatLift by animateFloatAsState(
+    targetValue = swipeFloatTarget,
+    animationSpec = spring(
+      dampingRatio = 0.76f,
+      stiffness = if (swipeFloatTarget > 0.1f) 360f else 220f
+    ),
+    label = "vinylSwipeFloatLift"
+  )
 
   // Track playback progress so the tonearm sweeps from the outer vinyl edge (0f) to the artwork label rim (1f)
   val rawPosMs = positionMsProvider()
@@ -474,7 +489,9 @@ fun VinylTurntableStage(
         isCompactHeight || availableMin < 240.dp -> (availableMin * 0.64f).coerceIn(112.dp, 228.dp)
         else -> (availableMin * 0.73f).coerceIn(170.dp, 296.dp)
       }
-      discDp = (baseDiscDp * sizeScale).coerceIn(96.dp, (availableMin * 0.90f).coerceAtLeast(96.dp))
+      val maxShadowSafeDiscDp = ((maxHeight - 62.dp) / 1.21f).coerceAtLeast(96.dp)
+      val maxAllowedDiscDp = minOf((availableMin * 0.90f).coerceAtLeast(96.dp), maxShadowSafeDiscDp)
+      discDp = (baseDiscDp * sizeScale).coerceIn(96.dp.coerceAtMost(maxAllowedDiscDp), maxAllowedDiscDp)
       labelDp = (discDp * 0.44f).coerceAtLeast(44.dp)
       discCenterX = maxWidth / 2f
       discCenterY = maxHeight / 2f
@@ -581,12 +598,26 @@ fun VinylTurntableStage(
     val latestScrubArcSpec by rememberUpdatedState(scrubArcSpec)
     val latestCanScrub by rememberUpdatedState(track != null && durationMs > 0L && !isTransitionActive)
 
-    // Directional exit/enter spans guarantee both edges clear the viewport completely
-    val leftSpanPx = max(discCenterXPx + discRadiusPx + with(localDensity) { 32.dp.toPx() }, stageWidthPx * 0.96f)
-    val rightSpanPx = if (fullBleedLandscape) {
-      max(stageWidthPx * 0.52f, discRadiusPx * 1.15f)
-    } else {
-      max((stageWidthPx - discCenterXPx) + discRadiusPx + with(localDensity) { 32.dp.toPx() }, stageWidthPx * 0.96f)
+    // Directional exit/enter spans guarantee both edges clear the viewport AND active/incoming vinyls never overlap
+    val swipeEdgePadPx = with(localDensity) { 32.dp.toPx() }
+    val swipeGapPx = with(localDensity) { 28.dp.toPx() }
+    val (leftSpanPx, rightSpanPx) = computeVinylSwipeSpansPx(
+      stageWidthPx = stageWidthPx,
+      discCenterXPx = discCenterXPx,
+      discRadiusPx = discRadiusPx,
+      edgePadPx = swipeEdgePadPx,
+      gapPx = swipeGapPx,
+      fullBleedLandscape = fullBleedLandscape
+    )
+    val capsuleW = with(localDensity) {
+      when {
+        fullBleedPortrait -> (stageWidthPx * 0.148f).coerceIn(44.dp.toPx(), 66.dp.toPx())
+        fullBleedLandscape -> (stageHeightPx * 0.150f).coerceIn(40.dp.toPx(), 60.dp.toPx())
+        else -> (discRadiusPx * 0.30f).coerceIn(34.dp.toPx(), 58.dp.toPx())
+      }
+    }
+    val wandWidth = with(localDensity) {
+      if (isFullBleedStage) 5.5.dp.toPx() else (discRadiusPx * 0.032f).coerceIn(3.5.dp.toPx(), 5.2.dp.toPx())
     }
     val dragReferencePx = max(
       if (fullBleedLandscape) stageWidthPx * 0.42f else stageWidthPx * 0.72f,
@@ -803,145 +834,7 @@ fun VinylTurntableStage(
         .then(swipeGestureModifier),
       contentAlignment = if (isFullBleedStage) Alignment.TopStart else Alignment.Center
     ) {
-      Box(
-        modifier = discBoxModifier,
-        contentAlignment = Alignment.Center
-      ) {
-        // Stationary unscaled guide box so shared-element target bounds match the full-size vinyl label cleanly
-        Box(
-          modifier = Modifier
-            .size(labelDp)
-            .onGloballyPositioned { coords ->
-              if (reportSharedLabelBounds && coords.isAttached) {
-                sharedTransition?.updateVinylCenterLabelBounds(
-                  coords = coords,
-                  layout = NowPlayingLayout.VINYL_TURNTABLE,
-                  isLandscape = fullBleedLandscape
-                )
-              }
-            }
-        )
-
-        // Soft ambient bass-reactive halo behind the vinyl platter
-        if (platterRevealProgress > 0.05f) {
-          var cachedRadius by remember { mutableFloatStateOf(-1f) }
-          var cachedHaloBrush by remember(c1, c2) { mutableStateOf<Brush?>(null) }
-
-          Canvas(
-            modifier = Modifier
-              .fillMaxSize()
-              .graphicsLayer {
-                val bass = if (isPlaying && bounceStrength > 0.01f) smoothedBass else 0.08f
-                val bounce = 1f + (bass.toDouble().pow(1.25).toFloat() * 0.16f * bounceStrength).coerceIn(0f, 0.28f)
-                val haloScale = bounce * (1.14f + bass * 0.14f) * platterScale
-                scaleX = haloScale
-                scaleY = haloScale
-                alpha = platterRevealProgress
-              }
-          ) {
-            val bass = if (isPlaying && bounceStrength > 0.01f) smoothedBass else 0.08f
-            val glowAlpha = if (isPlaying && bounceStrength > 0.01f) {
-              ((0.28f + bass * 0.42f) * bounceStrength.coerceIn(0.35f, 1.35f)).coerceIn(0f, 0.85f)
-            } else {
-              0.22f
-            }
-            val radius = size.minDimension / 2f
-            val brush = if (cachedHaloBrush != null && abs(cachedRadius - radius) < 0.5f) {
-              cachedHaloBrush!!
-            } else {
-              Brush.radialGradient(
-                colorStops = arrayOf(
-                  0.56f to c1.copy(alpha = 0.68f),
-                  0.80f to c2.copy(alpha = 0.36f),
-                  1.0f to Color.Transparent
-                ),
-                center = center,
-                radius = radius
-              ).also {
-                cachedRadius = radius
-                cachedHaloBrush = it
-              }
-            }
-            drawCircle(
-              brush = brush,
-              radius = radius,
-              center = center,
-              alpha = glowAlpha
-            )
-          }
-        }
-
-        val curProgress = progressAnim.value
-        val previewTrack = when {
-          lockedIncomingSlot in 0..1 -> slotTracks[lockedIncomingSlot]
-          curProgress < -0.002f -> nextTrack?.takeIf { it.id != slotTracks[activeSlot]?.id }
-          curProgress > 0.002f -> prevTrack?.takeIf { it.id != slotTracks[activeSlot]?.id }
-          else -> null
-        }
-
-        // Render incoming slot first (or both ordered smoothly) so active & incoming glide seamlessly
-        for (slotIdx in 0..1) {
-          val isActive = slotIdx == activeSlot
-          val slotTrack = if (isActive) slotTracks[activeSlot] else previewTrack
-          val normalizedU = when {
-            isActive -> curProgress
-            curProgress < -0.002f -> 1f + curProgress
-            curProgress > 0.002f -> curProgress - 1f
-            else -> 2f
-          }
-
-          if ((slotTrack != null || isActive) && abs(normalizedU) <= 1.05f) {
-            val isSliding = abs(normalizedU) > 0.002f
-            val tx = if (normalizedU < 0f) normalizedU * leftSpanPx else normalizedU * rightSpanPx
-            val ty = (normalizedU * normalizedU) * arcDropPx
-            val rollDeg = normalizedU * 16f
-            val depthScale = 1f - abs(normalizedU) * 0.08f
-            val slotAlpha = if (fullBleedLandscape && normalizedU > 0.08f) {
-              (1f - abs(normalizedU).pow(1.35f) * 0.82f).coerceIn(0f, 1f)
-            } else {
-              (1f - abs(normalizedU).pow(2.2f) * 0.22f).coerceIn(0f, 1f)
-            }
-
-            val blurMod = if (isSliding && motionBlurDp > 0.25f) {
-              Modifier.blur(motionBlurDp.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-            } else {
-              Modifier
-            }
-
-            Box(
-              modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                  translationX = tx
-                  translationY = ty
-                  rotationZ = rollDeg
-                  scaleX = platterScale * depthScale
-                  scaleY = platterScale * depthScale
-                  alpha = platterRevealProgress * slotAlpha
-                }
-                .then(blurMod),
-              contentAlignment = Alignment.Center
-            ) {
-              VinylRecordPlatter(
-                displayTrack = slotTrack,
-                labelDp = labelDp,
-                isFullBleedVinyl = isFullBleedStage,
-                isPrimaryActive = isActive,
-                isPlaying = isPlaying,
-                phaseProvider = { phase },
-                smoothedBass = smoothedBass,
-                bounceStrength = bounceStrength,
-                settings = settings,
-                canLoadArtwork = canLoadArtwork,
-                artworkCacheOnly = artworkCacheOnly,
-                centerLabelAlpha = if (isActive) centerLabelAlpha else 1f
-              )
-            }
-          }
-        }
-      }
-
-      // Rechord-inspired brushed silver S-curved tonearm extending up into the status bar
+      // Bottom Layer: Stationary tonearm holder base, gimbal ring, cue lever & rest cradle (underneath sliding vinyl)
       Canvas(
         modifier = Modifier
           .fillMaxSize()
@@ -951,27 +844,6 @@ fun VinylTurntableStage(
           }
       ) {
         val pivot = tonearmPivot
-        val u = Offset(rawDx / armLen, rawDy / armLen)
-        val n = Offset(-u.y, u.x)
-
-        // Subtle live target groove ring on the black vinyl while scrubbing the tonearm
-        if (scrubGlow > 0.02f) {
-          val scrubTargetR = outerStartR + (innerEndR - outerStartR) * scrubProgress
-          drawCircle(
-            color = c1.copy(alpha = 0.28f * scrubGlow),
-            radius = scrubTargetR,
-            center = discCenter,
-            style = Stroke(width = 2.0.dp.toPx())
-          )
-        }
-
-        val capsuleW = when {
-          fullBleedPortrait -> (size.width * 0.148f).coerceIn(44.dp.toPx(), 66.dp.toPx())
-          fullBleedLandscape -> (size.height * 0.150f).coerceIn(40.dp.toPx(), 60.dp.toPx())
-          else -> (discRadiusPx * 0.30f).coerceIn(34.dp.toPx(), 58.dp.toPx())
-        }
-
-        // Stationary dark vertical capsule base + cue-rest lever
         val capsuleCenterX = pivot.x - capsuleW * 0.06f
         val capsuleTopY = pivot.y - capsuleW * 0.62f
         val capsuleHeight = capsuleW * 1.82f
@@ -1040,8 +912,6 @@ fun VinylTurntableStage(
           radius = 2.6.dp.toPx(),
           center = cueEnd
         )
-
-        val wandWidth = if (isFullBleedStage) 5.5.dp.toPx() else (discRadiusPx * 0.032f).coerceIn(3.5.dp.toPx(), 5.2.dp.toPx())
 
         // Stationary physical turntable tonearm placeholder (pedestal post + U-shaped cradle) at parked angle
         val parkedLiftShift = Offset(-2.6.dp.toPx() * PARKED_TONEARM_LIFT, -6.0.dp.toPx() * PARKED_TONEARM_LIFT)
@@ -1119,6 +989,175 @@ fun VinylTurntableStage(
           color = if (isArmSeatedInRest) Color(0xFF94A3B8).copy(alpha = 0.78f) else Color(0xFF64748B).copy(alpha = 0.56f),
           style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
+      }
+
+      // Middle Layer: Vinyl platters + center album art (above tonearm holder, underneath rotating tonearm)
+      Box(
+        modifier = discBoxModifier,
+        contentAlignment = Alignment.Center
+      ) {
+        // Stationary unscaled guide box so shared-element target bounds match the full-size vinyl label cleanly
+        Box(
+          modifier = Modifier
+            .size(labelDp)
+            .onGloballyPositioned { coords ->
+              if (reportSharedLabelBounds && coords.isAttached) {
+                sharedTransition?.updateVinylCenterLabelBounds(
+                  coords = coords,
+                  layout = NowPlayingLayout.VINYL_TURNTABLE,
+                  isLandscape = fullBleedLandscape
+                )
+              }
+            }
+        )
+
+        // Soft ambient bass-reactive halo behind the vinyl platter
+        if (platterRevealProgress > 0.05f) {
+          var cachedRadius by remember { mutableFloatStateOf(-1f) }
+          var cachedHaloBrush by remember(c1, c2) { mutableStateOf<Brush?>(null) }
+
+          Canvas(
+            modifier = Modifier
+              .fillMaxSize()
+              .graphicsLayer {
+                val bass = if (isPlaying && bounceStrength > 0.01f) smoothedBass else 0.08f
+                val bounce = 1f + (bass.toDouble().pow(1.25).toFloat() * 0.16f * bounceStrength).coerceIn(0f, 0.28f)
+                val haloScale = bounce * (1.14f + bass * 0.14f) * platterScale
+                scaleX = haloScale
+                scaleY = haloScale
+              }
+          ) {
+            val bass = if (isPlaying && bounceStrength > 0.01f) smoothedBass else 0.08f
+            val glowAlpha = if (isPlaying && bounceStrength > 0.01f) {
+              ((0.28f + bass * 0.42f) * bounceStrength.coerceIn(0.35f, 1.35f)).coerceIn(0f, 0.85f)
+            } else {
+              0.22f
+            }
+            val radius = size.minDimension / 2f
+            val brush = if (cachedHaloBrush != null && abs(cachedRadius - radius) < 0.5f) {
+              cachedHaloBrush!!
+            } else {
+              Brush.radialGradient(
+                colorStops = arrayOf(
+                  0.56f to c1.copy(alpha = 0.68f),
+                  0.80f to c2.copy(alpha = 0.36f),
+                  1.0f to Color.Transparent
+                ),
+                center = center,
+                radius = radius
+              ).also {
+                cachedRadius = radius
+                cachedHaloBrush = it
+              }
+            }
+            drawCircle(
+              brush = brush,
+              radius = radius,
+              center = center,
+              alpha = (glowAlpha * platterRevealProgress).coerceIn(0f, 1f)
+            )
+          }
+        }
+
+        val curProgress = progressAnim.value
+        val previewTrack = when {
+          lockedIncomingSlot in 0..1 -> slotTracks[lockedIncomingSlot]
+          curProgress < -0.002f -> nextTrack?.takeIf { it.id != slotTracks[activeSlot]?.id }
+          curProgress > 0.002f -> prevTrack?.takeIf { it.id != slotTracks[activeSlot]?.id }
+          else -> null
+        }
+
+        // Render active and incoming vinyl platters with non-overlapping separation and subtle floating elevation
+        for (slotIdx in 0..1) {
+          val isActive = slotIdx == activeSlot
+          val slotTrack = if (isActive) slotTracks[activeSlot] else previewTrack
+          val normalizedU = when {
+            isActive -> curProgress
+            curProgress < -0.002f -> 1f + curProgress
+            curProgress > 0.002f -> curProgress - 1f
+            else -> 2f
+          }
+
+          if ((slotTrack != null || isActive) && abs(normalizedU) <= 1.05f) {
+            val isSliding = abs(normalizedU) > 0.002f
+            val slotLift = swipeFloatLift * (1f - abs(normalizedU) * 0.12f).coerceIn(0.75f, 1f)
+            val tx = if (normalizedU < 0f) normalizedU * leftSpanPx else normalizedU * rightSpanPx
+            val liftUpPx = with(localDensity) { 11.dp.toPx() } * swipeFloatLift
+            val slightArcY = (normalizedU * normalizedU) * (arcDropPx * 0.18f)
+            val ty = -liftUpPx + slightArcY
+            val rollDeg = normalizedU * 10f
+            val floatScale = 1f + 0.032f * slotLift - abs(normalizedU) * 0.012f
+            val slotAlpha = if (fullBleedLandscape && normalizedU > 0.08f) {
+              (1f - ((normalizedU - 0.08f) / 0.42f).coerceIn(0f, 1f).pow(1.3f)).coerceIn(0f, 1f)
+            } else {
+              (1f - abs(normalizedU).pow(2.4f) * 0.16f).coerceIn(0f, 1f)
+            }
+
+            val activeMotionBlurDp = if (isSliding) motionBlurDp else 0f
+            val totalSlotAlpha = (platterRevealProgress * slotAlpha).coerceIn(0f, 1f)
+            val shadowPadDp = computeVinylShadowPadDpFloat(discDp.value).dp
+            val shadowStageDp = discDp + shadowPadDp * 2f
+
+            // Expand wrapper to full shadowStageDp with NO alpha graphicsLayer so RenderNode never crops overhanging drop shadows
+            Box(
+              modifier = Modifier
+                .wrapContentSize(align = Alignment.Center, unbounded = true)
+                .requiredSize(shadowStageDp)
+                .graphicsLayer {
+                  translationX = tx
+                  translationY = ty
+                  rotationZ = rollDeg
+                  scaleX = platterScale * floatScale
+                  scaleY = platterScale * floatScale
+                },
+              contentAlignment = Alignment.Center
+            ) {
+              VinylRecordPlatter(
+                discDp = discDp,
+                displayTrack = slotTrack,
+                labelDp = labelDp,
+                isFullBleedVinyl = isFullBleedStage,
+                isPrimaryActive = isActive,
+                isPlaying = isPlaying,
+                phaseProvider = { phase },
+                smoothedBass = smoothedBass,
+                bounceStrength = bounceStrength,
+                settings = settings,
+                canLoadArtwork = canLoadArtwork,
+                artworkCacheOnly = artworkCacheOnly,
+                centerLabelAlpha = if (isActive) centerLabelAlpha else 1f,
+                platterAlpha = totalSlotAlpha,
+                liftFraction = slotLift,
+                motionBlurDp = activeMotionBlurDp
+              )
+            }
+          }
+        }
+      }
+
+      // Top Layer: Scrub target ring, scrub arc, and rotating & lifting tonearm assembly
+      Canvas(
+        modifier = Modifier
+          .fillMaxSize()
+          .graphicsLayer {
+            alpha = platterRevealProgress
+            translationX = (1f - platterRevealProgress) * 18.dp.toPx()
+          }
+      ) {
+        val pivot = tonearmPivot
+        val u = Offset(rawDx / armLen, rawDy / armLen)
+        val n = Offset(-u.y, u.x)
+
+        // Subtle live target groove ring on the black vinyl while scrubbing the tonearm
+        if (scrubGlow > 0.02f) {
+          val scrubTargetR = outerStartR + (innerEndR - outerStartR) * scrubProgress
+          drawCircle(
+            color = c1.copy(alpha = 0.28f * scrubGlow),
+            radius = scrubTargetR,
+            center = discCenter,
+            style = Stroke(width = 2.0.dp.toPx())
+          )
+        }
 
         // Tiny curved scrub bar along the tonearm needle path — visible ONLY while actively dragging
         if (track != null && durationMs > 0L && scrubGlow > 0.01f && abs(scrubArcSpec.sweepAngleDeg) > 0.5f) {
@@ -1565,6 +1604,7 @@ fun VinylTurntableStage(
 
 @Composable
 private fun VinylRecordPlatter(
+  discDp: Dp,
   displayTrack: Track?,
   labelDp: Dp,
   isFullBleedVinyl: Boolean,
@@ -1576,233 +1616,275 @@ private fun VinylRecordPlatter(
   settings: AppSettings,
   canLoadArtwork: Boolean,
   artworkCacheOnly: Boolean,
-  centerLabelAlpha: Float
+  centerLabelAlpha: Float,
+  platterAlpha: Float = 1f,
+  liftFraction: Float = 0f,
+  motionBlurDp: Float = 0f
 ) {
   Box(
     modifier = Modifier.fillMaxSize(),
     contentAlignment = Alignment.Center
   ) {
-    // Stationary drop shadow beneath the black vinyl platter
+    // Deep two-layer physical drop shadow spanning full shadowStageDp with drawCircle alpha (no offscreen saveLayer bounds)
     Canvas(modifier = Modifier.fillMaxSize()) {
-      val radius = size.minDimension / 2f
+      val radius = (discDp / 2f).toPx()
+      val lift = liftFraction.coerceIn(0f, 1.2f)
+      val shadowAlpha = platterAlpha.coerceIn(0f, 1f)
+      if (shadowAlpha <= 0.002f) return@Canvas
+
+      val ambientOffset = Offset(
+        (4.5f + 5.5f * lift).dp.toPx(),
+        (13.0f + 13.0f * lift).dp.toPx()
+      )
+      val ambientCenter = center + ambientOffset
+      val ambientRadius = radius * (1.13f + 0.06f * lift)
       drawCircle(
         brush = Brush.radialGradient(
           colorStops = arrayOf(
-            0.84f to Color.Black.copy(alpha = 0.56f),
-            0.95f to Color.Black.copy(alpha = 0.24f),
+            0.54f to Color.Black.copy(alpha = 0.76f),
+            0.78f to Color.Black.copy(alpha = 0.46f),
+            0.92f to Color.Black.copy(alpha = 0.18f),
             1.0f to Color.Transparent
           ),
-          center = Offset(center.x + 2.dp.toPx(), center.y + 10.dp.toPx()),
-          radius = radius * 1.06f
+          center = ambientCenter,
+          radius = ambientRadius
         ),
-        radius = radius * 1.06f,
-        center = Offset(center.x + 2.dp.toPx(), center.y + 10.dp.toPx())
+        radius = ambientRadius,
+        center = ambientCenter,
+        alpha = shadowAlpha
       )
-    }
 
-    // Black vinyl platter ONLY receives spin / swing / float / tilt (NO bounce scaling!)
-    Canvas(
-      modifier = Modifier
-        .fillMaxSize()
-        .graphicsLayer {
-          if (isPlaying) {
-            val phase = phaseProvider()
-            when (settings.coverAnim) {
-              CoverAnimStyle.SPIN -> rotationZ = phase * 360f
-              CoverAnimStyle.SWING -> rotationZ = sin(phase * 2f * PI.toFloat() * 2f) * 6f
-              CoverAnimStyle.FLOAT -> translationY = sin(phase * 2f * PI.toFloat() * 2f) * 10f
-              CoverAnimStyle.TILT_3D -> {
-                rotationY = sin(phase * 2f * PI.toFloat() * 2f) * 10f
-                rotationX = sin(phase * 2f * PI.toFloat() * 2f + 1.2f) * 6f
-                cameraDistance = 14f * density
-              }
-              CoverAnimStyle.PULSE, CoverAnimStyle.NONE -> Unit
-            }
-          }
-        }
-    ) {
-      val radius = size.minDimension / 2f
-      val grooveInnerR = radius * if (isFullBleedVinyl) 0.515f else 0.462f
-      val grooveOuterR = radius * 0.968f
-
-      // Deep obsidian-black vinyl base
+      val rimOffset = Offset(
+        (1.5f + 2.5f * lift).dp.toPx(),
+        (4.5f + 5.5f * lift).dp.toPx()
+      )
+      val rimCenter = center + rimOffset
+      val rimRadius = radius * (1.038f + 0.02f * lift)
       drawCircle(
         brush = Brush.radialGradient(
           colorStops = arrayOf(
-            0.0f to Color(0xFF191B21),
-            0.46f to Color(0xFF0B0C10),
-            0.84f to Color(0xFF13151B),
-            0.975f to Color(0xFF07080B),
-            1.0f to Color(0xFF282C36)
+            0.82f to Color.Black.copy(alpha = (0.84f - 0.24f * lift).coerceIn(0.50f, 0.85f)),
+            0.94f to Color.Black.copy(alpha = (0.44f - 0.14f * lift).coerceIn(0.22f, 0.45f)),
+            1.0f to Color.Transparent
           ),
-          center = center,
-          radius = radius
+          center = rimCenter,
+          radius = rimRadius
         ),
-        radius = radius,
-        center = center
-      )
-
-      // Crisp concentric micro-grooves with realistic track break bands
-      val grooveCount = 46
-      for (i in 0 until grooveCount) {
-        val t = i.toFloat() / (grooveCount - 1)
-        val r = grooveInnerR + (grooveOuterR - grooveInnerR) * t
-        val isTrackBreak = (i == 9 || i == 20 || i == 31 || i == 40)
-        val grooveAlpha = when {
-          isTrackBreak -> 0.19f
-          i % 3 == 0 -> 0.085f
-          i % 2 == 0 -> 0.05f
-          else -> 0.028f
-        }
-        drawCircle(
-          color = Color.White.copy(alpha = grooveAlpha),
-          radius = r,
-          center = center,
-          style = Stroke(width = if (isTrackBreak) 1.35.dp.toPx() else 0.72.dp.toPx())
-        )
-      }
-
-      // Subtle anisotropic vinyl pressing grain streaks that spin with the black vinyl
-      drawArc(
-        brush = Brush.sweepGradient(
-          0.00f to Color.Transparent,
-          0.06f to Color.White.copy(alpha = 0.045f),
-          0.12f to Color.Transparent,
-          0.34f to Color.Transparent,
-          0.39f to Color.White.copy(alpha = 0.038f),
-          0.45f to Color.Transparent,
-          0.71f to Color.Transparent,
-          0.77f to Color.White.copy(alpha = 0.042f),
-          0.83f to Color.Transparent,
-          1.00f to Color.Transparent
-        ),
-        startAngle = 0f,
-        sweepAngle = 360f,
-        useCenter = true,
-        topLeft = Offset(center.x - grooveOuterR, center.y - grooveOuterR),
-        size = Size(grooveOuterR * 2f, grooveOuterR * 2f)
-      )
-
-      // Faint spinning micro-glints on track-break bands so vinyl rotation reads immediately
-      val glintAngles = floatArrayOf(24f, 148f, 265f)
-      val glintRadii = floatArrayOf(
-        grooveInnerR + (grooveOuterR - grooveInnerR) * (9f / 45f),
-        grooveInnerR + (grooveOuterR - grooveInnerR) * (20f / 45f),
-        grooveInnerR + (grooveOuterR - grooveInnerR) * (31f / 45f)
-      )
-      for (g in glintAngles.indices) {
-        val gr = glintRadii[g]
-        drawArc(
-          color = Color.White.copy(alpha = 0.16f),
-          startAngle = glintAngles[g],
-          sweepAngle = 24f,
-          useCenter = false,
-          topLeft = Offset(center.x - gr, center.y - gr),
-          size = Size(gr * 2f, gr * 2f),
-          style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
-        )
-      }
-    }
-
-    // Stationary studio lighting reflections & chamfer rings (room lighting stays anchored while vinyl spins underneath)
-    Canvas(modifier = Modifier.fillMaxSize()) {
-      val radius = size.minDimension / 2f
-      val grooveInnerR = radius * if (isFullBleedVinyl) 0.515f else 0.462f
-
-      drawArc(
-        brush = Brush.sweepGradient(
-          0.00f to Color.Transparent,
-          0.08f to Color.White.copy(alpha = 0.14f),
-          0.16f to Color.White.copy(alpha = 0.04f),
-          0.24f to Color.Transparent,
-          0.52f to Color.Transparent,
-          0.60f to Color.White.copy(alpha = 0.11f),
-          0.68f to Color.White.copy(alpha = 0.03f),
-          0.76f to Color.Transparent,
-          1.00f to Color.Transparent
-        ),
-        startAngle = -35f,
-        sweepAngle = 360f,
-        useCenter = true,
-        topLeft = Offset(center.x - radius, center.y - radius),
-        size = Size(radius * 2f, radius * 2f)
-      )
-
-      drawCircle(
-        color = Color.White.copy(alpha = 0.18f),
-        radius = radius - 1.dp.toPx(),
-        center = center,
-        style = Stroke(width = 1.2.dp.toPx())
-      )
-      drawCircle(
-        color = Color.White.copy(alpha = 0.13f),
-        radius = grooveInnerR * 0.985f,
-        center = center,
-        style = Stroke(width = 1.dp.toPx())
+        radius = rimRadius,
+        center = rimCenter,
+        alpha = shadowAlpha
       )
     }
 
-    // Stationary (non-spinning) circular center album art label — receives beat bounce ONLY!
-    val labelModifier = Modifier
-      .size(labelDp)
+    // Apply platterAlpha + optional motion blur ONLY to the disc + label wrapper (never to the outer shadow Canvas)
+    val discBlurWrapperMod = Modifier
+      .requiredSize(discDp + 24.dp)
       .graphicsLayer {
-        alpha = centerLabelAlpha
-        val bounce = if (isPlaying && bounceStrength > 0.01f) {
-          1f + (smoothedBass.toDouble().pow(1.25).toFloat() * 0.065f * bounceStrength).coerceIn(0f, 0.11f)
-        } else 1f
-        val pulse = if (isPlaying && settings.coverAnim == CoverAnimStyle.PULSE) {
-          1f + 0.03f * sin(phaseProvider() * 2f * PI.toFloat() * 4f)
-        } else 1f
-        scaleX = bounce * pulse
-        scaleY = bounce * pulse
+        if (platterAlpha < 0.999f) {
+          alpha = platterAlpha
+        }
       }
-      .clip(CircleShape)
-      .border(1.5.dp, Color.Black.copy(alpha = 0.72f), CircleShape)
-      .let { if (isPrimaryActive) it.testTag("vinyl_center_label") else it }
+      .then(
+        if (motionBlurDp > 0.25f) {
+          Modifier.blur(motionBlurDp.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+        } else {
+          Modifier
+        }
+      )
 
     Box(
-      modifier = labelModifier,
+      modifier = discBlurWrapperMod,
       contentAlignment = Alignment.Center
     ) {
-      Crossfade(
-        targetState = displayTrack?.artworkPath ?: "",
-        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
-        label = "vinylLabelArtCrossfade"
-      ) { artPath ->
-        CoverArtImage(
-          artworkPath = if (canLoadArtwork) artPath.takeIf { it.isNotEmpty() } else null,
-          contentDescription = displayTrack?.title ?: "Now playing artwork",
-          cacheOnly = artworkCacheOnly,
-          highQuality = true,
+      val isPictureDisc = settings.vinylAppearance == VinylAppearance.PICTURE_DISC
+
+      Box(
+        modifier = Modifier.size(discDp),
+        contentAlignment = Alignment.Center
+      ) {
+        // Vinyl platter ONLY receives spin / swing / float / tilt (NO bounce scaling!)
+        Box(
           modifier = Modifier
             .fillMaxSize()
-            .clip(CircleShape)
-        )
-      }
+            .graphicsLayer {
+              if (isPlaying) {
+                val phase = phaseProvider()
+                when (settings.coverAnim) {
+                  CoverAnimStyle.SPIN -> rotationZ = phase * 360f
+                  CoverAnimStyle.SWING -> rotationZ = sin(phase * 2f * PI.toFloat() * 2f) * 6f
+                  CoverAnimStyle.FLOAT -> translationY = sin(phase * 2f * PI.toFloat() * 2f) * 10f
+                  CoverAnimStyle.TILT_3D -> {
+                    rotationY = sin(phase * 2f * PI.toFloat() * 2f) * 10f
+                    rotationX = sin(phase * 2f * PI.toFloat() * 2f + 1.2f) * 6f
+                    cameraDistance = 14f * density
+                  }
+                  CoverAnimStyle.PULSE, CoverAnimStyle.NONE -> Unit
+                }
+              }
+            },
+          contentAlignment = Alignment.Center
+        ) {
+          if (isPictureDisc) {
+            Crossfade(
+              targetState = displayTrack?.artworkPath ?: "",
+              animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+              label = "vinylPictureDiscArtCrossfade",
+              modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = centerLabelAlpha }
+                .clip(CircleShape)
+            ) { artPath ->
+              CoverArtImage(
+                artworkPath = if (canLoadArtwork) artPath.takeIf { it.isNotEmpty() } else null,
+                contentDescription = displayTrack?.title ?: "Now playing artwork",
+                cacheOnly = artworkCacheOnly,
+                highQuality = true,
+                modifier = Modifier
+                  .fillMaxSize()
+                  .clip(CircleShape)
+              )
+            }
+          }
 
-      // Subtle paper label rim + stationary center spindle collar & hole
-      Canvas(modifier = Modifier.fillMaxSize()) {
-        val r = size.minDimension / 2f
-        drawCircle(
-          color = Color.White.copy(alpha = 0.15f),
-          radius = r - 1.dp.toPx(),
-          center = center,
-          style = Stroke(width = 0.8.dp.toPx())
-        )
-        drawCircle(
-          brush = Brush.radialGradient(
-            colors = listOf(Color(0xFFE2E8F0), Color(0xFF94A3B8), Color(0xFF475569)),
+          Canvas(modifier = Modifier.fillMaxSize()) {
+            val radius = size.minDimension / 2f
+            val grooveInnerR = radius * if (isFullBleedVinyl) 0.515f else 0.462f
+            val grooveOuterR = radius * 0.968f
+            drawVinylDiscFinish(
+              appearance = settings.vinylAppearance,
+              radius = radius,
+              grooveInnerR = grooveInnerR,
+              grooveOuterR = grooveOuterR,
+              grooveCount = 46,
+              glitterSpecks = DEFAULT_VINYL_GLITTER_SPECKS
+            )
+          }
+        }
+
+        // Stationary studio lighting reflections & chamfer rings (room lighting stays anchored while vinyl spins underneath)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+          val radius = size.minDimension / 2f
+          val grooveInnerR = radius * if (isFullBleedVinyl) 0.515f else 0.462f
+
+          drawArc(
+            brush = Brush.sweepGradient(
+              0.00f to Color.Transparent,
+              0.08f to Color.White.copy(alpha = 0.14f),
+              0.16f to Color.White.copy(alpha = 0.04f),
+              0.24f to Color.Transparent,
+              0.52f to Color.Transparent,
+              0.60f to Color.White.copy(alpha = 0.11f),
+              0.68f to Color.White.copy(alpha = 0.03f),
+              0.76f to Color.Transparent,
+              1.00f to Color.Transparent
+            ),
+            startAngle = -35f,
+            sweepAngle = 360f,
+            useCenter = true,
+            topLeft = Offset(center.x - radius, center.y - radius),
+            size = Size(radius * 2f, radius * 2f)
+          )
+
+          drawCircle(
+            color = Color.White.copy(alpha = 0.18f),
+            radius = radius - 1.dp.toPx(),
             center = center,
-            radius = 4.2.dp.toPx()
-          ),
-          radius = 4.2.dp.toPx(),
-          center = center
-        )
-        drawCircle(
-          color = Color(0xFF0A0B0F),
-          radius = 2.0.dp.toPx(),
-          center = center
-        )
+            style = Stroke(width = 1.2.dp.toPx())
+          )
+          if (!isPictureDisc) {
+            drawCircle(
+              color = Color.White.copy(alpha = 0.13f),
+              radius = grooveInnerR * 0.985f,
+              center = center,
+              style = Stroke(width = 1.dp.toPx())
+            )
+          }
+        }
+
+        // Circular center album art label — spins with vinyl when spinCoverArt is enabled, or stays upright when off
+        val labelModifier = Modifier
+          .size(labelDp)
+          .graphicsLayer {
+            alpha = centerLabelAlpha
+            val bounce = if (isPlaying && bounceStrength > 0.01f) {
+              1f + (smoothedBass.toDouble().pow(1.25).toFloat() * 0.065f * bounceStrength).coerceIn(0f, 0.11f)
+            } else 1f
+            val pulse = if (isPlaying && settings.coverAnim == CoverAnimStyle.PULSE) {
+              1f + 0.03f * sin(phaseProvider() * 2f * PI.toFloat() * 4f)
+            } else 1f
+            scaleX = bounce * pulse
+            scaleY = bounce * pulse
+            if (isPlaying && settings.spinCoverArt && !isPictureDisc) {
+              val phase = phaseProvider()
+              when (settings.coverAnim) {
+                CoverAnimStyle.SPIN -> rotationZ = phase * 360f
+                CoverAnimStyle.SWING -> rotationZ = sin(phase * 2f * PI.toFloat() * 2f) * 6f
+                CoverAnimStyle.FLOAT -> translationY = sin(phase * 2f * PI.toFloat() * 2f) * 10f
+                CoverAnimStyle.TILT_3D -> {
+                  rotationY = sin(phase * 2f * PI.toFloat() * 2f) * 10f
+                  rotationX = sin(phase * 2f * PI.toFloat() * 2f + 1.2f) * 6f
+                  cameraDistance = 14f * density
+                }
+                CoverAnimStyle.PULSE, CoverAnimStyle.NONE -> Unit
+              }
+            }
+          }
+          .clip(CircleShape)
+          .let {
+            if (isPictureDisc) it
+            else it.border(1.5.dp, Color.Black.copy(alpha = 0.72f), CircleShape)
+          }
+          .let { if (isPrimaryActive) it.testTag("vinyl_center_label") else it }
+
+        Box(
+          modifier = labelModifier,
+          contentAlignment = Alignment.Center
+        ) {
+          if (!isPictureDisc) {
+            Crossfade(
+              targetState = displayTrack?.artworkPath ?: "",
+              animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+              label = "vinylLabelArtCrossfade"
+            ) { artPath ->
+              CoverArtImage(
+                artworkPath = if (canLoadArtwork) artPath.takeIf { it.isNotEmpty() } else null,
+                contentDescription = displayTrack?.title ?: "Now playing artwork",
+                cacheOnly = artworkCacheOnly,
+                highQuality = true,
+                modifier = Modifier
+                  .fillMaxSize()
+                  .clip(CircleShape)
+              )
+            }
+          }
+
+          // Subtle paper label rim + stationary center spindle collar & hole
+          Canvas(modifier = Modifier.fillMaxSize()) {
+            val r = size.minDimension / 2f
+            if (!isPictureDisc) {
+              drawCircle(
+                color = Color.White.copy(alpha = 0.15f),
+                radius = r - 1.dp.toPx(),
+                center = center,
+                style = Stroke(width = 0.8.dp.toPx())
+              )
+            }
+            drawCircle(
+              brush = Brush.radialGradient(
+                colors = listOf(Color(0xFFE2E8F0), Color(0xFF94A3B8), Color(0xFF475569)),
+                center = center,
+                radius = 4.2.dp.toPx()
+              ),
+              radius = 4.2.dp.toPx(),
+              center = center
+            )
+            drawCircle(
+              color = Color(0xFF0A0B0F),
+              radius = 2.0.dp.toPx(),
+              center = center
+            )
+          }
+        }
       }
     }
   }
@@ -1818,6 +1900,36 @@ private fun applyVinylRubberBand(
     rawProgress > 0f && !canPrev -> (rawProgress * 0.24f).coerceAtMost(0.20f)
     else -> rawProgress.coerceIn(-1f, 1f)
   }
+}
+
+internal fun computeVinylShadowPadDpFloat(discSizeDp: Float): Float =
+  (discSizeDp.coerceAtLeast(0f) * 0.16f + 42f).coerceAtLeast(48f)
+
+internal fun computeVinylSwipeSpansPx(
+  stageWidthPx: Float,
+  discCenterXPx: Float,
+  discRadiusPx: Float,
+  edgePadPx: Float,
+  gapPx: Float,
+  fullBleedLandscape: Boolean
+): Pair<Float, Float> {
+  // Effective max scaled diameter (~1.045x when floating) + explicit breathing gap so discs never overlap
+  val minNonOverlapSpan = (discRadiusPx * 2f) * 1.045f + gapPx
+  val leftSpanPx = maxOf(
+    discCenterXPx + discRadiusPx + edgePadPx,
+    stageWidthPx * 0.96f,
+    minNonOverlapSpan
+  )
+  val rightSpanPx = if (fullBleedLandscape) {
+    maxOf(stageWidthPx * 0.56f, minNonOverlapSpan)
+  } else {
+    maxOf(
+      (stageWidthPx - discCenterXPx) + discRadiusPx + edgePadPx,
+      stageWidthPx * 0.96f,
+      minNonOverlapSpan
+    )
+  }
+  return leftSpanPx to rightSpanPx
 }
 
 internal fun computeTonearmSweepDeltaDeg(
