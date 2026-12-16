@@ -103,7 +103,9 @@ import com.example.model.NowPlayingLayout
 import com.example.model.PlaybackSource
 import com.example.model.PlayerSheetTab
 import com.example.model.Track
+import com.example.model.isRemoteAudio
 import com.example.player.PlaybackUiState
+import com.example.player.shouldShowPlayButtonBufferSpinner
 import com.example.ui.components.CoverArtImage
 import com.example.ui.components.LocalSharedArtworkTransition
 import com.example.ui.components.SwipeableNowPlayingSingleLineLyrics
@@ -684,7 +686,13 @@ internal fun DefaultNowPlayingPortraitStage(
       }
 
       // Large Unboxed Transport Controls: <<  Play/Pause  >>
-      val isWaitingForBuffer = playbackState.isBuffering && !playbackState.isPlaying
+      val isWaitingForBuffer = shouldShowPlayButtonBufferSpinner(
+        isBuffering = playbackState.isBuffering,
+        isPlaying = playbackState.isPlaying,
+        hasAudioStarted = playbackState.hasAudioStarted,
+        currentPositionMs = playbackState.currentPositionMs,
+        isLocalOfflineTrack = track != null && !track.isRemoteAudio
+      )
       var showPlayButtonProgress by remember { mutableStateOf(false) }
       LaunchedEffect(isWaitingForBuffer, track?.id) {
         if (isWaitingForBuffer) {
@@ -733,7 +741,7 @@ internal fun DefaultNowPlayingPortraitStage(
             .testTag("fs_play_pause_button"),
           contentAlignment = Alignment.Center
         ) {
-          if (showPlayButtonProgress) {
+          if (isWaitingForBuffer && showPlayButtonProgress) {
             CircularProgressIndicator(
               color = activePrimaryTint,
               trackColor = activePrimaryTint.copy(alpha = 0.22f),
@@ -1188,6 +1196,9 @@ internal fun RechordRightActionColumn(
       iconSize = (iconSize * 1.12f).coerceAtMost(24.dp),
       isPlaying = playbackState.isPlaying,
       isBuffering = playbackState.isBuffering,
+      hasAudioStarted = playbackState.hasAudioStarted,
+      currentPositionMs = playbackState.currentPositionMs,
+      isLocalOfflineTrack = track != null && !track.isRemoteAudio,
       trackId = track?.id,
       containerColor = circleBg,
       border = circleBorder,
@@ -1323,13 +1334,22 @@ internal fun RechordPlayPauseCircleButton(
   iconSize: Dp,
   isPlaying: Boolean,
   isBuffering: Boolean,
+  hasAudioStarted: Boolean = false,
+  currentPositionMs: Long = 0L,
+  isLocalOfflineTrack: Boolean = false,
   trackId: String?,
   containerColor: Color,
   border: BorderStroke,
   iconTint: Color = Color.White,
   onClick: () -> Unit
 ) {
-  val isWaitingForBuffer = isBuffering && !isPlaying
+  val isWaitingForBuffer = shouldShowPlayButtonBufferSpinner(
+    isBuffering = isBuffering,
+    isPlaying = isPlaying,
+    hasAudioStarted = hasAudioStarted,
+    currentPositionMs = currentPositionMs,
+    isLocalOfflineTrack = isLocalOfflineTrack
+  )
   var showPlayButtonProgress by remember { mutableStateOf(false) }
   LaunchedEffect(isWaitingForBuffer, trackId) {
     if (isWaitingForBuffer) {
@@ -1347,7 +1367,7 @@ internal fun RechordPlayPauseCircleButton(
     onClick = onClick,
     modifier = Modifier.testTag("fs_play_pause_button")
   ) {
-    if (showPlayButtonProgress) {
+    if (isWaitingForBuffer && showPlayButtonProgress) {
       CircularProgressIndicator(
         color = iconTint,
         trackColor = iconTint.copy(alpha = 0.22f),

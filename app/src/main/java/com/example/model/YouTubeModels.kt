@@ -142,6 +142,11 @@ sealed interface YouTubeUrlTarget {
 val Track.isYouTubeStream: Boolean
   get() = uriString.startsWith("yt://")
 
+val Track.isRemoteAudio: Boolean
+  get() = uriString.startsWith("yt://", ignoreCase = true) ||
+    uriString.startsWith("http://", ignoreCase = true) ||
+    uriString.startsWith("https://", ignoreCase = true)
+
 val Track.youTubeVideoId: String?
   get() = if (uriString.startsWith("yt://")) {
     uriString.removePrefix("yt://").substringBefore("?").takeIf { it.isNotBlank() }

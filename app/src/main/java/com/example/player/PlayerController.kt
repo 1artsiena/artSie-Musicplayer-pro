@@ -68,6 +68,39 @@ data class PlaybackUiState(
   val hasAudioStarted: Boolean = false
 )
 
+internal fun isRemoteAudioUri(uriString: String?): Boolean {
+  val raw = uriString?.trim().orEmpty()
+  if (raw.isEmpty()) return false
+  return raw.startsWith("yt://", ignoreCase = true) ||
+    raw.startsWith("http://", ignoreCase = true) ||
+    raw.startsWith("https://", ignoreCase = true)
+}
+
+internal fun computeIsBufferingState(
+  playbackState: Int,
+  isPlaying: Boolean,
+  desiredPlaying: Boolean,
+  isRemoteTrack: Boolean,
+  hasAudioStarted: Boolean,
+  inMidiMode: Boolean
+): Boolean {
+  if (inMidiMode || isPlaying || !desiredPlaying) return false
+  if (playbackState != Player.STATE_BUFFERING) return false
+  return isRemoteTrack || !hasAudioStarted
+}
+
+internal fun shouldShowPlayButtonBufferSpinner(
+  isBuffering: Boolean,
+  isPlaying: Boolean,
+  hasAudioStarted: Boolean,
+  currentPositionMs: Long,
+  isLocalOfflineTrack: Boolean
+): Boolean {
+  if (!isBuffering || isPlaying) return false
+  if (isLocalOfflineTrack && (hasAudioStarted || currentPositionMs > 0L)) return false
+  return true
+}
+
 class PlayerController(private val context: Context) {
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -285,7 +318,8 @@ class PlayerController(private val context: Context) {
           isPlaying = wasPlaying,
           playbackSpeed = targetSpeed,
           volume = userVolume,
-          isBitPerfectActive = false
+          isBitPerfectActive = false,
+          isBuffering = false
         )
       }
       stopPositionPolling()
@@ -353,6 +387,15 @@ class PlayerController(private val context: Context) {
       }
 
       bitPerfectCoordinator.setMidiPlaybackActive(false)
+      val audioTrackIsRemote = isRemoteAudioUri(findTrackById(state.currentTrackId)?.uriString)
+      val audioBuffering = controller != null && computeIsBufferingState(
+        playbackState = controller.playbackState,
+        isPlaying = controller.isPlaying || wasPlaying,
+        desiredPlaying = wasPlaying,
+        isRemoteTrack = audioTrackIsRemote,
+        hasAudioStarted = state.hasAudioStarted || clampedPos > 0L || wasPlaying,
+        inMidiMode = false
+      )
       _playbackState.update {
         it.copy(
           activeSource = PlaybackSource.AUDIO,
@@ -361,7 +404,8 @@ class PlayerController(private val context: Context) {
           isPlaying = wasPlaying,
           playbackSpeed = effectiveAudioSpeed(),
           volume = effectiveVolume(),
-          isBitPerfectActive = isBitPerfectActive
+          isBitPerfectActive = isBitPerfectActive,
+          isBuffering = audioBuffering
         )
       }
 
@@ -462,6 +506,7 @@ class PlayerController(private val context: Context) {
           playbackSpeed = targetSpeed,
           volume = userVolume,
           isBitPerfectActive = false,
+          isBuffering = false,
           hasAudioStarted = autoPlay
         )
       }
@@ -476,6 +521,15 @@ class PlayerController(private val context: Context) {
     } else {
       bitPerfectCoordinator.setMidiPlaybackActive(false)
       midiSynth.clearMidi()
+      val isRemoteTrack = isRemoteAudioUri(findTrackById(newTrackId)?.uriString)
+      val audioBuffering = controller != null && computeIsBufferingState(
+        playbackState = controller.playbackState,
+        isPlaying = controller.isPlaying,
+        desiredPlaying = autoPlay,
+        isRemoteTrack = isRemoteTrack,
+        hasAudioStarted = false,
+        inMidiMode = false
+      )
       _playbackState.update {
         it.copy(
           activeSource = PlaybackSource.AUDIO,
@@ -483,7 +537,8 @@ class PlayerController(private val context: Context) {
           attachedMidiName = "",
           playbackSpeed = effectiveAudioSpeed(),
           volume = effectiveVolume(),
-          isBitPerfectActive = isBitPerfectActive
+          isBitPerfectActive = isBitPerfectActive,
+          isBuffering = audioBuffering
         )
       }
       if (autoPlay && controller != null) {
@@ -616,10 +671,20 @@ class PlayerController(private val context: Context) {
         } else if (!pausedByVoiceDuck) {
           desiredPlaying = false
         }
+        val trackIsRemote = isRemoteAudioUri(findTrackById(_playbackState.value.currentTrackId)?.uriString)
         _playbackState.update {
+          val started = it.hasAudioStarted || isPlaying
           it.copy(
             isPlaying = isPlaying,
-            hasAudioStarted = it.hasAudioStarted || isPlaying
+            isBuffering = computeIsBufferingState(
+              playbackState = controller.playbackState,
+              isPlaying = isPlaying,
+              desiredPlaying = desiredPlaying,
+              isRemoteTrack = trackIsRemote,
+              hasAudioStarted = started,
+              inMidiMode = false
+            ),
+            hasAudioStarted = started
           )
         }
         if (isPlaying) {
@@ -637,7 +702,14 @@ class PlayerController(private val context: Context) {
         }
         if (_playbackState.value.activeSource == PlaybackSource.MIDI) {
           val prevId = _playbackState.value.currentTrackId
-          _playbackState.update { it.copy(currentTrackId = id ?: it.currentTrackId, currentPositionMs = 0L, hasAudioStarted = false) }
+          _playbackState.update {
+            it.copy(
+              currentTrackId = id ?: it.currentTrackId,
+              currentPositionMs = 0L,
+              isBuffering = false,
+              hasAudioStarted = false
+            )
+          }
           syncQueueFromController(controller)
           if (id != null && id != prevId) {
             transitionMidiOrRevertToAudio(id, autoPlay = desiredPlaying || midiSynth.isPlaying())
@@ -646,20 +718,31 @@ class PlayerController(private val context: Context) {
           }
           return
         }
+        val transitionedTrack = findTrackById(id)
         val startedNow = controller.isPlaying || controller.currentPosition > 0L
         val pos = if (startedNow) controller.currentPosition.coerceAtLeast(0L) else 0L
         val dur = controller.duration.takeIf { it > 0 } ?: 0L
+        val bufferingNow = computeIsBufferingState(
+          playbackState = controller.playbackState,
+          isPlaying = controller.isPlaying,
+          desiredPlaying = desiredPlaying,
+          isRemoteTrack = isRemoteAudioUri(transitionedTrack?.uriString),
+          hasAudioStarted = startedNow,
+          inMidiMode = false
+        )
         _playbackState.update {
           it.copy(
             currentTrackId = id ?: it.currentTrackId,
             currentPositionMs = pos,
             durationMs = dur,
+            isPlaying = controller.isPlaying,
+            isBuffering = bufferingNow,
             hasAudioStarted = startedNow
           )
         }
         refreshCurrentTrackMidiMeta(id ?: _playbackState.value.currentTrackId)
         syncQueueFromController(controller)
-        findTrackById(id)?.let { transitioned ->
+        transitionedTrack?.let { transitioned ->
           DiagnosticLogBuffer.log("Player", "Track transition: ${transitioned.title} — ${transitioned.artist} (reason=$reason)")
         }
       }
@@ -672,18 +755,28 @@ class PlayerController(private val context: Context) {
         if (_playbackState.value.activeSource == PlaybackSource.MIDI) return
         val dur = controller.duration.takeIf { it > 0 } ?: _playbackState.value.durationMs
         val rawPos = controller.currentPosition.coerceAtLeast(0L)
-        val audioReadyPlaying = controller.isPlaying || (playbackState == Player.STATE_READY && rawPos > 0L)
+        val playingNow = controller.isPlaying
+        val audioReadyPlaying = playingNow || (playbackState == Player.STATE_READY && rawPos > 0L)
+        val trackIsRemote = isRemoteAudioUri(findTrackById(_playbackState.value.currentTrackId)?.uriString)
         _playbackState.update { prev ->
           val started = prev.hasAudioStarted || audioReadyPlaying
           val emittedPos = if (!started && desiredPlaying) 0L else rawPos
           prev.copy(
             durationMs = dur,
             currentPositionMs = emittedPos,
-            isBuffering = playbackState == Player.STATE_BUFFERING,
+            isPlaying = playingNow,
+            isBuffering = computeIsBufferingState(
+              playbackState = playbackState,
+              isPlaying = playingNow,
+              desiredPlaying = desiredPlaying,
+              isRemoteTrack = trackIsRemote,
+              hasAudioStarted = started,
+              inMidiMode = false
+            ),
             hasAudioStarted = started
           )
         }
-        if (playbackState == Player.STATE_READY && controller.isPlaying) {
+        if (playbackState == Player.STATE_READY && playingNow) {
           triggerBackgroundNextPrefetch()
         }
       }
@@ -852,12 +945,22 @@ class PlayerController(private val context: Context) {
 
     val currId = controller.currentMediaItem?.mediaId
     val inMidiMode = _playbackState.value.activeSource == PlaybackSource.MIDI
+    val initialTrackIsRemote = isRemoteAudioUri(findTrackById(currId ?: _playbackState.value.currentTrackId)?.uriString)
+    val initialPlaying = if (inMidiMode) midiSynth.isPlaying() else controller.isPlaying
     _playbackState.update {
       it.copy(
         currentTrackId = currId ?: it.currentTrackId,
-        isPlaying = if (inMidiMode) midiSynth.isPlaying() else controller.isPlaying,
+        isPlaying = initialPlaying,
         currentPositionMs = if (inMidiMode) midiSynth.currentPositionMs() else controller.currentPosition.coerceAtLeast(0L),
         durationMs = if (inMidiMode) midiSynth.durationMs() else (controller.duration.takeIf { d -> d > 0 } ?: it.durationMs),
+        isBuffering = computeIsBufferingState(
+          playbackState = controller.playbackState,
+          isPlaying = initialPlaying,
+          desiredPlaying = desiredPlaying,
+          isRemoteTrack = initialTrackIsRemote,
+          hasAudioStarted = it.hasAudioStarted || initialPlaying,
+          inMidiMode = inMidiMode
+        ),
         shuffleEnabled = controller.shuffleModeEnabled,
         repeatMode = when (controller.repeatMode) {
           Player.REPEAT_MODE_ALL -> RepeatMode.ALL
@@ -1078,17 +1181,19 @@ class PlayerController(private val context: Context) {
       )
     }
 
+    val isRemoteTrack = isRemoteAudioUri(track.uriString)
     val controller = mediaController
     if (controller == null) {
       pendingPlayTrackId = trackId
       pendingAutoPlay = autoPlay
+      desiredPlaying = autoPlay
       _playbackState.update {
         it.copy(
           currentTrackId = trackId,
           currentPositionMs = if (startPositionMs > 0L) startPositionMs else 0L,
           durationMs = track.durationMs,
           hasAudioStarted = startPositionMs > 0L,
-          isBuffering = autoPlay
+          isBuffering = autoPlay && isRemoteTrack
         )
       }
       connect()
@@ -1103,19 +1208,19 @@ class PlayerController(private val context: Context) {
     } else {
       0L
     }
-    controller.setMediaItems(mediaItems, exoIdx, clampedStart)
-    controller.prepare()
-    controller.setPlaybackParameters(PlaybackParameters(effectiveAudioSpeed()))
-
+    desiredPlaying = autoPlay
     _playbackState.update {
       it.copy(
         currentTrackId = trackId,
-        currentPositionMs = 0L,
+        currentPositionMs = clampedStart,
         durationMs = track.durationMs,
         hasAudioStarted = clampedStart > 0L,
-        isBuffering = autoPlay
+        isBuffering = autoPlay && !stayInMidi && isRemoteTrack
       )
     }
+    controller.setMediaItems(mediaItems, exoIdx, clampedStart)
+    controller.prepare()
+    controller.setPlaybackParameters(PlaybackParameters(effectiveAudioSpeed()))
     syncQueueFromController(controller)
 
     if (stayInMidi) {
@@ -1126,11 +1231,9 @@ class PlayerController(private val context: Context) {
 
     refreshCurrentTrackMidiMeta(trackId)
     if (autoPlay) {
-      desiredPlaying = true
       pausedByVoiceDuck = false
       rampPlay(controller)
     } else {
-      desiredPlaying = false
       pausedByVoiceDuck = false
       controller.pause()
     }
@@ -1144,11 +1247,24 @@ class PlayerController(private val context: Context) {
     activeRecoveryAttemptedTrackId = null
     cancelSourceCrossfade()
     val shuffled = queue.shuffled()
+    val firstTrack = shuffled.first()
+    val firstIsRemote = isRemoteAudioUri(firstTrack.uriString)
     val controller = mediaController
     if (controller == null) {
       currentQueue = shuffled
-      pendingPlayTrackId = shuffled.first().id
+      pendingPlayTrackId = firstTrack.id
       pendingAutoPlay = autoPlay
+      desiredPlaying = autoPlay
+      _playbackState.update {
+        it.copy(
+          currentTrackId = firstTrack.id,
+          currentPositionMs = 0L,
+          durationMs = firstTrack.durationMs,
+          shuffleEnabled = true,
+          hasAudioStarted = false,
+          isBuffering = autoPlay && firstIsRemote
+        )
+      }
       connect()
       return
     }
@@ -1156,16 +1272,12 @@ class PlayerController(private val context: Context) {
     val stayInMidi = _playbackState.value.activeSource == PlaybackSource.MIDI
     currentQueue = shuffled
     controller.shuffleModeEnabled = true
-    val mediaItems = shuffled.map { it.toMediaItem() }
-    controller.setMediaItems(mediaItems, 0, 0L)
-    controller.prepare()
-    controller.setPlaybackParameters(PlaybackParameters(effectiveAudioSpeed()))
-    val firstTrack = shuffled.first()
     firstTrack.youTubeVideoId?.let { vid ->
       YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(vid)
       YouTubeStreamCache.registerTrackHint(vid, firstTrack.title, firstTrack.artist)
       InnerTubeClient.prefetchStreamUrlAsync(vid, YouTubeStreamCache.getActiveQuality(), firstTrack.title, firstTrack.artist)
     }
+    desiredPlaying = autoPlay
     _playbackState.update {
       it.copy(
         currentTrackId = firstTrack.id,
@@ -1173,9 +1285,13 @@ class PlayerController(private val context: Context) {
         durationMs = firstTrack.durationMs,
         shuffleEnabled = true,
         hasAudioStarted = false,
-        isBuffering = autoPlay
+        isBuffering = autoPlay && !stayInMidi && firstIsRemote
       )
     }
+    val mediaItems = shuffled.map { it.toMediaItem() }
+    controller.setMediaItems(mediaItems, 0, 0L)
+    controller.prepare()
+    controller.setPlaybackParameters(PlaybackParameters(effectiveAudioSpeed()))
     syncQueueFromController(controller)
 
     if (stayInMidi) {
@@ -1186,11 +1302,9 @@ class PlayerController(private val context: Context) {
 
     refreshCurrentTrackMidiMeta(firstTrack.id)
     if (autoPlay) {
-      desiredPlaying = true
       pausedByVoiceDuck = false
       rampPlay(controller)
     } else {
-      desiredPlaying = false
       pausedByVoiceDuck = false
       controller.pause()
     }
@@ -1221,7 +1335,8 @@ class PlayerController(private val context: Context) {
     val targetIdx = (0 until controller.mediaItemCount).firstOrNull { i ->
       controller.getMediaItemAt(i).mediaId == trackId
     } ?: return
-    findTrackById(trackId)?.let { t ->
+    val targetTrack = findTrackById(trackId)
+    targetTrack?.let { t ->
       t.youTubeVideoId?.let { vid ->
         YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(vid)
         YouTubeStreamCache.registerTrackHint(vid, t.title, t.artist)
@@ -1229,22 +1344,23 @@ class PlayerController(private val context: Context) {
       }
     }
     val stayInMidi = _playbackState.value.activeSource == PlaybackSource.MIDI
-    controller.seekToDefaultPosition(targetIdx)
+    val targetIsRemote = isRemoteAudioUri(targetTrack?.uriString)
+    desiredPlaying = true
     _playbackState.update {
       it.copy(
         currentTrackId = trackId,
         currentPositionMs = 0L,
         hasAudioStarted = false,
-        isBuffering = true
+        isBuffering = !stayInMidi && targetIsRemote && !controller.isPlaying
       )
     }
+    controller.seekToDefaultPosition(targetIdx)
     syncQueueFromController(controller)
     if (stayInMidi) {
       controller.pause()
       transitionMidiOrRevertToAudio(trackId, autoPlay = true)
     } else {
       refreshCurrentTrackMidiMeta(trackId)
-      desiredPlaying = true
       pausedByVoiceDuck = false
       rampPlay(controller)
     }
@@ -1407,6 +1523,7 @@ class PlayerController(private val context: Context) {
     desiredPlaying = false
     midiSynth.pause()
     mediaController?.pause()
+    _playbackState.update { it.copy(isPlaying = false, isBuffering = false) }
   }
 
   fun isPlaybackActiveOrPending(): Boolean {
@@ -1599,18 +1716,28 @@ class PlayerController(private val context: Context) {
     if (controller.hasNextMediaItem()) {
       controller.seekToNextMediaItem()
       val nextId = controller.currentMediaItem?.mediaId
-      findTrackById(nextId)?.let { t ->
+      val nextTrack = findTrackById(nextId)
+      nextTrack?.let { t ->
         t.youTubeVideoId?.let { vid ->
           YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(vid)
           InnerTubeClient.prefetchStreamUrlAsync(vid, YouTubeStreamCache.getActiveQuality(), t.title, t.artist)
         }
       }
+      val nextBuffering = computeIsBufferingState(
+        playbackState = controller.playbackState,
+        isPlaying = controller.isPlaying,
+        desiredPlaying = true,
+        isRemoteTrack = isRemoteAudioUri(nextTrack?.uriString),
+        hasAudioStarted = false,
+        inMidiMode = stayInMidi
+      )
       _playbackState.update {
         it.copy(
           currentTrackId = nextId ?: it.currentTrackId,
           currentPositionMs = 0L,
+          isPlaying = if (stayInMidi) it.isPlaying else controller.isPlaying,
           hasAudioStarted = false,
-          isBuffering = true
+          isBuffering = nextBuffering
         )
       }
       syncQueueFromController(controller)
@@ -1647,18 +1774,28 @@ class PlayerController(private val context: Context) {
     if (controller.hasPreviousMediaItem()) {
       controller.seekToPreviousMediaItem()
       val prevId = controller.currentMediaItem?.mediaId
-      findTrackById(prevId)?.let { t ->
+      val prevTrack = findTrackById(prevId)
+      prevTrack?.let { t ->
         t.youTubeVideoId?.let { vid ->
           YouTubeStreamPrewarmer.cancelPrebufferForActivePlay(vid)
           InnerTubeClient.prefetchStreamUrlAsync(vid, YouTubeStreamCache.getActiveQuality(), t.title, t.artist)
         }
       }
+      val prevBuffering = computeIsBufferingState(
+        playbackState = controller.playbackState,
+        isPlaying = controller.isPlaying,
+        desiredPlaying = true,
+        isRemoteTrack = isRemoteAudioUri(prevTrack?.uriString),
+        hasAudioStarted = false,
+        inMidiMode = stayInMidi
+      )
       _playbackState.update {
         it.copy(
           currentTrackId = prevId ?: it.currentTrackId,
           currentPositionMs = 0L,
+          isPlaying = if (stayInMidi) it.isPlaying else controller.isPlaying,
           hasAudioStarted = false,
-          isBuffering = true
+          isBuffering = prevBuffering
         )
       }
       syncQueueFromController(controller)
@@ -1780,6 +1917,8 @@ class PlayerController(private val context: Context) {
               it.copy(
                 currentPositionMs = pos,
                 durationMs = dur,
+                isPlaying = true,
+                isBuffering = false,
                 hasAudioStarted = true
               )
             }

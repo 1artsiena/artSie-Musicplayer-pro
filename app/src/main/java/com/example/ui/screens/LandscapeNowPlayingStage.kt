@@ -57,6 +57,7 @@ import com.example.model.NowPlayingLayout
 import com.example.model.PlaybackSource
 import com.example.model.PlayerSheetTab
 import com.example.model.Track
+import com.example.model.isRemoteAudio
 import com.example.player.PlaybackUiState
 import com.example.ui.components.SwipeableNowPlayingSingleLineLyrics
 import com.example.ui.components.VinylTurntableStage
@@ -434,6 +435,9 @@ internal fun LandscapeRechordActionRow(
         iconSize = (iconSize * 1.12f).coerceAtMost(24.dp),
         isPlaying = playbackState.isPlaying,
         isBuffering = playbackState.isBuffering,
+        hasAudioStarted = playbackState.hasAudioStarted,
+        currentPositionMs = playbackState.currentPositionMs,
+        isLocalOfflineTrack = track != null && !track.isRemoteAudio,
         trackId = track?.id,
         containerColor = circleBg,
         border = circleBorder,

@@ -157,8 +157,10 @@ import com.example.model.RepeatMode
 import com.example.model.ThemeConfig
 import com.example.model.Track
 import com.example.model.VinylAppearance
+import com.example.model.isRemoteAudio
 import com.example.player.PlaybackUiState
 import com.example.player.SpectrumFrame
+import com.example.player.shouldShowPlayButtonBufferSpinner
 import com.example.ui.components.BackgroundVideoPlayer
 import com.example.ui.components.CoverArtImage
 import com.example.ui.components.LocalAsyncImage
@@ -2612,7 +2614,13 @@ private fun CompactPlayerControlsDeck(
             )
           }
 
-          val isWaitingForBuffer = playbackState.isBuffering && !playbackState.isPlaying
+          val isWaitingForBuffer = shouldShowPlayButtonBufferSpinner(
+            isBuffering = playbackState.isBuffering,
+            isPlaying = playbackState.isPlaying,
+            hasAudioStarted = playbackState.hasAudioStarted,
+            currentPositionMs = playbackState.currentPositionMs,
+            isLocalOfflineTrack = track != null && !track.isRemoteAudio
+          )
           var showPlayButtonProgress by remember { mutableStateOf(false) }
           LaunchedEffect(isWaitingForBuffer, track?.id) {
             if (isWaitingForBuffer) {
@@ -2632,7 +2640,7 @@ private fun CompactPlayerControlsDeck(
               .testTag("fs_play_pause_button"),
             contentAlignment = Alignment.Center
           ) {
-            if (showPlayButtonProgress) {
+            if (isWaitingForBuffer && showPlayButtonProgress) {
               CircularProgressIndicator(
                 color = palette.onAccent,
                 trackColor = palette.onAccent.copy(alpha = 0.22f),

@@ -522,7 +522,7 @@ fun MainShellScreen(
                 start = (cutoutStartDp + 12.dp - landscapeLeftReduction).coerceAtLeast(4.dp),
                 end = 12.dp,
                 top = (statusTopDp - 15.dp).coerceAtLeast(2.dp),
-                bottom = 10.dp
+                bottom = 4.dp
               ),
             verticalArrangement = Arrangement.spacedBy(if (isMainScreenLandscape) 7.dp else 10.dp)
           ) {
