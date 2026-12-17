@@ -271,21 +271,18 @@ fun FullScreenPlayerSheet(
   onRequestDeleteFromDevice: () -> Unit = {},
   sheetExpandProgress: Float = 1f,
   sharedTransitionActive: Boolean = false,
+  sharedArtworkRevealAlpha: Float? = null,
   modifier: Modifier = Modifier
 ) {
   val palette = LocalPlayerPalette.current
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val expandP = if (isSplitPane) 1f else sheetExpandProgress.coerceIn(0f, 1f)
-  fun easeOutCubic(t: Float): Float {
-    val inv = 1f - t.coerceIn(0f, 1f)
-    return 1f - inv * inv * inv
-  }
-  val backdropRevealAlpha = if (isSplitPane) 1f else easeOutCubic((expandP / 0.64f).coerceIn(0f, 1f))
-  val vinylRevealProgress = if (isSplitPane) 1f else easeOutCubic(((expandP - 0.06f) / 0.64f).coerceIn(0f, 1f))
-  val topBarRevealProgress = if (isSplitPane) 1f else easeOutCubic(((expandP - 0.12f) / 0.58f).coerceIn(0f, 1f))
-  val metadataRevealProgress = if (isSplitPane) 1f else easeOutCubic(((expandP - 0.16f) / 0.54f).coerceIn(0f, 1f))
-  val controlsRevealProgress = if (isSplitPane) 1f else easeOutCubic(((expandP - 0.22f) / 0.58f).coerceIn(0f, 1f))
+  val backdropRevealAlpha = 1f
+  val vinylRevealProgress = 1f
+  val topBarRevealProgress = 1f
+  val metadataRevealProgress = 1f
+  val controlsRevealProgress = 1f
 
   val sharedTransition = LocalSharedArtworkTransition.current
   var showMoreMenu by remember { mutableStateOf(false) }
@@ -704,9 +701,10 @@ fun FullScreenPlayerSheet(
                 val handoffHeroAlpha = when {
                   !sharedTransitionActive -> vinylRevealProgress
                   !isTargetPage -> 1f
-                  expandP >= 0.99f -> 1f
-                  expandP <= 0.88f -> 0f
-                  else -> ((expandP - 0.88f) / 0.11f).coerceIn(0f, 1f)
+                  sharedArtworkRevealAlpha != null -> sharedArtworkRevealAlpha
+                  expandP >= 0.88f -> 1f
+                  expandP <= 0.76f -> 0f
+                  else -> ((expandP - 0.76f) / 0.12f).coerceIn(0f, 1f)
                 }
                 when (settings.nowPlayingLayout) {
                   NowPlayingLayout.DEFAULT -> {
@@ -728,7 +726,7 @@ fun FullScreenPlayerSheet(
                       metadataRevealProgress = metadataRevealProgress,
                       controlsRevealProgress = controlsRevealProgress,
                       topBarRevealProgress = topBarRevealProgress,
-                      reportSharedLabelBounds = isTargetPage,
+                      reportSharedLabelBounds = isTargetPage && expandP >= 0.99f,
                       isStageVisible = isTargetPage,
                       showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && isTargetPage && !playerPagerState.isScrollInProgress,
                       onShowMoreMenuChange = { showMoreMenu = it },
@@ -787,7 +785,7 @@ fun FullScreenPlayerSheet(
                       metadataRevealProgress = metadataRevealProgress,
                       controlsRevealProgress = controlsRevealProgress,
                       topBarRevealProgress = topBarRevealProgress,
-                      reportSharedLabelBounds = isTargetPage,
+                      reportSharedLabelBounds = isTargetPage && expandP >= 0.99f,
                       isStageVisible = isTargetPage,
                       showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && isTargetPage && !playerPagerState.isScrollInProgress,
                       onShowMoreMenuChange = { showMoreMenu = it },
@@ -843,7 +841,7 @@ fun FullScreenPlayerSheet(
                       metadataRevealProgress = metadataRevealProgress,
                       controlsRevealProgress = controlsRevealProgress,
                       topBarRevealProgress = topBarRevealProgress,
-                      reportSharedLabelBounds = isTargetPage,
+                      reportSharedLabelBounds = isTargetPage && expandP >= 0.99f,
                       isStageVisible = isTargetPage,
                       showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && isTargetPage && !playerPagerState.isScrollInProgress,
                       onShowMoreMenuChange = { showMoreMenu = it },
@@ -1130,9 +1128,10 @@ fun FullScreenPlayerSheet(
                   val handoffLabelAlpha = when {
                     !sharedTransitionActive -> vinylRevealProgress
                     !isTargetPage -> 1f
-                    expandP >= 0.99f -> 1f
-                    expandP <= 0.88f -> 0f
-                    else -> ((expandP - 0.88f) / 0.11f).coerceIn(0f, 1f)
+                    sharedArtworkRevealAlpha != null -> sharedArtworkRevealAlpha
+                    expandP >= 0.88f -> 1f
+                    expandP <= 0.76f -> 0f
+                    else -> ((expandP - 0.76f) / 0.12f).coerceIn(0f, 1f)
                   }
                   if (settings.nowPlayingLayout == NowPlayingLayout.CURVED_COVER) {
                     CurvedCoverLandscapeStage(
@@ -1155,7 +1154,7 @@ fun FullScreenPlayerSheet(
                       metadataRevealProgress = metadataRevealProgress,
                       controlsRevealProgress = controlsRevealProgress,
                       topBarRevealProgress = topBarRevealProgress,
-                      reportSharedLabelBounds = isTargetPage,
+                      reportSharedLabelBounds = isTargetPage && expandP >= 0.99f,
                       isStageVisible = isTargetPage,
                       showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && isTargetPage && !playerPagerState.isScrollInProgress,
                       onShowMoreMenuChange = { showMoreMenu = it },
@@ -1216,7 +1215,7 @@ fun FullScreenPlayerSheet(
                       metadataRevealProgress = metadataRevealProgress,
                       controlsRevealProgress = controlsRevealProgress,
                       topBarRevealProgress = topBarRevealProgress,
-                      reportSharedLabelBounds = isTargetPage,
+                      reportSharedLabelBounds = isTargetPage && expandP >= 0.99f,
                       isStageVisible = isTargetPage,
                       showMoreMenu = showMoreMenu && activeTab == PlayerSheetTab.NOW_PLAYING && isTargetPage && !playerPagerState.isScrollInProgress,
                       onShowMoreMenuChange = { showMoreMenu = it },
@@ -1547,9 +1546,10 @@ fun FullScreenPlayerSheet(
                     val handoffLabelAlpha = when {
                       isSplitPane || !sharedTransitionActive -> vinylRevealProgress
                       !isTargetPage -> 1f
-                      expandP >= 0.99f -> 1f
-                      expandP <= 0.88f -> 0f
-                      else -> ((expandP - 0.88f) / 0.11f).coerceIn(0f, 1f)
+                      sharedArtworkRevealAlpha != null -> sharedArtworkRevealAlpha
+                      expandP >= 0.88f -> 1f
+                      expandP <= 0.76f -> 0f
+                      else -> ((expandP - 0.76f) / 0.12f).coerceIn(0f, 1f)
                     }
                     VinylTurntableStage(
                       track = track,
@@ -1569,7 +1569,7 @@ fun FullScreenPlayerSheet(
                       ambientPalette = ambientPalette,
                       platterRevealProgress = if (isTargetPage) vinylRevealProgress else 1f,
                       centerLabelAlpha = handoffLabelAlpha,
-                      reportSharedLabelBounds = isTargetPage && !isSplitPane,
+                      reportSharedLabelBounds = isTargetPage && !isSplitPane && expandP >= 0.99f,
                       isStageVisible = isTargetPage,
                       onSeekToMs = onSeekTo,
                       onSwipeNext = onNext,
@@ -2619,7 +2619,8 @@ private fun CompactPlayerControlsDeck(
             isPlaying = playbackState.isPlaying,
             hasAudioStarted = playbackState.hasAudioStarted,
             currentPositionMs = playbackState.currentPositionMs,
-            isLocalOfflineTrack = track != null && !track.isRemoteAudio
+            isLocalOfflineTrack = track != null && !track.isRemoteAudio,
+            isAudioSounding = playbackState.isAudioSounding
           )
           var showPlayButtonProgress by remember { mutableStateOf(false) }
           LaunchedEffect(isWaitingForBuffer, track?.id) {

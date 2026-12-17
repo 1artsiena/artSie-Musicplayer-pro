@@ -88,6 +88,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -163,6 +164,7 @@ fun LibraryTabHost(
   isRefreshing: Boolean,
   scrollStates: LibraryScrollStates,
   isLandscape: Boolean = false,
+  bottomContentPadding: Dp = 12.dp,
   onRefresh: () -> Unit,
   onSelectPlaylistSubTab: (PlaylistSubTab) -> Unit,
   onOpenSubFilter: (String, String) -> Unit,
@@ -206,6 +208,7 @@ fun LibraryTabHost(
           subFilter = subFilter,
           scrollStates = scrollStates,
           isLandscape = isLandscape,
+          bottomContentPadding = bottomContentPadding,
           onSelectSubTab = onSelectPlaylistSubTab,
           onOpenSubFilter = onOpenSubFilter,
           onClearSubFilter = onClearSubFilter,
@@ -231,6 +234,7 @@ fun LibraryTabHost(
           searchQuery = searchQuery,
           sortOrder = sortOrder,
           listState = scrollStates.songsListState,
+          bottomContentPadding = bottomContentPadding,
           onSearchQueryChange = onSearchQueryChange,
           onSortOrderChange = onSortOrderChange,
           onClearSubFilter = onClearSubFilter,
@@ -256,6 +260,7 @@ fun LibraryTabHost(
           subFilter = subFilter,
           gridState = scrollStates.artistsGridState,
           tracksListState = scrollStates.artistsTracksState,
+          bottomContentPadding = bottomContentPadding,
           onOpenSubFilter = onOpenSubFilter,
           onClearSubFilter = onClearSubFilter,
           onPlayTrack = onPlayTrack,
@@ -276,6 +281,7 @@ fun LibraryTabHost(
           foldersListState = scrollStates.foldersListState,
           folderTracksState = scrollStates.folderTracksState,
           isLandscape = isLandscape,
+          bottomContentPadding = bottomContentPadding,
           onOpenSubFilter = onOpenSubFilter,
           onClearSubFilter = onClearSubFilter,
           onPlayTrack = onPlayTrack,
@@ -321,6 +327,7 @@ private fun PlaylistsTabContent(
   subFilter: SubFilter?,
   scrollStates: LibraryScrollStates,
   isLandscape: Boolean = false,
+  bottomContentPadding: Dp = 12.dp,
   onSelectSubTab: (PlaylistSubTab) -> Unit,
   onOpenSubFilter: (String, String) -> Unit,
   onClearSubFilter: () -> Unit,
@@ -348,7 +355,7 @@ private fun PlaylistsTabContent(
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .padding(horizontal = 14.dp, vertical = if (isLandscape) 10.dp else 14.dp),
+      .padding(start = 14.dp, end = 14.dp, top = if (isLandscape) 10.dp else 14.dp),
     verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 13.dp)
   ) {
     // Sub-Tab Pill Bar (Last added / Favorite ❤️ / Playlists)
@@ -484,7 +491,7 @@ private fun PlaylistsTabContent(
             state = scrollStates.lastAddedListState,
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 12.dp)
+            contentPadding = PaddingValues(bottom = bottomContentPadding)
           ) {
             recentDateGroups.forEach { group ->
               val dateLabel = group.label
@@ -584,7 +591,7 @@ private fun PlaylistsTabContent(
             state = scrollStates.favoritesListState,
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 12.dp)
+            contentPadding = PaddingValues(bottom = bottomContentPadding)
           ) {
             items(
               items = favoriteTracks,
@@ -689,7 +696,7 @@ private fun PlaylistsTabContent(
               state = scrollStates.customPlaylistTracksState,
               modifier = Modifier.weight(1f),
               verticalArrangement = Arrangement.spacedBy(8.dp),
-              contentPadding = PaddingValues(bottom = 12.dp)
+              contentPadding = PaddingValues(bottom = bottomContentPadding)
             ) {
               items(
                 items = plTracks,
@@ -756,7 +763,7 @@ private fun PlaylistsTabContent(
               modifier = Modifier.weight(1f),
               verticalArrangement = Arrangement.spacedBy(12.dp),
               horizontalArrangement = Arrangement.spacedBy(12.dp),
-              contentPadding = PaddingValues(bottom = 12.dp)
+              contentPadding = PaddingValues(bottom = bottomContentPadding)
             ) {
               items(
                 items = playlistCards,
@@ -796,6 +803,7 @@ private fun FoldersTabContent(
   foldersListState: LazyListState,
   folderTracksState: LazyListState,
   isLandscape: Boolean = false,
+  bottomContentPadding: Dp = 12.dp,
   onOpenSubFilter: (String, String) -> Unit,
   onClearSubFilter: () -> Unit,
   onPlayTrack: (Track, List<Track>) -> Unit,
@@ -812,7 +820,7 @@ private fun FoldersTabContent(
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .padding(horizontal = 12.dp, vertical = if (isLandscape) 8.dp else 12.dp),
+      .padding(start = 12.dp, end = 12.dp, top = if (isLandscape) 8.dp else 12.dp),
     verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 12.dp)
   ) {
     if (activeFolderPath != null) {
@@ -892,7 +900,7 @@ private fun FoldersTabContent(
           state = folderTracksState,
           modifier = Modifier.weight(1f),
           verticalArrangement = Arrangement.spacedBy(8.dp),
-          contentPadding = PaddingValues(bottom = 12.dp)
+          contentPadding = PaddingValues(bottom = bottomContentPadding)
         ) {
           items(
             items = folderTracks,
@@ -959,7 +967,7 @@ private fun FoldersTabContent(
           state = foldersListState,
           modifier = Modifier.weight(1f),
           verticalArrangement = Arrangement.spacedBy(8.dp),
-          contentPadding = PaddingValues(bottom = 12.dp)
+          contentPadding = PaddingValues(bottom = bottomContentPadding)
         ) {
           items(
             items = folderGroups,
@@ -1194,6 +1202,7 @@ private fun SongsTabContent(
   searchQuery: String,
   sortOrder: SortOrder,
   listState: LazyListState,
+  bottomContentPadding: Dp = 12.dp,
   onSearchQueryChange: (String) -> Unit,
   onSortOrderChange: (SortOrder) -> Unit,
   onClearSubFilter: () -> Unit = {},
@@ -1235,7 +1244,7 @@ private fun SongsTabContent(
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .padding(horizontal = 12.dp, vertical = 12.dp),
+      .padding(start = 12.dp, end = 12.dp, top = 12.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp)
   ) {
     // Search & Sort row
@@ -1428,7 +1437,7 @@ private fun SongsTabContent(
         state = listState,
         modifier = Modifier.weight(1f),
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(bottom = 12.dp)
+        contentPadding = PaddingValues(bottom = bottomContentPadding)
       ) {
         items(
           items = displayedTracks,
@@ -1465,6 +1474,7 @@ private fun GroupedMediaTabContent(
   subFilter: SubFilter?,
   gridState: LazyGridState,
   tracksListState: LazyListState,
+  bottomContentPadding: Dp = 12.dp,
   onOpenSubFilter: (String, String) -> Unit,
   onClearSubFilter: () -> Unit,
   onPlayTrack: (Track, List<Track>) -> Unit,
@@ -1481,7 +1491,7 @@ private fun GroupedMediaTabContent(
     Column(
       modifier = Modifier
         .fillMaxSize()
-        .padding(12.dp),
+        .padding(start = 12.dp, end = 12.dp, top = 12.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
       Row(
@@ -1541,7 +1551,7 @@ private fun GroupedMediaTabContent(
         state = tracksListState,
         modifier = Modifier.weight(1f),
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(bottom = 12.dp)
+        contentPadding = PaddingValues(bottom = bottomContentPadding)
       ) {
         items(
           items = groupTracks,
@@ -1585,10 +1595,10 @@ private fun GroupedMediaTabContent(
       columns = GridCells.Adaptive(minSize = 148.dp),
       modifier = Modifier
         .fillMaxSize()
-        .padding(14.dp),
+        .padding(horizontal = 14.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
-      contentPadding = PaddingValues(bottom = 12.dp)
+      contentPadding = PaddingValues(top = 14.dp, bottom = bottomContentPadding)
     ) {
       item(key = "grid_header", span = { GridItemSpan(maxLineSpan) }, contentType = "grid_header") {
         Row(

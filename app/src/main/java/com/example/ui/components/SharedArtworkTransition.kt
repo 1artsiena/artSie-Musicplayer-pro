@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -84,8 +85,16 @@ class SharedArtworkTransitionState {
     isLandscape: Boolean? = targetBoundsLandscape
   ) {
     if (!coords.isAttached) return
-    val rect = coords.boundsInRoot()
-    if (rect.width <= 1f || rect.height <= 1f) return
+    val topLeft = coords.localToRoot(Offset.Zero)
+    val w = coords.size.width.toFloat()
+    val h = coords.size.height.toFloat()
+    if (w <= 1f || h <= 1f) return
+    val rect = Rect(
+      left = topLeft.x,
+      top = topLeft.y,
+      right = topLeft.x + w,
+      bottom = topLeft.y + h
+    )
     if (!rectAlmostEquals(vinylCenterLabelBoundsInRoot, rect)) {
       vinylCenterLabelBoundsInRoot = rect
     }

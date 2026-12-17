@@ -55,6 +55,9 @@ object SpectrumAudioSink : TeeAudioProcessor.AudioBufferSink {
   private val _spectrumFlow = MutableStateFlow(SpectrumFrame())
   val spectrumFlow: StateFlow<SpectrumFrame> = _spectrumFlow.asStateFlow()
 
+  private val _isAudioSounding = MutableStateFlow(false)
+  val isAudioSounding: StateFlow<Boolean> = _isAudioSounding.asStateFlow()
+
   private var channelCount = 2
   private var encoding = C.ENCODING_PCM_16BIT
 
@@ -80,6 +83,9 @@ object SpectrumAudioSink : TeeAudioProcessor.AudioBufferSink {
   }
 
   private fun processBufferInternal(buffer: ByteBuffer) {
+    if (buffer.hasRemaining() && !_isAudioSounding.value) {
+      _isAudioSounding.value = true
+    }
     if (encoding != C.ENCODING_PCM_16BIT && encoding != C.ENCODING_PCM_FLOAT) return
 
     val dup = buffer.slice().order(ByteOrder.LITTLE_ENDIAN)
@@ -115,6 +121,10 @@ object SpectrumAudioSink : TeeAudioProcessor.AudioBufferSink {
     _spectrumFlow.value = analyzer.analyzeRing(sampleRing, ringCursor)
   }
 
+  fun clearSoundingSignal() {
+    _isAudioSounding.value = false
+  }
+
   fun reset() {
     synchronized(sinkLock) {
       sampleRing.fill(0f)
@@ -122,6 +132,7 @@ object SpectrumAudioSink : TeeAudioProcessor.AudioBufferSink {
       lastEmitNs = 0L
       analyzer.reset()
       _spectrumFlow.value = SpectrumFrame()
+      _isAudioSounding.value = false
     }
   }
 

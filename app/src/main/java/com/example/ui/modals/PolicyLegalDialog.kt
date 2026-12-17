@@ -276,7 +276,7 @@ private fun PolicyHubList(
     }
 
     Text(
-      text = "Built-in disclosures • Local media, YT music beta, online lyrics & Voice",
+      text = "Built-in disclosures • Local storage, USB DAC, YT music beta, Cover Art, lyrics & Voice",
       fontSize = 11.sp,
       color = palette.muted,
       modifier = Modifier.padding(horizontal = 4.dp)
@@ -305,24 +305,24 @@ private fun PolicyDocumentReader(
           subtitle = "No analytics trackers, no ad SDKs, and no background mic recording."
         )
         PolicySectionCard(
-          title = "1. Local Audio, MIDI & artSie/music Storage",
-          body = "artSie Music pro reads audio files, embedded artwork, .lrc lyrics, .mid/.kar MIDI accompaniments, and optional .sf2 SoundFonts strictly from device audio libraries and folders you approve via Android audio permissions, the Storage Access Framework (SAF), or the Android Photo Picker. Offline audio saved from YT music beta is stored in your device's Music/artSie/music folder using Android Scoped Storage (MediaStore) without broad photo or video storage permissions. Wallpapers, background videos (BGV), and custom fallback covers are stored privately on-device."
+          title = "1. Local Audio, MIDI, Photo Picker & artSie/music",
+          body = "artSie Music pro scans local audio files, embedded artwork, .lrc lyrics, .mid/.kar MIDI accompaniments, and optional .sf2 SoundFonts from audio libraries and Storage Access Framework (SAF) folders you approve (using READ_MEDIA_AUDIO on Android 13+ or READ_EXTERNAL_STORAGE on Android 12 and below). Wallpapers, background videos (BGV), and fallback covers are selected strictly through the zero-permission Android Photo Picker without broad photo or video storage permissions. Offline audio saved from YT music beta is stored in Music/artSie/music via Scoped Storage (MediaStore)."
         )
         PolicySectionCard(
-          title = "2. YT music beta & Optional Sign-In",
-          body = "When you open YT music beta to browse charts, search tracks, stream audio, or download M4A/Opus files, the app sends playback and search requests directly to YouTube Music and media CDN servers. Signing in is optional: if you choose Sign In inside the in-app WebView, your session cookies are stored only in local app storage to authenticate playback/browse requests and are removed immediately if you tap Sign Out."
+          title = "2. YT music beta, Cover Art Search & Optional Sign-In",
+          body = "When you browse charts, search tracks, stream audio, download M4A/Opus files in YT music beta, or use Search Cover Art, the app sends only your query or track metadata directly to YouTube / YouTube Music and media CDN servers. Selected replacement cover art is cached privately in app storage. Signing in via the YT music beta WebView is optional; any session cookies stay strictly in local app storage and are cleared when you tap Sign Out."
         )
         PolicySectionCard(
           title = "3. Online Auto-Synced Lyrics Providers",
-          body = "When playing tracks or opening Lyrics, artSie Music pro can query supported lyrics providers (YouLyPlus / LyricsPlus, BetterLyrics, SimpMusic, LRCLIB, YouTube Music, NetEase, and YouTube Subtitles / Captions) using only song metadata—such as title, artist, album, duration, or YouTube video ID—to load synchronized lyrics. Fetched lyrics are cached locally on your device so repeated plays work offline."
+          body = "When playing tracks or viewing Lyrics, artSie Music pro can query supported lyrics providers (YouLyPlus / LyricsPlus, BetterLyrics, SimpMusic, LRCLIB, YouTube Music, NetEase, and YouTube Subtitles / Captions) using only song metadata—such as title, artist, album, duration, or YouTube video ID—to load line and word-synced lyrics. Fetched lyrics and per-track timing offsets are cached locally on your device for offline replay."
         )
         PolicySectionCard(
           title = "4. Voice Commands (Tap Mic & TalkBack)",
-          body = "Microphone access activates only when you explicitly tap the mic button to speak a command via your device's Android SpeechRecognizer service. There is no always-on listening, passive wake word monitoring, or background recording, and raw microphone audio is never saved to files by this app. Spoken Voice TalkBack confirmations use your device's Text-to-Speech (TTS) engine."
+          body = "Microphone access (RECORD_AUDIO) activates only when you explicitly tap the Voice mic button to speak a command via your device's Android SpeechRecognizer service. There is no always-on listening, passive wake-word monitoring, or background recording, and raw microphone audio is never saved to files by this app. Optional Voice TalkBack announcements use your device's Text-to-Speech (TTS) engine."
         )
         PolicySectionCard(
-          title = "5. Local Data Control & Notifications",
-          body = "Playlists, favorites, custom lyrics, attached MIDI tracks, SoundFont choices, EQ presets, and visual themes are stored locally on your device. Playback foreground service and notification permissions are used solely to maintain uninterrupted background audio and show media controls."
+          title = "5. USB DAC Audio, Local Data & Notifications",
+          body = "Playlists, favorites, excluded folders, custom lyrics, timing offsets, attached MIDI tracks, SoundFont choices, EQ presets, and visual themes remain strictly on-device. When Bit-Perfect USB mode is active on supported Android 14+ devices, audio is routed locally to your connected USB DAC without external telemetry. Playback foreground service, wake lock, and notification permissions are used solely for uninterrupted audio and lock-screen media controls."
         )
       }
 
@@ -330,23 +330,23 @@ private fun PolicyDocumentReader(
         PolicyBadgeBanner(
           icon = AppIcons.Description,
           title = "Usage Terms & Responsibilities",
-          subtitle = "Applies to local playback, YT music beta, online lyrics, MIDI/SoundFont tools & Voice."
+          subtitle = "Applies to local playback, USB DAC audio, YT music beta, Cover Art, lyrics & Voice."
         )
         PolicySectionCard(
-          title = "1. Personal Media, MIDI & Asset Rights",
-          body = "artSie Music pro is a personal audio, lyrics, and karaoke player utility. You are responsible for ensuring you own or hold valid rights to play, organize, import, or edit any MP3, M4A, FLAC, WAV, OGG, .mid/.kar MIDI, .sf2 SoundFont, .lrc lyric, image, or video background files from your device."
+          title = "1. Personal Media, Cover Art, MIDI & Asset Rights",
+          body = "artSie Music pro is a personal audio, lyrics, and karaoke player utility. You are responsible for ensuring you own or hold valid rights to play, organize, import, replace artwork for, or edit any MP3, M4A, FLAC, WAV, OGG, Opus, .mid/.kar MIDI, .sf2 SoundFont, .lrc lyric, image, or video background files on your device."
         )
         PolicySectionCard(
-          title = "2. YT music beta & Online Lyrics Services",
-          body = "YT music beta streaming, offline saves to Music/artSie/music, and multi-provider online lyrics lookup connect to third-party services that are independent of artSie Music pro. Service availability, regional access, and catalog accuracy depend on those providers, and you agree to use streamed or saved personal audio solely in accordance with applicable copyright laws and provider terms."
+          title = "2. YT music beta, Cover Art & Online Lyrics Services",
+          body = "YT music beta streaming, offline saves to Music/artSie/music, Cover Art search, and multi-provider online lyrics lookup connect to third-party services independent of artSie Music pro. Service availability, regional access, and metadata accuracy depend on those providers, and you agree to use streamed or saved media solely in accordance with applicable copyright laws and provider terms."
         )
         PolicySectionCard(
-          title = "3. Voice Commands (Tap Mic & TalkBack) Safety",
-          body = "Tap-to-speak voice commands (such as Play, Pause, Next, Previous, and Volume) and Voice TalkBack audio ducking are provided for convenience. Background noise, speaker volume, or device speech services may affect recognition accuracy—never allow voice prompts or visual adjustments to distract you in safety-critical situations."
+          title = "3. Bit-Perfect USB Volume, Hearing & Voice Safety",
+          body = "Bit-Perfect USB DAC playback bypasses standard Android software mixing and sends audio directly to external hardware, which may output at full line/DAC level—always lower your external amplifier or DAC volume before enabling Bit-Perfect mode. Tap-to-speak Voice commands and Voice TalkBack ducking are provided for convenience and may be affected by ambient noise; never let controls distract you in safety-critical situations."
         )
         PolicySectionCard(
-          title = "4. Local Library, Exports & Open-Source Components",
-          body = "Tag edits, playlists, attached MIDI tracks, cached online lyrics, and custom .lrc lyrics are saved in the app's local database. Safe Copy exports write a new file or bundle to the folder you choose without altering original source audio. This app incorporates Jetpack Compose, Material Design 3, Media3/ExoPlayer, Room, DataStore, and Coil along with General MIDI and SoundFont (.sf2) synthesis components under their respective open-source licenses."
+          title = "4. Library Edits, Deletion, Safe Copy & Open-Source Licenses",
+          body = "Tag edits, playlists, attached MIDI tracks, cached online lyrics, timing offsets, and custom .lrc lyrics are stored locally. 'Remove from Library' leaves device files untouched, whereas 'Delete from Device' permanently erases the underlying audio file only after confirmation; Safe Copy exports write a new copy without altering source files. Built with Jetpack Compose, Material Design 3, Media3/ExoPlayer, Room, DataStore, Coil, and General MIDI / SoundFont (.sf2) synthesis under their respective licenses."
         )
       }
 
@@ -354,46 +354,51 @@ private fun PolicyDocumentReader(
         PolicyBadgeBanner(
           icon = AppIcons.VerifiedUser,
           title = "artSie Music pro • Policy Home",
-          subtitle = "Transparent architecture summary for local playback, YT music beta, online lyrics & Voice."
+          subtitle = "Transparent architecture summary for local media, USB DAC, YT music beta, lyrics & Voice."
         )
         SettingsGroupCard(title = "Privacy Posture Summary") {
           PolicyChecklistRow(
-            "Local Library & artSie/music Downloads",
-            "Playlists, library tags, MIDI/SoundFonts, and BGV assets stay on-device; YT downloads save to Music/artSie/music."
+            "Local Library, Scoped Storage & Photo Picker",
+            "Playlists, tags, lyrics offsets, MIDI/SoundFonts, and BGV assets stay on-device; YT downloads save to Music/artSie/music and media pickers use zero broad image/video permissions."
           )
           PolicyChecklistRow(
             "Direct Metadata-Only Online Lookups",
-            "YT music beta streams and online lyrics queries (YouLyPlus, BetterLyrics, SimpMusic, LRCLIB, YT Music, NetEase) connect directly without ad trackers."
+            "YT music beta, Cover Art search, and synced lyrics queries (YouLyPlus, BetterLyrics, SimpMusic, LRCLIB, YT Music, NetEase, YT Captions) connect directly without ad trackers."
           )
           PolicyChecklistRow(
             "On-Demand Tap Mic Only",
             "Microphone activates only when you tap Voice—no always-on or background listening."
           )
           PolicyChecklistRow(
-            "Zero Ads & Full User Control",
-            "No advertising SDKs or telemetry beacons. Sign out of YT music beta, manage linked SAF folders, or toggle Voice TalkBack anytime."
+            "Local USB DAC Routing & Zero Ads",
+            "No advertising SDKs or telemetry beacons. Bit-Perfect USB audio stays strictly local; sign out of YT music beta, manage SAF folders, or toggle TalkBack anytime."
           )
         }
         SettingsGroupCard(title = "App Permissions Transparency") {
           PolicyPermissionRow(
             icon = AppIcons.FolderOpen,
-            name = "Local Audio, SAF Folders & MediaStore",
-            detail = "Reads device audio or linked SAF folders, saves YT downloads to Music/artSie/music, and picks images, videos, MIDI, .sf2, or .lrc via system pickers with zero broad image/video permissions."
+            name = "Local Audio (READ_MEDIA_AUDIO / SAF) & Photo Picker",
+            detail = "Reads device audio or linked SAF folders, saves YT downloads to Music/artSie/music, and picks wallpapers, BGVs, MIDI, .sf2, or .lrc files via system pickers with zero broad image/video permissions."
           )
           PolicyPermissionRow(
             icon = AppIcons.Podcasts,
             name = "Internet & Network State",
-            detail = "Powers YT music beta search/streaming/downloads and automatic multi-provider synced lyrics lookup."
+            detail = "Powers YT music beta search/streaming/downloads, Cover Art search, and automatic multi-provider synced lyrics lookup."
           )
           PolicyPermissionRow(
             icon = AppIcons.Mic,
-            name = "Microphone (Voice Commands)",
+            name = "Microphone (RECORD_AUDIO)",
             detail = "Powers on-demand Tap-to-Speak command recognition via Android SpeechRecognizer—never active in standby."
           )
           PolicyPermissionRow(
             icon = AppIcons.NotificationsNone,
-            name = "Playback Service & Notifications",
-            detail = "Keeps local, YouTube, and MIDI audio running in the background and shows active media controls in notifications."
+            name = "Media Playback Service, Notifications & Wake Lock",
+            detail = "Keeps local, USB DAC, YouTube, and MIDI audio running seamlessly in the background with lock-screen media controls."
+          )
+          PolicyPermissionRow(
+            icon = AppIcons.Usb,
+            name = "USB DAC Audio Output (Hardware)",
+            detail = "Routes Bit-Perfect PCM audio directly to attached USB DACs on supported Android 14+ devices."
           )
         }
         Row(

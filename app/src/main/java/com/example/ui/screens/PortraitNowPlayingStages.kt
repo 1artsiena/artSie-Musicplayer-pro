@@ -691,7 +691,8 @@ internal fun DefaultNowPlayingPortraitStage(
         isPlaying = playbackState.isPlaying,
         hasAudioStarted = playbackState.hasAudioStarted,
         currentPositionMs = playbackState.currentPositionMs,
-        isLocalOfflineTrack = track != null && !track.isRemoteAudio
+        isLocalOfflineTrack = track != null && !track.isRemoteAudio,
+        isAudioSounding = playbackState.isAudioSounding
       )
       var showPlayButtonProgress by remember { mutableStateOf(false) }
       LaunchedEffect(isWaitingForBuffer, track?.id) {
@@ -1199,6 +1200,7 @@ internal fun RechordRightActionColumn(
       hasAudioStarted = playbackState.hasAudioStarted,
       currentPositionMs = playbackState.currentPositionMs,
       isLocalOfflineTrack = track != null && !track.isRemoteAudio,
+      isAudioSounding = playbackState.isAudioSounding,
       trackId = track?.id,
       containerColor = circleBg,
       border = circleBorder,
@@ -1337,6 +1339,7 @@ internal fun RechordPlayPauseCircleButton(
   hasAudioStarted: Boolean = false,
   currentPositionMs: Long = 0L,
   isLocalOfflineTrack: Boolean = false,
+  isAudioSounding: Boolean = false,
   trackId: String?,
   containerColor: Color,
   border: BorderStroke,
@@ -1348,7 +1351,8 @@ internal fun RechordPlayPauseCircleButton(
     isPlaying = isPlaying,
     hasAudioStarted = hasAudioStarted,
     currentPositionMs = currentPositionMs,
-    isLocalOfflineTrack = isLocalOfflineTrack
+    isLocalOfflineTrack = isLocalOfflineTrack,
+    isAudioSounding = isAudioSounding
   )
   var showPlayButtonProgress by remember { mutableStateOf(false) }
   LaunchedEffect(isWaitingForBuffer, trackId) {

@@ -153,5 +153,49 @@ class PlaybackBufferingStateTest {
         isLocalOfflineTrack = false
       )
     )
+
+    // As soon as live PCM audio sound is outputting (isAudioSounding = true), spinner stops immediately
+    // even for remote tracks or when MediaController IPC hasn't flipped isPlaying yet
+    assertFalse(
+      shouldShowPlayButtonBufferSpinner(
+        isBuffering = true,
+        isPlaying = false,
+        hasAudioStarted = false,
+        currentPositionMs = 0L,
+        isLocalOfflineTrack = false,
+        isAudioSounding = true
+      )
+    )
+    assertFalse(
+      computeIsBufferingState(
+        playbackState = Player.STATE_BUFFERING,
+        isPlaying = false,
+        desiredPlaying = true,
+        isRemoteTrack = true,
+        hasAudioStarted = false,
+        inMidiMode = false,
+        isAudioSounding = true
+      )
+    )
+  }
+
+  @Test
+  fun spectrumAudioSink_marksAudioSoundingImmediatelyAndResetsCleanly() {
+    com.example.player.SpectrumAudioSink.reset()
+    assertFalse(com.example.player.SpectrumAudioSink.isAudioSounding.value)
+
+    com.example.player.SpectrumAudioSink.flush(48_000, 2, androidx.media3.common.C.ENCODING_PCM_24BIT)
+    val pcmBuffer = java.nio.ByteBuffer.allocate(64)
+    com.example.player.SpectrumAudioSink.handleBuffer(pcmBuffer)
+    assertTrue(com.example.player.SpectrumAudioSink.isAudioSounding.value)
+
+    com.example.player.SpectrumAudioSink.clearSoundingSignal()
+    assertFalse(com.example.player.SpectrumAudioSink.isAudioSounding.value)
+
+    com.example.player.SpectrumAudioSink.handleBuffer(java.nio.ByteBuffer.allocate(64))
+    assertTrue(com.example.player.SpectrumAudioSink.isAudioSounding.value)
+
+    com.example.player.SpectrumAudioSink.reset()
+    assertFalse(com.example.player.SpectrumAudioSink.isAudioSounding.value)
   }
 }

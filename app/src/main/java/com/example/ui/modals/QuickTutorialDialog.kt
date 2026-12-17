@@ -79,10 +79,10 @@ fun QuickTutorialDialog(
         tint = palette.accent,
         badge = "Library & Sync",
         title = "Local Library & Folder Sync",
-        description = "Your device audio scans automatically so Online, Playlists, Songs, Artists, and Folders stay organized.",
+        description = "Your device audio scans automatically so Online, Playlists, Songs, Artists, Folders, and Settings stay ready.",
         tips = listOf(
-          "Swipe across library tabs or pull down to refresh—open the Settings tab next to Folders anytime to sync, link folders, or import files.",
-          "Tracks downloaded from YT music beta save into Music/artSie/music and show up in Songs & Folders."
+          "Swipe across tabs or pull down to refresh—open Settings anytime to sync, link SAF folders, exclude folders, or import files.",
+          "Tracks saved from YT music beta go to Music/artSie/music and appear in Songs & Folders automatically."
         )
       ),
       TutorialStep(
@@ -90,43 +90,54 @@ fun QuickTutorialDialog(
         tint = Color(0xFFEC4899),
         badge = "Online • YT music beta",
         title = "Stream & Save to artSie/music",
-        description = "Open the Online tab (YT music beta) to search songs, explore charts and moods, or play continuous radio.",
+        description = "Explore the Online tab (YT music beta) to search songs, browse charts and moods, or queue continuous radio.",
         tips = listOf(
-          "Tap any result for instant background audio, or tap Download to save offline M4A/Opus files in Music/artSie/music.",
-          "Stream without signing in anytime, or use optional Sign In if YouTube asks for account verification."
+          "Tap any track for instant background audio, or tap Download to save offline M4A/Opus audio into Music/artSie/music.",
+          "Listen without signing in anytime, or use optional Sign In if YouTube asks for verification."
         )
       ),
       TutorialStep(
-        icon = AppIcons.GraphicEq,
+        icon = AppIcons.LayoutSwitch,
         tint = palette.teal,
-        badge = "Player & Stage",
-        title = "Mini Player & Clean Stage",
-        description = "Tap or swipe up the Mini Player bar anytime to open the full-screen stage and synced lyrics.",
+        badge = "Liquid Glass & Stages",
+        title = "Swipe Stage & 3 Layouts",
+        description = "Swipe up the Liquid Glass mini player to slide open Now Playing with your finger, or swipe down to dock back into the pill.",
         tips = listOf(
-          "In landscape mode, player controls hide automatically for an unobstructed vinyl and artwork stage.",
-          "Tap the active bottom tab (Playing, Lyrics, or Shuffle) anytime to show or hide playback controls."
+          "Pick Default (full cover), Vinyl (turntable with 7 finishes & draggable tonearm scrub), or Poster (curved art + headline) via ••• or Settings.",
+          "Swipe left or right across the cover art or vinyl platter anytime to skip to the previous or next track."
         )
       ),
       TutorialStep(
         icon = AppIcons.Lyrics,
         tint = Color(0xFFF59E0B),
-        badge = "Lyrics & Karaoke",
-        title = "Auto-Synced Lyrics & MIDI",
-        description = "Synced line and word-by-word lyrics load automatically from online providers alongside your local .LRC and .MID tracks.",
+        badge = "Lyrics & MIDI",
+        title = "Synced Lyrics, Offset & SF2",
+        description = "Word-by-word Kinetic Spotlight and line-synced lyrics load automatically from 7 providers alongside local .LRC and .MID files.",
         tips = listOf(
-          "Tap the 'Lyrics by …' source pill on the Lyrics stage to switch providers like YouLyPlus, BetterLyrics, SimpMusic, LRCLIB, YT Music, or NetEase.",
-          "Tap any lyric line to seek, or open ••• to edit lyrics, attach .MID/.SF2 backing audio, and export safe copies."
+          "Tap 'Lyrics by …' on the Lyrics stage to switch sources (YouLyPlus, BetterLyrics, SimpMusic, LRCLIB, YT Music, NetEase, Captions) or adjust Lyric Timing Offset.",
+          "Tap any lyric line to seek, or open ••• to edit lyrics, attach .MID/.KAR + .SF2 SoundFonts, and export Safe Copies."
+        )
+      ),
+      TutorialStep(
+        icon = AppIcons.Usb,
+        tint = Color(0xFF38BDF8),
+        badge = "Hi-Res Audio",
+        title = "Bit-Perfect USB DAC & 10-Band EQ",
+        description = "Connect a USB DAC on supported Android 14+ devices for Bit-Perfect PCM output, or shape sound with the studio FX rack.",
+        tips = listOf(
+          "Lower external amp/DAC volume before enabling Bit-Perfect USB mode in Audio Settings.",
+          "Fine-tune playback with the 10-band Equalizer, Bass Boost, Reverb, Crossfade, Playback Speed, and Sleep Timer."
         )
       ),
       TutorialStep(
         icon = AppIcons.Mic,
         tint = Color(0xFF10B981),
-        badge = "Voice & Visuals",
-        title = "Hands-Free Voice & Glass UI",
-        description = "Tap Voice in the header to play songs, shuffle favorites, skip tracks, or adjust volume using tap-to-speak commands.",
+        badge = "Voice, Cover Art & Visuals",
+        title = "Voice Control & Studio Theme",
+        description = "Tap Voice in the header for tap-to-speak commands with optional Voice TalkBack announcements.",
         tips = listOf(
-          "Open the Settings tab next to Folders for themes, wallpapers, EQ, Bass Boost, lyrics styling, and custom fonts.",
-          "Supports offline .SF2 SoundFonts and .TTF / .OTF lyric fonts with privacy-first Scoped Storage."
+          "Open ••• -> Search Cover Art to fetch replacement artwork, or edit track tags and remove/delete files safely.",
+          "Customize themes, Photo Picker wallpapers, BGV videos, .TTF/.OTF lyric fonts, and 3D tab transitions in Settings."
         )
       )
     )

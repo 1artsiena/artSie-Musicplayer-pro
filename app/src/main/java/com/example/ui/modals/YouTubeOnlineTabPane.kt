@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppSettings
@@ -78,6 +79,7 @@ fun YouTubeOnlineTabPane(
   currentTrackId: String?,
   isPlaying: Boolean = false,
   isLandscape: Boolean = false,
+  bottomContentPadding: Dp = 12.dp,
   onQueryChange: (String) -> Unit,
   onSubmitQueryOrUrl: (String?) -> Unit,
   onSelectFilter: (YouTubeSearchFilter) -> Unit,
@@ -121,7 +123,7 @@ fun YouTubeOnlineTabPane(
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .padding(horizontal = 14.dp, vertical = if (isLandscape) 10.dp else 13.dp)
+      .padding(start = 14.dp, end = 14.dp, top = if (isLandscape) 10.dp else 13.dp)
       .testTag("online_tab_pane"),
     verticalArrangement = Arrangement.spacedBy(if (isLandscape) 7.dp else 10.dp)
   ) {
@@ -365,6 +367,7 @@ fun YouTubeOnlineTabPane(
         state.showDownloadsTab -> {
           YouTubeDownloadsPane(
             downloads = downloads,
+            bottomContentPadding = bottomContentPadding,
             onRetry = { task ->
               onDownloadTrack(
                 YouTubeTrackItem(
@@ -392,7 +395,7 @@ fun YouTubeOnlineTabPane(
           val detail = state.activePlaylist
           LazyColumn(
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 12.dp)
+            contentPadding = PaddingValues(bottom = bottomContentPadding)
           ) {
             item("playlist_header") {
               YouTubePlaylistDetailHeader(
@@ -432,6 +435,7 @@ fun YouTubeOnlineTabPane(
             downloads = downloads,
             settings = settings,
             currentTrackId = currentTrackId,
+            bottomContentPadding = bottomContentPadding,
             onSelectFilter = onSelectFilter,
             onRetry = { onSubmitQueryOrUrl(null) },
             onOpenPlaylist = onOpenPlaylist,
@@ -448,6 +452,7 @@ fun YouTubeOnlineTabPane(
             downloads = downloads,
             settings = settings,
             currentTrackId = currentTrackId,
+            bottomContentPadding = bottomContentPadding,
             onSelectMood = onSelectMood,
             onOpenPlaylist = onOpenPlaylist,
             onPlayTrack = onPlayTrack,
@@ -475,6 +480,7 @@ fun YouTubeOnlineTabPane(
 @Composable
 private fun YouTubeDownloadsPane(
   downloads: Map<String, YouTubeDownloadTask>,
+  bottomContentPadding: Dp = 12.dp,
   onRetry: (YouTubeDownloadTask) -> Unit,
   onClearFinished: () -> Unit
 ) {
@@ -484,7 +490,7 @@ private fun YouTubeDownloadsPane(
   }
   LazyColumn(
     verticalArrangement = Arrangement.spacedBy(8.dp),
-    contentPadding = PaddingValues(bottom = 12.dp)
+    contentPadding = PaddingValues(bottom = bottomContentPadding)
   ) {
     item("downloads_header") {
       Row(
@@ -543,6 +549,7 @@ private fun YouTubeSearchResultsPane(
   downloads: Map<String, YouTubeDownloadTask>,
   settings: AppSettings,
   currentTrackId: String?,
+  bottomContentPadding: Dp = 12.dp,
   onSelectFilter: (YouTubeSearchFilter) -> Unit,
   onRetry: () -> Unit,
   onOpenPlaylist: (String) -> Unit,
@@ -573,7 +580,7 @@ private fun YouTubeSearchResultsPane(
 
     LazyColumn(
       verticalArrangement = Arrangement.spacedBy(9.dp),
-      contentPadding = PaddingValues(bottom = 12.dp)
+      contentPadding = PaddingValues(bottom = bottomContentPadding)
     ) {
       if (state.isSearching) {
         item("search_loading") {
@@ -620,6 +627,7 @@ private fun YouTubeHomeFeedPane(
   downloads: Map<String, YouTubeDownloadTask>,
   settings: AppSettings,
   currentTrackId: String?,
+  bottomContentPadding: Dp = 12.dp,
   onSelectMood: (YouTubeMoodCategory, Boolean) -> Unit,
   onOpenPlaylist: (String) -> Unit,
   onPlayTrack: (YouTubeTrackItem, List<YouTubeTrackItem>) -> Unit,
@@ -669,7 +677,7 @@ private fun YouTubeHomeFeedPane(
 
     LazyColumn(
       verticalArrangement = Arrangement.spacedBy(9.dp),
-      contentPadding = PaddingValues(bottom = 12.dp)
+      contentPadding = PaddingValues(bottom = bottomContentPadding)
     ) {
       if (state.isLoadingHome) {
         item("home_loading") {

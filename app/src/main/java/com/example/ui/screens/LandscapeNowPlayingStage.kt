@@ -438,6 +438,7 @@ internal fun LandscapeRechordActionRow(
         hasAudioStarted = playbackState.hasAudioStarted,
         currentPositionMs = playbackState.currentPositionMs,
         isLocalOfflineTrack = track != null && !track.isRemoteAudio,
+        isAudioSounding = playbackState.isAudioSounding,
         trackId = track?.id,
         containerColor = circleBg,
         border = circleBorder,

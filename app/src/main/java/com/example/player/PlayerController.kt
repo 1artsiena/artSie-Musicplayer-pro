@@ -65,7 +65,8 @@ data class PlaybackUiState(
   val attachedMidiName: String = "",
   val isBitPerfectActive: Boolean = false,
   val isBuffering: Boolean = false,
-  val hasAudioStarted: Boolean = false
+  val hasAudioStarted: Boolean = false,
+  val isAudioSounding: Boolean = false
 )
 
 internal fun isRemoteAudioUri(uriString: String?): Boolean {
@@ -82,9 +83,10 @@ internal fun computeIsBufferingState(
   desiredPlaying: Boolean,
   isRemoteTrack: Boolean,
   hasAudioStarted: Boolean,
-  inMidiMode: Boolean
+  inMidiMode: Boolean,
+  isAudioSounding: Boolean = false
 ): Boolean {
-  if (inMidiMode || isPlaying || !desiredPlaying) return false
+  if (inMidiMode || isPlaying || isAudioSounding || !desiredPlaying) return false
   if (playbackState != Player.STATE_BUFFERING) return false
   return isRemoteTrack || !hasAudioStarted
 }
@@ -94,9 +96,10 @@ internal fun shouldShowPlayButtonBufferSpinner(
   isPlaying: Boolean,
   hasAudioStarted: Boolean,
   currentPositionMs: Long,
-  isLocalOfflineTrack: Boolean
+  isLocalOfflineTrack: Boolean,
+  isAudioSounding: Boolean = false
 ): Boolean {
-  if (!isBuffering || isPlaying) return false
+  if (!isBuffering || isPlaying || isAudioSounding) return false
   if (isLocalOfflineTrack && (hasAudioStarted || currentPositionMs > 0L)) return false
   return true
 }
@@ -150,6 +153,7 @@ class PlayerController(private val context: Context) {
   private val bitPerfectCoordinator = BitPerfectAudioCoordinator.getInstance(context)
   @Volatile private var isBitPerfectActive: Boolean = false
   private var bitPerfectObserveJob: Job? = null
+  private var audioSoundingObserveJob: Job? = null
   var onPlaybackError: ((String) -> Unit)? = null
   var onYouTubeBotCheckRequired: ((Track?) -> Unit)? = null
 
@@ -388,13 +392,15 @@ class PlayerController(private val context: Context) {
 
       bitPerfectCoordinator.setMidiPlaybackActive(false)
       val audioTrackIsRemote = isRemoteAudioUri(findTrackById(state.currentTrackId)?.uriString)
+      val soundingNow = SpectrumAudioSink.isAudioSounding.value
       val audioBuffering = controller != null && computeIsBufferingState(
         playbackState = controller.playbackState,
         isPlaying = controller.isPlaying || wasPlaying,
         desiredPlaying = wasPlaying,
         isRemoteTrack = audioTrackIsRemote,
-        hasAudioStarted = state.hasAudioStarted || clampedPos > 0L || wasPlaying,
-        inMidiMode = false
+        hasAudioStarted = state.hasAudioStarted || clampedPos > 0L || wasPlaying || soundingNow,
+        inMidiMode = false,
+        isAudioSounding = soundingNow
       )
       _playbackState.update {
         it.copy(
@@ -405,7 +411,8 @@ class PlayerController(private val context: Context) {
           playbackSpeed = effectiveAudioSpeed(),
           volume = effectiveVolume(),
           isBitPerfectActive = isBitPerfectActive,
-          isBuffering = audioBuffering
+          isBuffering = audioBuffering,
+          isAudioSounding = soundingNow
         )
       }
 
@@ -522,13 +529,15 @@ class PlayerController(private val context: Context) {
       bitPerfectCoordinator.setMidiPlaybackActive(false)
       midiSynth.clearMidi()
       val isRemoteTrack = isRemoteAudioUri(findTrackById(newTrackId)?.uriString)
+      val soundingNow = SpectrumAudioSink.isAudioSounding.value
       val audioBuffering = controller != null && computeIsBufferingState(
         playbackState = controller.playbackState,
         isPlaying = controller.isPlaying,
         desiredPlaying = autoPlay,
         isRemoteTrack = isRemoteTrack,
-        hasAudioStarted = false,
-        inMidiMode = false
+        hasAudioStarted = soundingNow,
+        inMidiMode = false,
+        isAudioSounding = soundingNow
       )
       _playbackState.update {
         it.copy(
@@ -538,7 +547,8 @@ class PlayerController(private val context: Context) {
           playbackSpeed = effectiveAudioSpeed(),
           volume = effectiveVolume(),
           isBitPerfectActive = isBitPerfectActive,
-          isBuffering = audioBuffering
+          isBuffering = audioBuffering,
+          isAudioSounding = soundingNow
         )
       }
       if (autoPlay && controller != null) {
@@ -635,6 +645,31 @@ class PlayerController(private val context: Context) {
           }
       }
     }
+    if (audioSoundingObserveJob == null) {
+      audioSoundingObserveJob = scope.launch {
+        SpectrumAudioSink.isAudioSounding.collect { sounding ->
+          if (sounding && desiredPlaying && _playbackState.value.activeSource == PlaybackSource.AUDIO) {
+            _playbackState.update { prev ->
+              if (prev.isAudioSounding && prev.isPlaying && !prev.isBuffering && prev.hasAudioStarted) {
+                prev
+              } else {
+                prev.copy(
+                  isPlaying = true,
+                  isBuffering = false,
+                  hasAudioStarted = true,
+                  isAudioSounding = true
+                )
+              }
+            }
+            if (positionJob == null) {
+              startPositionPolling()
+            }
+          } else if (!sounding && _playbackState.value.isAudioSounding) {
+            _playbackState.update { it.copy(isAudioSounding = false) }
+          }
+        }
+      }
+    }
     if (controllerFuture != null) return
     val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
     val future = MediaController.Builder(context, token).buildAsync()
@@ -672,22 +707,26 @@ class PlayerController(private val context: Context) {
           desiredPlaying = false
         }
         val trackIsRemote = isRemoteAudioUri(findTrackById(_playbackState.value.currentTrackId)?.uriString)
+        val soundingNow = SpectrumAudioSink.isAudioSounding.value && desiredPlaying
         _playbackState.update {
-          val started = it.hasAudioStarted || isPlaying
+          val started = it.hasAudioStarted || isPlaying || soundingNow
+          val effectivePlaying = isPlaying || soundingNow
           it.copy(
-            isPlaying = isPlaying,
+            isPlaying = effectivePlaying,
             isBuffering = computeIsBufferingState(
               playbackState = controller.playbackState,
-              isPlaying = isPlaying,
+              isPlaying = effectivePlaying,
               desiredPlaying = desiredPlaying,
               isRemoteTrack = trackIsRemote,
               hasAudioStarted = started,
-              inMidiMode = false
+              inMidiMode = false,
+              isAudioSounding = soundingNow
             ),
-            hasAudioStarted = started
+            hasAudioStarted = started,
+            isAudioSounding = soundingNow
           )
         }
-        if (isPlaying) {
+        if (isPlaying || soundingNow) {
           startPositionPolling()
           triggerBackgroundNextPrefetch()
         } else {
@@ -707,7 +746,8 @@ class PlayerController(private val context: Context) {
               currentTrackId = id ?: it.currentTrackId,
               currentPositionMs = 0L,
               isBuffering = false,
-              hasAudioStarted = false
+              hasAudioStarted = false,
+              isAudioSounding = false
             )
           }
           syncQueueFromController(controller)
@@ -719,25 +759,32 @@ class PlayerController(private val context: Context) {
           return
         }
         val transitionedTrack = findTrackById(id)
-        val startedNow = controller.isPlaying || controller.currentPosition > 0L
+        if (!controller.isPlaying && reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+          SpectrumAudioSink.clearSoundingSignal()
+        }
+        val soundingNow = SpectrumAudioSink.isAudioSounding.value && desiredPlaying
+        val startedNow = controller.isPlaying || soundingNow || controller.currentPosition > 0L
         val pos = if (startedNow) controller.currentPosition.coerceAtLeast(0L) else 0L
         val dur = controller.duration.takeIf { it > 0 } ?: 0L
+        val effectivePlaying = controller.isPlaying || soundingNow
         val bufferingNow = computeIsBufferingState(
           playbackState = controller.playbackState,
-          isPlaying = controller.isPlaying,
+          isPlaying = effectivePlaying,
           desiredPlaying = desiredPlaying,
           isRemoteTrack = isRemoteAudioUri(transitionedTrack?.uriString),
           hasAudioStarted = startedNow,
-          inMidiMode = false
+          inMidiMode = false,
+          isAudioSounding = soundingNow
         )
         _playbackState.update {
           it.copy(
             currentTrackId = id ?: it.currentTrackId,
             currentPositionMs = pos,
             durationMs = dur,
-            isPlaying = controller.isPlaying,
+            isPlaying = effectivePlaying,
             isBuffering = bufferingNow,
-            hasAudioStarted = startedNow
+            hasAudioStarted = startedNow,
+            isAudioSounding = soundingNow
           )
         }
         refreshCurrentTrackMidiMeta(id ?: _playbackState.value.currentTrackId)
@@ -755,7 +802,8 @@ class PlayerController(private val context: Context) {
         if (_playbackState.value.activeSource == PlaybackSource.MIDI) return
         val dur = controller.duration.takeIf { it > 0 } ?: _playbackState.value.durationMs
         val rawPos = controller.currentPosition.coerceAtLeast(0L)
-        val playingNow = controller.isPlaying
+        val soundingNow = SpectrumAudioSink.isAudioSounding.value && desiredPlaying
+        val playingNow = controller.isPlaying || soundingNow
         val audioReadyPlaying = playingNow || (playbackState == Player.STATE_READY && rawPos > 0L)
         val trackIsRemote = isRemoteAudioUri(findTrackById(_playbackState.value.currentTrackId)?.uriString)
         _playbackState.update { prev ->
@@ -771,9 +819,11 @@ class PlayerController(private val context: Context) {
               desiredPlaying = desiredPlaying,
               isRemoteTrack = trackIsRemote,
               hasAudioStarted = started,
-              inMidiMode = false
+              inMidiMode = false,
+              isAudioSounding = soundingNow
             ),
-            hasAudioStarted = started
+            hasAudioStarted = started,
+            isAudioSounding = soundingNow
           )
         }
         if (playbackState == Player.STATE_READY && playingNow) {
@@ -946,7 +996,8 @@ class PlayerController(private val context: Context) {
     val currId = controller.currentMediaItem?.mediaId
     val inMidiMode = _playbackState.value.activeSource == PlaybackSource.MIDI
     val initialTrackIsRemote = isRemoteAudioUri(findTrackById(currId ?: _playbackState.value.currentTrackId)?.uriString)
-    val initialPlaying = if (inMidiMode) midiSynth.isPlaying() else controller.isPlaying
+    val soundingNow = !inMidiMode && SpectrumAudioSink.isAudioSounding.value && desiredPlaying
+    val initialPlaying = if (inMidiMode) midiSynth.isPlaying() else (controller.isPlaying || soundingNow)
     _playbackState.update {
       it.copy(
         currentTrackId = currId ?: it.currentTrackId,
@@ -958,9 +1009,12 @@ class PlayerController(private val context: Context) {
           isPlaying = initialPlaying,
           desiredPlaying = desiredPlaying,
           isRemoteTrack = initialTrackIsRemote,
-          hasAudioStarted = it.hasAudioStarted || initialPlaying,
-          inMidiMode = inMidiMode
+          hasAudioStarted = it.hasAudioStarted || initialPlaying || soundingNow,
+          inMidiMode = inMidiMode,
+          isAudioSounding = soundingNow
         ),
+        hasAudioStarted = it.hasAudioStarted || initialPlaying || soundingNow,
+        isAudioSounding = soundingNow,
         shuffleEnabled = controller.shuffleModeEnabled,
         repeatMode = when (controller.repeatMode) {
           Player.REPEAT_MODE_ALL -> RepeatMode.ALL
@@ -971,7 +1025,7 @@ class PlayerController(private val context: Context) {
     }
     refreshCurrentTrackMidiMeta(currId ?: _playbackState.value.currentTrackId)
     syncQueueFromController(controller)
-    if (!inMidiMode && controller.isPlaying) startPositionPolling()
+    if (!inMidiMode && (controller.isPlaying || soundingNow)) startPositionPolling()
   }
 
   private fun syncQueueFromController(controller: MediaController) {
@@ -1182,6 +1236,7 @@ class PlayerController(private val context: Context) {
     }
 
     val isRemoteTrack = isRemoteAudioUri(track.uriString)
+    SpectrumAudioSink.clearSoundingSignal()
     val controller = mediaController
     if (controller == null) {
       pendingPlayTrackId = trackId
@@ -1193,7 +1248,8 @@ class PlayerController(private val context: Context) {
           currentPositionMs = if (startPositionMs > 0L) startPositionMs else 0L,
           durationMs = track.durationMs,
           hasAudioStarted = startPositionMs > 0L,
-          isBuffering = autoPlay && isRemoteTrack
+          isBuffering = autoPlay && isRemoteTrack,
+          isAudioSounding = false
         )
       }
       connect()
@@ -1215,7 +1271,8 @@ class PlayerController(private val context: Context) {
         currentPositionMs = clampedStart,
         durationMs = track.durationMs,
         hasAudioStarted = clampedStart > 0L,
-        isBuffering = autoPlay && !stayInMidi && isRemoteTrack
+        isBuffering = autoPlay && !stayInMidi && isRemoteTrack,
+        isAudioSounding = false
       )
     }
     controller.setMediaItems(mediaItems, exoIdx, clampedStart)
@@ -1249,6 +1306,7 @@ class PlayerController(private val context: Context) {
     val shuffled = queue.shuffled()
     val firstTrack = shuffled.first()
     val firstIsRemote = isRemoteAudioUri(firstTrack.uriString)
+    SpectrumAudioSink.clearSoundingSignal()
     val controller = mediaController
     if (controller == null) {
       currentQueue = shuffled
@@ -1262,7 +1320,8 @@ class PlayerController(private val context: Context) {
           durationMs = firstTrack.durationMs,
           shuffleEnabled = true,
           hasAudioStarted = false,
-          isBuffering = autoPlay && firstIsRemote
+          isBuffering = autoPlay && firstIsRemote,
+          isAudioSounding = false
         )
       }
       connect()
@@ -1285,7 +1344,8 @@ class PlayerController(private val context: Context) {
         durationMs = firstTrack.durationMs,
         shuffleEnabled = true,
         hasAudioStarted = false,
-        isBuffering = autoPlay && !stayInMidi && firstIsRemote
+        isBuffering = autoPlay && !stayInMidi && firstIsRemote,
+        isAudioSounding = false
       )
     }
     val mediaItems = shuffled.map { it.toMediaItem() }
@@ -1345,13 +1405,15 @@ class PlayerController(private val context: Context) {
     }
     val stayInMidi = _playbackState.value.activeSource == PlaybackSource.MIDI
     val targetIsRemote = isRemoteAudioUri(targetTrack?.uriString)
+    SpectrumAudioSink.clearSoundingSignal()
     desiredPlaying = true
     _playbackState.update {
       it.copy(
         currentTrackId = trackId,
         currentPositionMs = 0L,
         hasAudioStarted = false,
-        isBuffering = !stayInMidi && targetIsRemote && !controller.isPlaying
+        isBuffering = !stayInMidi && targetIsRemote && !controller.isPlaying,
+        isAudioSounding = false
       )
     }
     controller.seekToDefaultPosition(targetIdx)
@@ -1521,9 +1583,10 @@ class PlayerController(private val context: Context) {
     rampJob?.cancel()
     pausedByVoiceDuck = false
     desiredPlaying = false
+    SpectrumAudioSink.clearSoundingSignal()
     midiSynth.pause()
     mediaController?.pause()
-    _playbackState.update { it.copy(isPlaying = false, isBuffering = false) }
+    _playbackState.update { it.copy(isPlaying = false, isBuffering = false, isAudioSounding = false) }
   }
 
   fun isPlaybackActiveOrPending(): Boolean {
@@ -1714,6 +1777,7 @@ class PlayerController(private val context: Context) {
     desiredPlaying = true
     pausedByVoiceDuck = false
     if (controller.hasNextMediaItem()) {
+      SpectrumAudioSink.clearSoundingSignal()
       controller.seekToNextMediaItem()
       val nextId = controller.currentMediaItem?.mediaId
       val nextTrack = findTrackById(nextId)
@@ -1729,7 +1793,8 @@ class PlayerController(private val context: Context) {
         desiredPlaying = true,
         isRemoteTrack = isRemoteAudioUri(nextTrack?.uriString),
         hasAudioStarted = false,
-        inMidiMode = stayInMidi
+        inMidiMode = stayInMidi,
+        isAudioSounding = false
       )
       _playbackState.update {
         it.copy(
@@ -1737,7 +1802,8 @@ class PlayerController(private val context: Context) {
           currentPositionMs = 0L,
           isPlaying = if (stayInMidi) it.isPlaying else controller.isPlaying,
           hasAudioStarted = false,
-          isBuffering = nextBuffering
+          isBuffering = nextBuffering,
+          isAudioSounding = false
         )
       }
       syncQueueFromController(controller)
@@ -1772,6 +1838,7 @@ class PlayerController(private val context: Context) {
     desiredPlaying = true
     pausedByVoiceDuck = false
     if (controller.hasPreviousMediaItem()) {
+      SpectrumAudioSink.clearSoundingSignal()
       controller.seekToPreviousMediaItem()
       val prevId = controller.currentMediaItem?.mediaId
       val prevTrack = findTrackById(prevId)
@@ -1787,7 +1854,8 @@ class PlayerController(private val context: Context) {
         desiredPlaying = true,
         isRemoteTrack = isRemoteAudioUri(prevTrack?.uriString),
         hasAudioStarted = false,
-        inMidiMode = stayInMidi
+        inMidiMode = stayInMidi,
+        isAudioSounding = false
       )
       _playbackState.update {
         it.copy(
@@ -1795,7 +1863,8 @@ class PlayerController(private val context: Context) {
           currentPositionMs = 0L,
           isPlaying = if (stayInMidi) it.isPlaying else controller.isPlaying,
           hasAudioStarted = false,
-          isBuffering = prevBuffering
+          isBuffering = prevBuffering,
+          isAudioSounding = false
         )
       }
       syncQueueFromController(controller)
@@ -1882,6 +1951,7 @@ class PlayerController(private val context: Context) {
     rampJob?.cancel()
     pausedByVoiceDuck = false
     desiredPlaying = false
+    SpectrumAudioSink.clearSoundingSignal()
     bitPerfectCoordinator.setMidiPlaybackActive(false)
     midiSynth.clearMidi()
     mediaController?.stop()
@@ -1899,7 +1969,8 @@ class PlayerController(private val context: Context) {
         attachedMidiName = "",
         isBitPerfectActive = false,
         isBuffering = false,
-        hasAudioStarted = false
+        hasAudioStarted = false,
+        isAudioSounding = false
       )
     }
   }
@@ -1910,16 +1981,20 @@ class PlayerController(private val context: Context) {
       while (isActive) {
         if (_playbackState.value.activeSource == PlaybackSource.AUDIO) {
           val controller = mediaController
-          if (controller != null && controller.isPlaying && controller.playbackState == Player.STATE_READY) {
+          val controllerPlaying = controller != null && controller.isPlaying
+          val soundingNow = SpectrumAudioSink.isAudioSounding.value && desiredPlaying
+          if (controller != null && (controllerPlaying || soundingNow)) {
             val pos = controller.currentPosition.coerceAtLeast(0L)
             val dur = controller.duration.takeIf { it > 0 } ?: _playbackState.value.durationMs
-            _playbackState.update {
-              it.copy(
+            _playbackState.update { prev ->
+              val started = prev.hasAudioStarted || controllerPlaying || soundingNow || pos > 0L
+              prev.copy(
                 currentPositionMs = pos,
                 durationMs = dur,
-                isPlaying = true,
+                isPlaying = controllerPlaying || soundingNow,
                 isBuffering = false,
-                hasAudioStarted = true
+                hasAudioStarted = started,
+                isAudioSounding = soundingNow
               )
             }
           }
@@ -1937,6 +2012,8 @@ class PlayerController(private val context: Context) {
   fun release() {
     bitPerfectObserveJob?.cancel()
     bitPerfectObserveJob = null
+    audioSoundingObserveJob?.cancel()
+    audioSoundingObserveJob = null
     stopPositionPolling()
     queuePrepareJob?.cancel()
     queueSyncJob?.cancel()
