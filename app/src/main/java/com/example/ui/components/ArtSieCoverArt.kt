@@ -21,7 +21,8 @@ fun CoverArtImage(
   showTextInEmblem: Boolean = true,
   thumbnailSizeDp: Dp? = null,
   cacheOnly: Boolean = false,
-  highQuality: Boolean = false
+  highQuality: Boolean = false,
+  disableCrossfade: Boolean = false
 ) {
   val themeConfig = LocalThemeConfig.current
   val density = LocalDensity.current
@@ -60,7 +61,7 @@ fun CoverArtImage(
       targetSizePx = targetPx ?: if (highQuality) 1440 else 640,
       allowRgb565 = !highQuality,
       filterQuality = if (highQuality) FilterQuality.High else FilterQuality.Low,
-      crossfade = targetPx == null,
+      crossfade = if (disableCrossfade) false else (targetPx == null),
       cacheOnly = cacheOnly,
       fallbackResId = R.drawable.artsie_cover_art,
       modifier = modifier

@@ -75,6 +75,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import com.example.ui.components.BlurredDropdownMenu
 import com.example.ui.components.BlurredMenuDivider
 import com.example.ui.components.blurredMenuItemColors
+import com.example.ui.components.prewarmCoverArtBitmap
 import com.example.ui.icons.AppIcons
 import com.example.ui.modals.NowPlayingLayoutPickerModal
 import androidx.compose.material3.CircularProgressIndicator
@@ -333,6 +334,42 @@ fun FullScreenPlayerSheet(
     !playbackState.isPlaying &&
     playbackState.currentPositionMs == 0L
   val effectiveArtworkPath = track?.artworkPath
+  val resolvedNextTrack = nextTrack ?: upNextTracks.firstOrNull()
+
+  LaunchedEffect(
+    track?.id,
+    track?.artworkPath,
+    prevTrack?.id,
+    prevTrack?.artworkPath,
+    resolvedNextTrack?.id,
+    resolvedNextTrack?.artworkPath,
+    deferUncachedRemoteArtwork,
+    isSplitPane,
+    expandP > 0.05f
+  ) {
+    if (!isSplitPane && expandP <= 0.05f) return@LaunchedEffect
+    prewarmCoverArtBitmap(
+      context = context,
+      artworkPath = track?.artworkPath,
+      targetSizePx = 1440,
+      highQuality = true,
+      allowNetworkFetch = !deferUncachedRemoteArtwork
+    )
+    prewarmCoverArtBitmap(
+      context = context,
+      artworkPath = resolvedNextTrack?.artworkPath,
+      targetSizePx = 1440,
+      highQuality = true,
+      allowNetworkFetch = false
+    )
+    prewarmCoverArtBitmap(
+      context = context,
+      artworkPath = prevTrack?.artworkPath,
+      targetSizePx = 1440,
+      highQuality = true,
+      allowNetworkFetch = false
+    )
+  }
 
   val backdropSuppressed = (isSplitPane || isLandscape) && !themeConfig.showBgInLandscape
   val bgImageModel by produceState<Any?>(
@@ -710,6 +747,8 @@ fun FullScreenPlayerSheet(
                   NowPlayingLayout.DEFAULT -> {
                     DefaultNowPlayingPortraitStage(
                       track = track,
+                      prevTrack = prevTrack,
+                      nextTrack = resolvedNextTrack,
                       playbackState = playbackState,
                       positionMsProvider = positionMsProvider,
                       deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,
@@ -823,6 +862,8 @@ fun FullScreenPlayerSheet(
                   NowPlayingLayout.CURVED_COVER -> {
                     CurvedCoverPortraitStage(
                       track = track,
+                      prevTrack = prevTrack,
+                      nextTrack = resolvedNextTrack,
                       playbackState = playbackState,
                       positionMsProvider = positionMsProvider,
                       deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,
@@ -1136,6 +1177,8 @@ fun FullScreenPlayerSheet(
                   if (settings.nowPlayingLayout == NowPlayingLayout.CURVED_COVER) {
                     CurvedCoverLandscapeStage(
                       track = track,
+                      prevTrack = prevTrack,
+                      nextTrack = resolvedNextTrack,
                       playbackState = playbackState,
                       positionMsProvider = positionMsProvider,
                       deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,

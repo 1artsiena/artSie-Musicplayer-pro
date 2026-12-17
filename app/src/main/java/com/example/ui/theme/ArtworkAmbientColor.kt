@@ -7,9 +7,11 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -361,6 +363,13 @@ object ArtworkAmbientColorCache {
     paletteCache.put(key, palette)
   }
 
+  fun evict(artworkPath: String?) {
+    val clean = artworkPath?.trim()?.takeIf { it.isNotEmpty() } ?: return
+    colorCache.remove("$clean|dark=true")
+    colorCache.remove("$clean|dark=false")
+    paletteCache.remove(clean)
+  }
+
   fun clear() {
     colorCache.evictAll()
     paletteCache.evictAll()
@@ -387,20 +396,16 @@ fun rememberArtworkAmbientColor(
   val cachedColor = remember(normalizedKey) {
     normalizedKey?.let { ArtworkAmbientColorCache.get(it) }
   }
+  var asyncArgb by remember(normalizedKey) { mutableStateOf<Int?>(null) }
 
-  val extractedArgb by produceState<Int?>(
-    initialValue = cachedColor,
-    key1 = normalizedKey,
-    key2 = enabled,
-    key3 = fallbackArgb
-  ) {
+  LaunchedEffect(normalizedKey, enabled, fallbackArgb) {
     if (!enabled || normalizedKey == null || artworkPath.isNullOrBlank()) {
-      value = null
-      return@produceState
+      asyncArgb = null
+      return@LaunchedEffect
     }
     ArtworkAmbientColorCache.get(normalizedKey)?.let {
-      value = it
-      return@produceState
+      asyncArgb = it
+      return@LaunchedEffect
     }
 
     val model: Any = when {
@@ -428,8 +433,10 @@ fun rememberArtworkAmbientColor(
         null
       }
     }
-    value = computed
+    asyncArgb = computed
   }
+
+  val extractedArgb = asyncArgb ?: cachedColor
 
   val targetColor = remember(extractedArgb, fallbackColor) {
     extractedArgb?.let(::Color) ?: fallbackColor
@@ -467,20 +474,16 @@ fun rememberNowPlayingAmbientPalette(
   val cachedPalette = remember(cleanKey) {
     cleanKey?.let { ArtworkAmbientColorCache.getPalette(it) }
   }
+  var asyncPalette by remember(cleanKey) { mutableStateOf<ArtworkAmbientPaletteArgb?>(null) }
 
-  val extractedPalette by produceState<ArtworkAmbientPaletteArgb?>(
-    initialValue = cachedPalette,
-    key1 = cleanKey,
-    key2 = enabled,
-    key3 = fallbackPrimaryArgb
-  ) {
+  LaunchedEffect(cleanKey, enabled, fallbackPrimaryArgb) {
     if (!enabled || cleanKey == null || artworkPath.isNullOrBlank()) {
-      value = null
-      return@produceState
+      asyncPalette = null
+      return@LaunchedEffect
     }
     ArtworkAmbientColorCache.getPalette(cleanKey)?.let {
-      value = it
-      return@produceState
+      asyncPalette = it
+      return@LaunchedEffect
     }
 
     val model: Any = when {
@@ -510,8 +513,10 @@ fun rememberNowPlayingAmbientPalette(
         null
       }
     }
-    value = computed
+    asyncPalette = computed
   }
+
+  val extractedPalette = asyncPalette ?: cachedPalette
 
   val targetPrimary = remember(extractedPalette, fallbackPrimary) {
     extractedPalette?.let { Color(it.primaryArgb) } ?: fallbackPrimary

@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -107,6 +106,7 @@ import com.example.model.isRemoteAudio
 import com.example.player.PlaybackUiState
 import com.example.player.shouldShowPlayButtonBufferSpinner
 import com.example.ui.components.CoverArtImage
+import com.example.ui.components.CoverArtSlideCarousel
 import com.example.ui.components.LocalSharedArtworkTransition
 import com.example.ui.components.SwipeableNowPlayingSingleLineLyrics
 import com.example.ui.components.VinylTurntableStage
@@ -212,6 +212,8 @@ internal fun buildEditorialHeadlineAnnotated(
 @Composable
 internal fun DefaultNowPlayingPortraitStage(
   track: Track?,
+  prevTrack: Track? = null,
+  nextTrack: Track? = null,
   playbackState: PlaybackUiState,
   positionMsProvider: () -> Long,
   deferUncachedRemoteArtwork: Boolean,
@@ -276,9 +278,6 @@ internal fun DefaultNowPlayingPortraitStage(
   )
   var isScrubbing by remember { mutableStateOf(false) }
   var scrubProgress by remember { mutableFloatStateOf(0f) }
-  val swipeOffsetPx = remember { Animatable(0f) }
-  val latestOnNext by rememberUpdatedState(onNext)
-  val latestOnSwipePrev by rememberUpdatedState(onSwipePrev)
   val latestOnSeekTo by rememberUpdatedState(onSeekTo)
   val latestDurationMs by rememberUpdatedState(durationMs)
 
@@ -288,13 +287,11 @@ internal fun DefaultNowPlayingPortraitStage(
     ?: "Playing from Songs"
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-    val stageW = maxWidth
     val stageH = maxHeight
-    val widthPx = with(density) { stageW.toPx() }
     val heroFraction = if (compact || stageH < 660.dp) 0.43f else 0.47f
     val heroHeightDp = stageH * heroFraction
 
-    // 1. Full-bleed Edge-to-Edge Artwork Hero with Seamless Bottom Ambient Dissolve
+    // 1. Full-bleed Edge-to-Edge Artwork Hero with Interactive Slide Carousel & Seamless Bottom Dissolve
     Box(
       modifier = Modifier
         .fillMaxWidth()
@@ -314,39 +311,20 @@ internal fun DefaultNowPlayingPortraitStage(
             )
           }
         }
-        .pointerInput(track?.id) {
-          detectHorizontalDragGestures(
-            onDragEnd = {
-              val dx = swipeOffsetPx.value
-              val threshold = widthPx * 0.16f
-              scope.launch {
-                if (dx <= -threshold) {
-                  latestOnNext()
-                } else if (dx >= threshold) {
-                  latestOnSwipePrev()
-                }
-                swipeOffsetPx.animateTo(0f, spring(stiffness = 460f, dampingRatio = 0.82f))
-              }
-            },
-            onDragCancel = {
-              scope.launch { swipeOffsetPx.animateTo(0f, spring(stiffness = 460f, dampingRatio = 0.82f)) }
-            },
-            onHorizontalDrag = { change, dragAmount ->
-              change.consume()
-              scope.launch {
-                swipeOffsetPx.snapTo((swipeOffsetPx.value + dragAmount).coerceIn(-widthPx * 0.35f, widthPx * 0.35f))
-              }
-            }
-          )
-        }
     ) {
-      Box(
+      CoverArtSlideCarousel(
+        track = track,
+        prevTrack = prevTrack,
+        nextTrack = nextTrack,
+        deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,
+        isStageVisible = isStageVisible,
+        centerLabelAlpha = centerLabelAlpha,
+        onSwipeNext = onNext,
+        onSwipePrev = onSwipePrev,
         modifier = Modifier
           .fillMaxSize()
           .graphicsLayer {
             compositingStrategy = CompositingStrategy.Offscreen
-            translationX = swipeOffsetPx.value * 0.24f
-            alpha = centerLabelAlpha
           }
           .drawWithContent {
             drawContent()
@@ -362,22 +340,7 @@ internal fun DefaultNowPlayingPortraitStage(
               blendMode = BlendMode.DstIn
             )
           }
-      ) {
-        Crossfade(
-          targetState = track?.id to track?.artworkPath,
-          animationSpec = tween(durationMillis = 280),
-          label = "defaultArtworkCrossfade",
-          modifier = Modifier.fillMaxSize()
-        ) { (_, artPath) ->
-          CoverArtImage(
-            artworkPath = artPath,
-            contentDescription = track?.title ?: "Album art",
-            cacheOnly = deferUncachedRemoteArtwork,
-            highQuality = true,
-            modifier = Modifier.fillMaxSize()
-          )
-        }
-      }
+      )
 
       // Subtle top scrim for handle & "Playing from..." readability on bright art
       Box(

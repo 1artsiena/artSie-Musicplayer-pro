@@ -6,9 +6,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -29,7 +27,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -103,7 +100,7 @@ import com.example.model.PlaybackSource
 import com.example.model.PlayerSheetTab
 import com.example.model.Track
 import com.example.player.PlaybackUiState
-import com.example.ui.components.CoverArtImage
+import com.example.ui.components.CoverArtSlideCarousel
 import com.example.ui.components.LocalSharedArtworkTransition
 import com.example.ui.components.buildNowPlayingWordSwipeAnnotatedText
 import com.example.ui.components.resolveNowPlayingWordSwipePalette
@@ -267,6 +264,8 @@ private fun landscapeCurvedHeroShape(): Shape = GenericShape { size, _ ->
 @Composable
 internal fun CurvedCoverPortraitStage(
   track: Track?,
+  prevTrack: Track? = null,
+  nextTrack: Track? = null,
   playbackState: PlaybackUiState,
   positionMsProvider: () -> Long,
   deferUncachedRemoteArtwork: Boolean,
@@ -337,9 +336,6 @@ internal fun CurvedCoverPortraitStage(
 
   var isScrubbing by remember { mutableStateOf(false) }
   var scrubProgress by remember { mutableFloatStateOf(0f) }
-  val swipeOffsetPx = remember { Animatable(0f) }
-  val latestOnNext by rememberUpdatedState(onNext)
-  val latestOnSwipePrev by rememberUpdatedState(onSwipePrev)
   val latestOnSeekTo by rememberUpdatedState(onSeekTo)
   val latestDurationMs by rememberUpdatedState(durationMs)
 
@@ -401,38 +397,17 @@ internal fun CurvedCoverPortraitStage(
           scaleY = 0.96f + 0.04f * artworkRevealProgress
         }
         .clip(heroShape)
-        .pointerInput(track?.id) {
-          detectHorizontalDragGestures(
-            onDragEnd = {
-              val dx = swipeOffsetPx.value
-              val threshold = widthPx * 0.16f
-              scope.launch {
-                if (dx <= -threshold) {
-                  latestOnNext()
-                } else if (dx >= threshold) {
-                  latestOnSwipePrev()
-                }
-                swipeOffsetPx.animateTo(0f, spring(stiffness = 460f, dampingRatio = 0.82f))
-              }
-            },
-            onDragCancel = {
-              scope.launch { swipeOffsetPx.animateTo(0f, spring(stiffness = 460f, dampingRatio = 0.82f)) }
-            },
-            onHorizontalDrag = { change, dragAmount ->
-              if (change.position.y <= bezierSpec.p0.y) {
-                change.consume()
-                scope.launch {
-                  swipeOffsetPx.snapTo((swipeOffsetPx.value + dragAmount).coerceIn(-widthPx * 0.35f, widthPx * 0.35f))
-                }
-              }
-            }
-          )
-        }
     ) {
-      Crossfade(
-        targetState = track?.id to track?.artworkPath,
-        animationSpec = tween(durationMillis = 280),
-        label = "curvedPortraitArtworkCrossfade",
+      CoverArtSlideCarousel(
+        track = track,
+        prevTrack = prevTrack,
+        nextTrack = nextTrack,
+        deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,
+        isStageVisible = isStageVisible,
+        centerLabelAlpha = centerLabelAlpha,
+        canStartHorizontalDrag = { downPos -> downPos.y <= bezierSpec.p0.y },
+        onSwipeNext = onNext,
+        onSwipePrev = onSwipePrev,
         modifier = Modifier
           .fillMaxWidth()
           .height(heroLeftYDp + 6.dp)
@@ -446,19 +421,7 @@ internal fun CurvedCoverPortraitStage(
               )
             }
           }
-          .graphicsLayer {
-            translationX = swipeOffsetPx.value * 0.24f
-            alpha = centerLabelAlpha
-          }
-      ) { (_, artPath) ->
-        CoverArtImage(
-          artworkPath = artPath,
-          contentDescription = track?.title ?: "Album art",
-          cacheOnly = deferUncachedRemoteArtwork,
-          highQuality = true,
-          modifier = Modifier.fillMaxSize()
-        )
-      }
+      )
 
       // Subtle top gradient scrim so status bar & collapse pill remain legible on bright covers
       Box(
@@ -743,6 +706,8 @@ internal fun CurvedCoverPortraitStage(
 @Composable
 internal fun CurvedCoverLandscapeStage(
   track: Track?,
+  prevTrack: Track? = null,
+  nextTrack: Track? = null,
   playbackState: PlaybackUiState,
   positionMsProvider: () -> Long,
   deferUncachedRemoteArtwork: Boolean,
@@ -836,9 +801,6 @@ internal fun CurvedCoverLandscapeStage(
 
   var isScrubbing by remember { mutableStateOf(false) }
   var scrubProgress by remember { mutableFloatStateOf(0f) }
-  val swipeOffsetPx = remember { Animatable(0f) }
-  val latestOnNext by rememberUpdatedState(onNext)
-  val latestOnSwipePrev by rememberUpdatedState(onSwipePrev)
   val latestOnSeekTo by rememberUpdatedState(onSeekTo)
   val latestDurationMs by rememberUpdatedState(durationMs)
 
@@ -877,38 +839,17 @@ internal fun CurvedCoverLandscapeStage(
           scaleY = 0.96f + 0.04f * artworkRevealProgress
         }
         .clip(heroShape)
-        .pointerInput(track?.id) {
-          detectHorizontalDragGestures(
-            onDragEnd = {
-              val dx = swipeOffsetPx.value
-              val threshold = widthPx * 0.11f
-              scope.launch {
-                if (dx <= -threshold) {
-                  latestOnNext()
-                } else if (dx >= threshold) {
-                  latestOnSwipePrev()
-                }
-                swipeOffsetPx.animateTo(0f, spring(stiffness = 460f, dampingRatio = 0.82f))
-              }
-            },
-            onDragCancel = {
-              scope.launch { swipeOffsetPx.animateTo(0f, spring(stiffness = 460f, dampingRatio = 0.82f)) }
-            },
-            onHorizontalDrag = { change, dragAmount ->
-              if (change.position.x <= bezierSpec.p0.x) {
-                change.consume()
-                scope.launch {
-                  swipeOffsetPx.snapTo((swipeOffsetPx.value + dragAmount).coerceIn(-widthPx * 0.25f, widthPx * 0.25f))
-                }
-              }
-            }
-          )
-        }
     ) {
-      Crossfade(
-        targetState = track?.id to track?.artworkPath,
-        animationSpec = tween(durationMillis = 280),
-        label = "curvedLandscapeArtworkCrossfade",
+      CoverArtSlideCarousel(
+        track = track,
+        prevTrack = prevTrack,
+        nextTrack = nextTrack,
+        deferUncachedRemoteArtwork = deferUncachedRemoteArtwork,
+        isStageVisible = isStageVisible,
+        centerLabelAlpha = centerLabelAlpha,
+        canStartHorizontalDrag = { downPos -> downPos.x <= bezierSpec.p0.x },
+        onSwipeNext = onNext,
+        onSwipePrev = onSwipePrev,
         modifier = Modifier
           .fillMaxHeight()
           .width(stageW * 0.48f)
@@ -921,19 +862,7 @@ internal fun CurvedCoverLandscapeStage(
               )
             }
           }
-          .graphicsLayer {
-            translationX = swipeOffsetPx.value * 0.22f
-            alpha = centerLabelAlpha
-          }
-      ) { (_, artPath) ->
-        CoverArtImage(
-          artworkPath = artPath,
-          contentDescription = track?.title ?: "Album art",
-          cacheOnly = deferUncachedRemoteArtwork,
-          highQuality = true,
-          modifier = Modifier.fillMaxSize()
-        )
-      }
+      )
     }
 
     // 2. Curved Vertical Scrub Arc along right curve of landscape artwork

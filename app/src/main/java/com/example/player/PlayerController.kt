@@ -2038,6 +2038,7 @@ class PlayerController(private val context: Context) {
     val artUri = artworkPath?.takeIf { it.isNotBlank() }?.let { path ->
       when {
         path.startsWith("http://", true) || path.startsWith("https://", true) -> null
+        path.startsWith("msthumb://", true) -> null
         path.startsWith("content://") || path.startsWith("file://") -> Uri.parse(path)
         else -> Uri.fromFile(File(path))
       }

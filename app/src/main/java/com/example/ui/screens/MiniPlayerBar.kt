@@ -746,10 +746,11 @@ fun MiniPlayerBar(
           val isRemoteArt = currentTrack?.artworkPath?.let {
             it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
           } == true
-          val allowArtworkLoad = playbackState.hasAudioStarted ||
+          val allowArtworkLoad = !isRemoteArt ||
+            playbackState.hasAudioStarted ||
             playbackState.isPlaying ||
             playbackState.currentPositionMs > 0L ||
-            (!playbackState.isBuffering && !isRemoteArt)
+            !playbackState.isBuffering
           val miniCornerPx = remember(density.density) { with(density) { 23.dp.toPx() } }
           val hideMiniOrigin = sharedTransition?.shouldHideMiniPlayerOrigin() == true
 

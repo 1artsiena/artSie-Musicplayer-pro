@@ -34,6 +34,8 @@ import com.example.model.AttachedMidi
 import com.example.model.CustomLyricsFont
 import com.example.model.LinkedFolder
 import com.example.model.LyricLine
+import com.example.ui.components.LocalBitmapCache
+import com.example.ui.theme.ArtworkAmbientColorCache
 import com.example.ui.theme.evictCachedCustomFont
 import com.example.model.MainTab
 import com.example.model.PlaybackSource
@@ -1354,6 +1356,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         }
         return@launch
       }
+      LocalBitmapCache.evictSource(track.artworkPath)
+      LocalBitmapCache.evictSource(savedPath)
+      ArtworkAmbientColorCache.evict(track.artworkPath)
+      ArtworkAmbientColorCache.evict(savedPath)
       youtubeController.updateStreamTrackArtwork(track.id, savedPath)
       playerController.updateTrackArtworkInQueue(track.id, savedPath)
       _coverSearchState.update { it.copy(isSaving = false) }

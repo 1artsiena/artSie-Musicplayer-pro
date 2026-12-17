@@ -14,13 +14,15 @@ import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -147,6 +149,27 @@ object LocalBitmapCache {
     missingThumbCache.put(key, true)
   }
 
+  fun evictSource(rawSource: String?) {
+    val clean = rawSource?.trim()?.takeIf { it.isNotEmpty() } ?: return
+    val prefixes = listOf("any:$clean", "file:$clean", "uri:$clean")
+    val snapshotKeys = cache.snapshot().keys.toList()
+    for (key in snapshotKeys) {
+      val keyPrefix = key.substringBefore("|px=")
+      if (prefixes.any { p -> keyPrefix == p || keyPrefix.startsWith("$p:") }) {
+        cache.remove(key)
+        prefixIndex.remove(keyPrefix, key)
+      }
+    }
+    prefixes.forEach { prefixIndex.remove(it) }
+    val missingKeys = missingThumbCache.snapshot().keys.toList()
+    for (key in missingKeys) {
+      val keyPrefix = key.substringBefore("|px=")
+      if (prefixes.any { p -> keyPrefix == p || keyPrefix.startsWith("$p:") }) {
+        missingThumbCache.remove(key)
+      }
+    }
+  }
+
   @Suppress("DEPRECATION")
   fun onTrimMemory(level: Int) {
     when {
@@ -163,6 +186,53 @@ object LocalBitmapCache {
     cache.evictAll()
     prefixIndex.clear()
     missingThumbCache.evictAll()
+  }
+}
+
+private fun resolveImageModel(rawPath: String?): Any? {
+  val clean = rawPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+  return when {
+    clean.startsWith(MEDIASTORE_THUMB_PREFIX) -> clean
+    clean.startsWith("http://", true) || clean.startsWith("https://", true) -> clean
+    clean.startsWith("content://") || clean.startsWith("file://") || clean.startsWith("android.resource://") ->
+      Uri.parse(clean)
+    else -> File(clean)
+  }
+}
+
+suspend fun prewarmCoverArtBitmap(
+  context: Context,
+  artworkPath: String?,
+  targetSizePx: Int = 1440,
+  highQuality: Boolean = true,
+  allowNetworkFetch: Boolean = false
+) {
+  val model = resolveImageModel(artworkPath) ?: return
+  val allowRgb565 = !highQuality
+  val cacheKey = fastUiImageCacheKey(model, targetSizePx, allowRgb565)
+  if (LocalBitmapCache.get(cacheKey) != null) return
+  if (model is File && LocalBitmapCache.isKnownMissing(cacheKey)) return
+  withContext(localImageDecodeDispatcher) {
+    val exactKey = if (model is File) {
+      normalizeImageCacheKey(model, targetSizePx, allowRgb565)
+    } else {
+      cacheKey
+    }
+    val hit = LocalBitmapCache.get(cacheKey) ?: if (exactKey != cacheKey) LocalBitmapCache.get(exactKey) else null
+    if (hit != null) return@withContext
+    val decoded = decodeSampledImageBitmap(
+      context = context,
+      source = model,
+      targetPx = targetSizePx,
+      allowRgb565 = allowRgb565,
+      allowNetworkFetch = allowNetworkFetch
+    )
+    if (decoded != null) {
+      LocalBitmapCache.put(cacheKey, decoded)
+      if (exactKey != cacheKey) LocalBitmapCache.put(exactKey, decoded)
+    } else if (model is File && !model.exists()) {
+      LocalBitmapCache.markMissing(cacheKey)
+    }
   }
 }
 
@@ -200,26 +270,22 @@ fun LocalAsyncImage(
     fastUiImageCacheKey(model, targetSizePx, allowRgb565)
   }
   val sourcePrefix = remember(cacheKey) { cacheKey.substringBefore("|px=") }
-  val cachedImmediate = remember(cacheKey, sourcePrefix) {
+  val immediateBitmap = remember(cacheKey, sourcePrefix) {
     LocalBitmapCache.get(cacheKey) ?: LocalBitmapCache.findAnyForSourcePrefix(sourcePrefix)
   }
-  val knownMissing = remember(cacheKey) {
-    model is File && LocalBitmapCache.isKnownMissing(cacheKey)
+  var asyncDecodedState by remember(cacheKey) {
+    mutableStateOf<Pair<ImageBitmap?, Boolean>?>(null)
   }
 
-  val decodedState by produceState<Pair<ImageBitmap?, Boolean>>(
-    initialValue = (cachedImmediate to false),
-    key1 = cacheKey,
-    key2 = cacheOnly
-  ) {
+  LaunchedEffect(cacheKey, cacheOnly) {
     val exactImmediate = LocalBitmapCache.get(cacheKey)
     if (exactImmediate != null) {
-      value = exactImmediate to false
-      return@produceState
+      asyncDecodedState = exactImmediate to false
+      return@LaunchedEffect
     }
     if (model is File && LocalBitmapCache.isKnownMissing(cacheKey)) {
-      value = null to false
-      return@produceState
+      asyncDecodedState = null to false
+      return@LaunchedEffect
     }
     val bmp = withContext(localImageDecodeDispatcher) {
       val exactKey = if (model is File) {
@@ -244,20 +310,19 @@ fun LocalAsyncImage(
         LocalBitmapCache.findAnyForSourcePrefix(sourcePrefix)
       }
     }
-    value = bmp to (bmp != null)
+    asyncDecodedState = bmp to (bmp != null && immediateBitmap == null)
   }
 
-  val activeBitmap = decodedState.first
-  val loadedAsync = decodedState.second
+  val activeBitmap = asyncDecodedState?.first ?: immediateBitmap
+  val loadedAsync = asyncDecodedState?.second == true
 
   if (activeBitmap != null) {
     val alphaModifier = if (crossfade && loadedAsync) {
-      val fadeAlpha by animateFloatAsState(
-        targetValue = 1f,
-        animationSpec = tween(durationMillis = 160),
-        label = "localImageFade"
-      )
-      Modifier.graphicsLayer { alpha = fadeAlpha }
+      val fadeAlpha = remember(cacheKey) { Animatable(0f) }
+      LaunchedEffect(cacheKey) {
+        fadeAlpha.animateTo(1f, tween(durationMillis = 160))
+      }
+      Modifier.graphicsLayer { alpha = fadeAlpha.value }
     } else {
       Modifier
     }
@@ -483,11 +548,9 @@ private fun decodeMediaStoreThumbnailBitmap(
     }
   }.getOrNull()
 
-  return if (preferFullResolution) {
-    loadEmbeddedPicture() ?: loadAlbumArtUri() ?: loadPlatformThumbnail()
-  } else {
-    loadPlatformThumbnail() ?: loadAlbumArtUri() ?: loadEmbeddedPicture()
-  }
+  // Always extract embedded artwork from the audio file first so shared MediaStore albumIds
+  // (e.g., "Download" or "Unknown Album") never leak another song's cover into Mini Player or lists.
+  return loadEmbeddedPicture() ?: loadPlatformThumbnail() ?: loadAlbumArtUri()
 }
 
 private fun openUriStream(context: Context, uri: Uri): InputStream? {
