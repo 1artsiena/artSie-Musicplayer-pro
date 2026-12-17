@@ -252,7 +252,6 @@ internal fun DefaultNowPlayingPortraitStage(
   onOpenSleepTimer: () -> Unit,
   onOpenSettings: () -> Unit,
   onOpenLayoutPicker: () -> Unit,
-  onToggleOrientation: () -> Unit = {},
   onSelectTab: (PlayerSheetTab) -> Unit,
   lyricsOffsetMs: Long = 0L,
   onOpenAlbum: () -> Unit = {},
@@ -474,21 +473,6 @@ internal fun DefaultNowPlayingPortraitStage(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-          RechordCircleActionButton(
-            size = circleSize,
-            containerColor = circleBg,
-            border = circleBorder,
-            onClick = onToggleOrientation,
-            modifier = Modifier.testTag("fs_rotate_orientation_button")
-          ) {
-            Icon(
-              imageVector = AppIcons.ScreenRotation,
-              contentDescription = "Switch to landscape mode",
-              tint = activePrimaryTint,
-              modifier = Modifier.size(if (compact) 17.dp else 19.dp)
-            )
-          }
-
           RechordCircleActionButton(
             size = circleSize,
             containerColor = circleBg,

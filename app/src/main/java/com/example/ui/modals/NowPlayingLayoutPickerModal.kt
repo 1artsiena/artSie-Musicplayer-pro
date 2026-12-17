@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,14 +27,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
@@ -47,7 +52,6 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -122,20 +126,12 @@ internal fun NowPlayingLayoutPickerModal(
 
   val layouts = NowPlayingLayout.entries
   val appearances = VinylAppearance.entries
-  val listState = rememberLazyListState(
-    initialFirstVisibleItemIndex = layouts.indexOf(currentLayout).coerceAtLeast(0)
-  )
 
   val displayTitle = trackTitle.takeIf { it.isNotBlank() } ?: "Follow the rhythm"
   val displayArtist = trackArtist.takeIf { it.isNotBlank() } ?: "artSie Music pro"
   val displayPlayingFrom = trackAlbum.takeIf { it.isNotBlank() }?.let { "Playing from $it" }
     ?: "Playing from Songs"
   val displayLyric = activeLyricLine.takeIf { it.isNotBlank() } ?: "Follow the rhythm"
-
-  LaunchedEffect(draftLayout) {
-    val idx = layouts.indexOf(draftLayout).coerceAtLeast(0)
-    runCatching { listState.animateScrollToItem(idx) }
-  }
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -147,327 +143,235 @@ internal fun NowPlayingLayoutPickerModal(
     BoxWithConstraints(
       modifier = Modifier
         .fillMaxSize()
-        .background(Color.Black.copy(alpha = 0.54f))
+        .background(Color.Black.copy(alpha = 0.56f))
         .clickable(
           interactionSource = null,
           indication = null,
           onClick = onDismiss
         )
+        .statusBarsPadding()
         .navigationBarsPadding()
-        .padding(horizontal = 12.dp, vertical = 16.dp),
-      contentAlignment = Alignment.BottomCenter
+        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+        .padding(horizontal = 12.dp, vertical = 12.dp),
+      contentAlignment = Alignment.Center
     ) {
-      val compactHeight = maxHeight < 520.dp
-      val cardWidth = if (compactHeight) 118.dp else 148.dp
-      val cardHeight = if (compactHeight) 216.dp else 292.dp
+      val availW = maxWidth
+      val availH = maxHeight
+      val isLandscapeLayout = availW > availH && availW >= 520.dp
+      val modalMaxW = if (isLandscapeLayout) minOf(availW, 780.dp) else minOf(availW, 540.dp)
 
       Surface(
         shape = RoundedCornerShape(24.dp),
         color = Color(0xFF16171C),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
         modifier = Modifier
-          .widthIn(max = 520.dp)
+          .widthIn(max = modalMaxW)
           .fillMaxWidth()
-          .heightIn(max = maxHeight - 16.dp)
+          .heightIn(max = (availH - 8.dp).coerceAtLeast(220.dp))
           .clickable(interactionSource = null, indication = null, onClick = {})
           .testTag("now_playing_layout_picker_modal")
       ) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(top = 18.dp, bottom = 16.dp),
-          horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-          Text(
-            text = "Now Playing layout",
-            fontFamily = PlusJakartaFontFamily,
-            fontSize = 18.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 20.dp)
-          )
-
-          Spacer(modifier = Modifier.height(14.dp))
-
-          LazyRow(
-            state = listState,
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-          ) {
-            itemsIndexed(layouts, key = { _, item -> item.name }) { _, option ->
-              val selected = option == draftLayout
-              LayoutPreviewCard(
-                layout = option,
-                selected = selected,
-                vinylAppearance = draftAppearance,
-                spinCoverArt = draftSpinCoverArt,
-                artworkPath = artworkPath,
-                trackTitle = displayTitle,
-                trackArtist = displayArtist,
-                playingFromLabel = displayPlayingFrom,
-                lyricPreviewLine = displayLyric,
-                ambientPalette = ambientPalette,
-                audioSpecLine = audioSpecLine,
-                audioOutputLabel = audioOutputLabel,
-                width = cardWidth,
-                height = cardHeight,
-                onClick = { draftLayout = option },
-                modifier = Modifier.testTag("layout_picker_card_${option.name.lowercase()}")
-              )
-            }
-          }
-
-          Spacer(modifier = Modifier.height(14.dp))
-
-          // 3-Way Segmented Pill: Default | Vinyl | Poster
-          Surface(
-            shape = CircleShape,
-            color = Color(0xFF23252C),
+        if (isLandscapeLayout) {
+          Column(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(horizontal = 18.dp)
+              .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
           ) {
+            Text(
+              text = "Now Playing layout",
+              fontFamily = PlusJakartaFontFamily,
+              fontSize = 17.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = Color.White,
+              textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val bodyMaxH = (availH - 72.dp).coerceAtLeast(160.dp)
             Row(
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp),
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .heightIn(max = bodyMaxH),
+              horizontalArrangement = Arrangement.spacedBy(14.dp),
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              // Left pane: all 3 preview cards scaled side-by-side so none are clipped
+              BoxWithConstraints(
+                modifier = Modifier
+                  .weight(1.22f)
+                  .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+              ) {
+                val gapDp = 8.dp
+                val cardMaxW = ((maxWidth - gapDp * 2) / 3f).coerceAtLeast(58.dp)
+                val cardMaxH = bodyMaxH.coerceAtLeast(140.dp)
+                val scale = minOf(cardMaxW.value / 148f, cardMaxH.value / 292f).coerceIn(0.42f, 1.0f)
+                val cardW = (148f * scale).dp
+                val cardH = (292f * scale).dp
+
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(gapDp, Alignment.CenterHorizontally),
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  layouts.forEach { option ->
+                    LayoutPreviewCard(
+                      layout = option,
+                      selected = option == draftLayout,
+                      vinylAppearance = draftAppearance,
+                      spinCoverArt = draftSpinCoverArt,
+                      artworkPath = artworkPath,
+                      trackTitle = displayTitle,
+                      trackArtist = displayArtist,
+                      playingFromLabel = displayPlayingFrom,
+                      lyricPreviewLine = displayLyric,
+                      ambientPalette = ambientPalette,
+                      audioSpecLine = audioSpecLine,
+                      audioOutputLabel = audioOutputLabel,
+                      width = cardW,
+                      height = cardH,
+                      onClick = { draftLayout = option },
+                      modifier = Modifier.testTag("layout_picker_card_${option.name.lowercase()}")
+                    )
+                  }
+                }
+              }
+
+              // Right pane: Segmented pill + Vinyl options + Cancel/Apply
+              Column(
+                modifier = Modifier
+                  .weight(0.95f)
+                  .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+              ) {
+                LayoutSegmentedPill(
+                  layouts = layouts,
+                  draftLayout = draftLayout,
+                  onSelect = { draftLayout = it }
+                )
+
+                AnimatedVisibility(
+                  visible = draftLayout == NowPlayingLayout.VINYL_TURNTABLE,
+                  enter = fadeIn() + expandVertically(),
+                  exit = fadeOut() + shrinkVertically()
+                ) {
+                  VinylCustomizationSection(
+                    draftAppearance = draftAppearance,
+                    appearances = appearances,
+                    draftSpinCoverArt = draftSpinCoverArt,
+                    artworkPath = artworkPath,
+                    horizontalPad = 0.dp,
+                    onOpenAppearanceModal = { showAppearanceModal = true },
+                    onSelectAppearance = { draftAppearance = it },
+                    onToggleSpinCoverArt = { draftSpinCoverArt = it }
+                  )
+                }
+
+                LayoutPickerActionsRow(
+                  horizontalPad = 0.dp,
+                  onDismiss = onDismiss,
+                  onApply = { onApply(draftLayout, draftAppearance, draftSpinCoverArt) }
+                )
+              }
+            }
+          }
+        } else {
+          val cardGapDp = 10.dp
+          val cardRowInnerW = (modalMaxW - 28.dp).coerceAtLeast(220.dp)
+          val cardMaxW = ((cardRowInnerW - cardGapDp * 2) / 3f).coerceAtLeast(68.dp)
+          val chromeReserve = if (draftLayout == NowPlayingLayout.VINYL_TURNTABLE) 356.dp else 206.dp
+          val cardMaxH = (availH - chromeReserve).coerceAtLeast(150.dp)
+          val previewScale = minOf(cardMaxW.value / 148f, cardMaxH.value / 292f).coerceIn(0.46f, 1.0f)
+          val cardW = (148f * previewScale).dp
+          val cardH = (292f * previewScale).dp
+
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .verticalScroll(rememberScrollState())
+              .padding(top = 16.dp, bottom = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+          ) {
+            Text(
+              text = "Now Playing layout",
+              fontFamily = PlusJakartaFontFamily,
+              fontSize = 18.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = Color.White,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.padding(horizontal = 20.dp)
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
+              horizontalArrangement = Arrangement.spacedBy(cardGapDp, Alignment.CenterHorizontally),
               verticalAlignment = Alignment.CenterVertically
             ) {
               layouts.forEach { option ->
-                val selected = option == draftLayout
-                Box(
-                  modifier = Modifier
-                    .weight(1f)
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .background(if (selected) Color(0xFF5D6069) else Color.Transparent)
-                    .interactiveTap(focusShape = CircleShape, onClick = { draftLayout = option })
-                    .padding(vertical = 8.dp)
-                    .testTag("layout_picker_pill_${option.name.lowercase()}"),
-                  contentAlignment = Alignment.Center
-                ) {
-                  Text(
-                    text = option.label,
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                  )
-                }
-              }
-            }
-          }
-
-          // Vinyl Customization Controls (Vinyl appearance selector + quick chips + Spin Cover Art toggle)
-          AnimatedVisibility(
-            visible = draftLayout == NowPlayingLayout.VINYL_TURNTABLE,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
-          ) {
-            Column(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp),
-              verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-              // Summary card: [Thumb] Vinyl appearance / Active name [Choose]
-              Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF23252C),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(horizontal = 18.dp)
-                  .clip(RoundedCornerShape(16.dp))
-                  .clickable { showAppearanceModal = true }
-                  .testTag("vinyl_appearance_choose_row")
-              ) {
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                  VinylAppearanceThumbnail(
-                    appearance = draftAppearance,
-                    artworkPath = artworkPath,
-                    modifier = Modifier.size(34.dp)
-                  )
-                  Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                  ) {
-                    Text(
-                      text = "Vinyl appearance",
-                      fontSize = 14.sp,
-                      fontWeight = FontWeight.Medium,
-                      color = Color.White,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                      text = draftAppearance.label,
-                      fontSize = 12.sp,
-                      color = Color.White.copy(alpha = 0.65f),
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis
-                    )
-                  }
-                  Text(
-                    text = "Choose",
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF38BDF8),
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                  )
-                }
-              }
-
-              // Quick-select vinyl appearance pills
-              LazyRow(
-                contentPadding = PaddingValues(horizontal = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-              ) {
-                items(appearances, key = { it.name }) { item ->
-                  val isSelected = item == draftAppearance
-                  Surface(
-                    shape = CircleShape,
-                    color = if (isSelected) Color(0xFF2E3340) else Color(0xFF1F2128),
-                    border = BorderStroke(
-                      width = if (isSelected) 1.5.dp else 1.dp,
-                      color = if (isSelected) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.14f)
-                    ),
-                    modifier = Modifier
-                      .minimumInteractiveComponentSize()
-                      .clip(CircleShape)
-                      .interactiveTap(focusShape = CircleShape, onClick = { draftAppearance = item })
-                      .testTag("vinyl_appearance_chip_${item.name.lowercase()}")
-                  ) {
-                    Row(
-                      modifier = Modifier.padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                      VinylAppearanceThumbnail(
-                        appearance = item,
-                        artworkPath = artworkPath,
-                        modifier = Modifier.size(18.dp)
-                      )
-                      Text(
-                        text = item.label,
-                        fontSize = 12.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.85f),
-                        maxLines = 1
-                      )
-                    }
-                  }
-                }
-              }
-
-              // Spin Cover Art toggle row
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .clip(RoundedCornerShape(14.dp))
-                  .clickable { draftSpinCoverArt = !draftSpinCoverArt }
-                  .padding(horizontal = 20.dp, vertical = 4.dp)
-                  .testTag("spin_cover_art_row"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-              ) {
-                Column(
-                  modifier = Modifier.weight(1f),
-                  verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                  Text(
-                    text = "Spin Cover Art",
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White
-                  )
-                  Text(
-                    text = "When off, only the black vinyl spins",
-                    fontSize = 11.5.sp,
-                    color = Color.White.copy(alpha = 0.62f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                  )
-                }
-                Switch(
-                  checked = draftSpinCoverArt,
-                  onCheckedChange = { draftSpinCoverArt = it },
-                  colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = Color(0xFF38BDF8),
-                    uncheckedThumbColor = Color(0xFFCBD5E1),
-                    uncheckedTrackColor = Color(0xFF2D313B),
-                    uncheckedBorderColor = Color.White.copy(alpha = 0.16f)
-                  ),
-                  modifier = Modifier.testTag("spin_cover_art_switch")
+                LayoutPreviewCard(
+                  layout = option,
+                  selected = option == draftLayout,
+                  vinylAppearance = draftAppearance,
+                  spinCoverArt = draftSpinCoverArt,
+                  artworkPath = artworkPath,
+                  trackTitle = displayTitle,
+                  trackArtist = displayArtist,
+                  playingFromLabel = displayPlayingFrom,
+                  lyricPreviewLine = displayLyric,
+                  ambientPalette = ambientPalette,
+                  audioSpecLine = audioSpecLine,
+                  audioOutputLabel = audioOutputLabel,
+                  width = cardW,
+                  height = cardH,
+                  onClick = { draftLayout = option },
+                  modifier = Modifier.testTag("layout_picker_card_${option.name.lowercase()}")
                 )
               }
             }
-          }
 
-          Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-          // Cancel + Apply Action Row
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Box(
-              modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .clip(CircleShape)
-                .interactiveTap(focusShape = CircleShape, onClick = onDismiss)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .testTag("layout_picker_cancel"),
-              contentAlignment = Alignment.Center
+            // 3-Way Segmented Pill: Default | Vinyl | Poster
+            LayoutSegmentedPill(
+              layouts = layouts,
+              draftLayout = draftLayout,
+              onSelect = { draftLayout = it },
+              modifier = Modifier.padding(horizontal = 16.dp)
+            )
+
+            // Vinyl Customization Controls (Vinyl appearance selector + quick chips + Spin Cover Art toggle)
+            AnimatedVisibility(
+              visible = draftLayout == NowPlayingLayout.VINYL_TURNTABLE,
+              enter = fadeIn() + expandVertically(),
+              exit = fadeOut() + shrinkVertically()
             ) {
-              Text(
-                text = "Cancel",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color.White.copy(alpha = 0.90f)
+              VinylCustomizationSection(
+                draftAppearance = draftAppearance,
+                appearances = appearances,
+                draftSpinCoverArt = draftSpinCoverArt,
+                artworkPath = artworkPath,
+                horizontalPad = 16.dp,
+                onOpenAppearanceModal = { showAppearanceModal = true },
+                onSelectAppearance = { draftAppearance = it },
+                onToggleSpinCoverArt = { draftSpinCoverArt = it },
+                modifier = Modifier.padding(top = 12.dp)
               )
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            Surface(
-              shape = CircleShape,
-              color = Color.White,
-              modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .clip(CircleShape)
-                .interactiveTap(
-                  focusShape = CircleShape,
-                  onClick = { onApply(draftLayout, draftAppearance, draftSpinCoverArt) }
-                )
-                .testTag("layout_picker_apply")
-            ) {
-              Text(
-                text = "Apply",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.Black,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp)
-              )
-            }
+            LayoutPickerActionsRow(
+              horizontalPad = 18.dp,
+              onDismiss = onDismiss,
+              onApply = { onApply(draftLayout, draftAppearance, draftSpinCoverArt) }
+            )
           }
         }
       }
@@ -523,6 +427,9 @@ private fun LayoutPreviewCard(
     )
   )
 
+  val previewScaleX = width.value / 148f
+  val previewScaleY = height.value / 292f
+
   Surface(
     shape = shape,
     color = ambientPalette.deepBase,
@@ -533,44 +440,311 @@ private fun LayoutPreviewCard(
       .clickable(onClick = onClick)
   ) {
     Box(
-      modifier = Modifier
-        .fillMaxSize()
-        .background(bgBrush)
+      modifier = Modifier.fillMaxSize(),
+      contentAlignment = Alignment.Center
     ) {
-      when (layout) {
-        NowPlayingLayout.DEFAULT -> DefaultPreviewContent(
+      Box(
+        modifier = Modifier
+          .requiredSize(width = 148.dp, height = 292.dp)
+          .graphicsLayer {
+            scaleX = previewScaleX
+            scaleY = previewScaleY
+          }
+          .background(bgBrush)
+      ) {
+        when (layout) {
+          NowPlayingLayout.DEFAULT -> DefaultPreviewContent(
+            artworkPath = artworkPath,
+            trackTitle = trackTitle,
+            trackArtist = trackArtist,
+            playingFromLabel = playingFromLabel,
+            lyricPreviewLine = lyricPreviewLine,
+            ambientPalette = ambientPalette,
+            audioSpecLine = audioSpecLine,
+            audioOutputLabel = audioOutputLabel
+          )
+          NowPlayingLayout.VINYL_TURNTABLE -> VinylPreviewContent(
+            vinylAppearance = vinylAppearance,
+            spinCoverArt = spinCoverArt,
+            artworkPath = artworkPath,
+            trackTitle = trackTitle,
+            trackArtist = trackArtist,
+            playingFromLabel = playingFromLabel,
+            lyricPreviewLine = lyricPreviewLine,
+            ambientPalette = ambientPalette,
+            audioSpecLine = audioSpecLine,
+            audioOutputLabel = audioOutputLabel
+          )
+          NowPlayingLayout.CURVED_COVER -> PosterPreviewContent(
+            artworkPath = artworkPath,
+            trackTitle = trackTitle,
+            trackArtist = trackArtist,
+            playingFromLabel = playingFromLabel,
+            lyricPreviewLine = lyricPreviewLine,
+            ambientPalette = ambientPalette,
+            audioSpecLine = audioSpecLine,
+            audioOutputLabel = audioOutputLabel
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun LayoutSegmentedPill(
+  layouts: List<NowPlayingLayout>,
+  draftLayout: NowPlayingLayout,
+  onSelect: (NowPlayingLayout) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  Surface(
+    shape = CircleShape,
+    color = Color(0xFF23252C),
+    modifier = modifier.fillMaxWidth()
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(4.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      layouts.forEach { option ->
+        val selected = option == draftLayout
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .background(if (selected) Color(0xFF5D6069) else Color.Transparent)
+            .interactiveTap(focusShape = CircleShape, onClick = { onSelect(option) })
+            .padding(vertical = 8.dp)
+            .testTag("layout_picker_pill_${option.name.lowercase()}"),
+          contentAlignment = Alignment.Center
+        ) {
+          Text(
+            text = option.label,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun VinylCustomizationSection(
+  draftAppearance: VinylAppearance,
+  appearances: List<VinylAppearance>,
+  draftSpinCoverArt: Boolean,
+  artworkPath: String?,
+  horizontalPad: Dp,
+  onOpenAppearanceModal: () -> Unit,
+  onSelectAppearance: (VinylAppearance) -> Unit,
+  onToggleSpinCoverArt: (Boolean) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(8.dp)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(16.dp),
+      color = Color(0xFF23252C),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = horizontalPad)
+        .clip(RoundedCornerShape(16.dp))
+        .clickable(onClick = onOpenAppearanceModal)
+        .testTag("vinyl_appearance_choose_row")
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        VinylAppearanceThumbnail(
+          appearance = draftAppearance,
           artworkPath = artworkPath,
-          trackTitle = trackTitle,
-          trackArtist = trackArtist,
-          playingFromLabel = playingFromLabel,
-          lyricPreviewLine = lyricPreviewLine,
-          ambientPalette = ambientPalette,
-          audioSpecLine = audioSpecLine,
-          audioOutputLabel = audioOutputLabel
+          modifier = Modifier.size(30.dp)
         )
-        NowPlayingLayout.VINYL_TURNTABLE -> VinylPreviewContent(
-          vinylAppearance = vinylAppearance,
-          spinCoverArt = spinCoverArt,
-          artworkPath = artworkPath,
-          trackTitle = trackTitle,
-          trackArtist = trackArtist,
-          playingFromLabel = playingFromLabel,
-          lyricPreviewLine = lyricPreviewLine,
-          ambientPalette = ambientPalette,
-          audioSpecLine = audioSpecLine,
-          audioOutputLabel = audioOutputLabel
-        )
-        NowPlayingLayout.CURVED_COVER -> PosterPreviewContent(
-          artworkPath = artworkPath,
-          trackTitle = trackTitle,
-          trackArtist = trackArtist,
-          playingFromLabel = playingFromLabel,
-          lyricPreviewLine = lyricPreviewLine,
-          ambientPalette = ambientPalette,
-          audioSpecLine = audioSpecLine,
-          audioOutputLabel = audioOutputLabel
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+          Text(
+            text = "Vinyl appearance",
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          Text(
+            text = draftAppearance.label,
+            fontSize = 11.5.sp,
+            color = Color.White.copy(alpha = 0.65f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
+        Text(
+          text = "Choose",
+          fontSize = 13.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = Color(0xFF38BDF8),
+          modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
         )
       }
+    }
+
+    LazyRow(
+      contentPadding = PaddingValues(horizontal = horizontalPad),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.fillMaxWidth()
+    ) {
+      items(appearances, key = { it.name }) { item ->
+        val isSelected = item == draftAppearance
+        Surface(
+          shape = CircleShape,
+          color = if (isSelected) Color(0xFF2E3340) else Color(0xFF1F2128),
+          border = BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.14f)
+          ),
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .interactiveTap(focusShape = CircleShape, onClick = { onSelectAppearance(item) })
+            .testTag("vinyl_appearance_chip_${item.name.lowercase()}")
+        ) {
+          Row(
+            modifier = Modifier.padding(start = 8.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            VinylAppearanceThumbnail(
+              appearance = item,
+              artworkPath = artworkPath,
+              modifier = Modifier.size(16.dp)
+            )
+            Text(
+              text = item.label,
+              fontSize = 11.5.sp,
+              fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+              color = if (isSelected) Color.White else Color.White.copy(alpha = 0.85f),
+              maxLines = 1
+            )
+          }
+        }
+      }
+    }
+
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = horizontalPad)
+        .clip(RoundedCornerShape(14.dp))
+        .clickable { onToggleSpinCoverArt(!draftSpinCoverArt) }
+        .padding(horizontal = 4.dp, vertical = 2.dp)
+        .testTag("spin_cover_art_row"),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+      ) {
+        Text(
+          text = "Spin Cover Art",
+          fontSize = 14.sp,
+          fontWeight = FontWeight.Medium,
+          color = Color.White
+        )
+        Text(
+          text = "When off, only the black vinyl spins",
+          fontSize = 11.sp,
+          color = Color.White.copy(alpha = 0.62f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+      }
+      Switch(
+        checked = draftSpinCoverArt,
+        onCheckedChange = onToggleSpinCoverArt,
+        colors = SwitchDefaults.colors(
+          checkedThumbColor = Color.White,
+          checkedTrackColor = Color(0xFF38BDF8),
+          uncheckedThumbColor = Color(0xFFCBD5E1),
+          uncheckedTrackColor = Color(0xFF2D313B),
+          uncheckedBorderColor = Color.White.copy(alpha = 0.16f)
+        ),
+        modifier = Modifier.testTag("spin_cover_art_switch")
+      )
+    }
+  }
+}
+
+@Composable
+private fun LayoutPickerActionsRow(
+  horizontalPad: Dp,
+  onDismiss: () -> Unit,
+  onApply: () -> Unit
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = horizontalPad),
+    horizontalArrangement = Arrangement.End,
+    verticalAlignment = Alignment.CenterVertically
+  ) {
+    Box(
+      modifier = Modifier
+        .minimumInteractiveComponentSize()
+        .clip(CircleShape)
+        .interactiveTap(focusShape = CircleShape, onClick = onDismiss)
+        .padding(horizontal = 16.dp, vertical = 8.dp)
+        .testTag("layout_picker_cancel"),
+      contentAlignment = Alignment.Center
+    ) {
+      Text(
+        text = "Cancel",
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Medium,
+        color = Color.White.copy(alpha = 0.90f)
+      )
+    }
+
+    Spacer(modifier = Modifier.width(8.dp))
+
+    Surface(
+      shape = CircleShape,
+      color = Color.White,
+      modifier = Modifier
+        .minimumInteractiveComponentSize()
+        .clip(CircleShape)
+        .interactiveTap(
+          focusShape = CircleShape,
+          onClick = onApply
+        )
+        .testTag("layout_picker_apply")
+    ) {
+      Text(
+        text = "Apply",
+        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = Color.Black,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp)
+      )
     }
   }
 }
@@ -665,7 +839,7 @@ private fun DefaultPreviewContent(
         )
       }
 
-      // Title / Artist + [Rotate] [Star] [...]
+      // Title / Artist + [Star] [...]
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -690,7 +864,7 @@ private fun DefaultPreviewContent(
           )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
-          listOf(AppIcons.ScreenRotation, AppIcons.StarOutline, AppIcons.MoreHoriz).forEach { icon ->
+          listOf(AppIcons.StarOutline, AppIcons.MoreHoriz).forEach { icon ->
             MiniCircleButton(icon = icon, tint = primaryTint, sizeDp = 12.dp, iconSizeDp = 7.dp)
           }
         }

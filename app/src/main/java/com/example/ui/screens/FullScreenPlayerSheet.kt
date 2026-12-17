@@ -787,7 +787,6 @@ fun FullScreenPlayerSheet(
                       onOpenSleepTimer = onOpenSleepTimer,
                       onOpenSettings = onOpenSettings,
                       onOpenLayoutPicker = { showLayoutPickerModal = true },
-                      onToggleOrientation = onToggleNowPlayingOrientation,
                       onSelectTab = onSelectTab,
                       lyricsOffsetMs = lyricsOffsetMs,
                       onOpenAlbum = onOpenAlbum,
