@@ -14,6 +14,8 @@ import com.example.ui.components.buildNowPlayingWordSwipeAnnotatedText
 import com.example.ui.components.buildVinylGlitterSpecks
 import com.example.ui.components.computeKaraokeLineProgress
 import com.example.ui.components.computeNowPlayingLyricSizeSpec
+import com.example.ui.components.resolveNowPlayingEffectiveDisplayLyricIndex
+import com.example.ui.components.resolveNowPlayingLineSweepEndSec
 import com.example.ui.components.resolveNowPlayingWordTimings
 import com.example.ui.components.computeTonearmParkDeltaDeg
 import com.example.ui.components.computeTonearmRestSpec
@@ -688,5 +690,42 @@ class VinylTonearmTrackingTest {
     assertEquals(active, editorialMid.spanStyles.first { it.start == 0 && it.item.color != Color.Unspecified }.item.color)
     assertTrue(editorialMid.spanStyles.any { it.start == 0 && it.item.fontSize.value == 30f })
     assertTrue(editorialMid.spanStyles.any { it.start > 0 && it.item.fontSize.value == 20f })
+  }
+
+  @Test
+  fun now_playing_two_line_lyrics_advance_once_sweep_completes() {
+    val lines = listOf(
+      LyricLine(
+        timeSec = 1.0f,
+        endSec = 3.0f,
+        text = "First line here",
+        part = DuetPart.V1,
+        wordTimings = listOf(
+          WordTiming(1.0f, 1.5f, "First "),
+          WordTiming(1.5f, 2.0f, "line "),
+          WordTiming(2.0f, 2.4f, "here")
+        )
+      ),
+      LyricLine(
+        timeSec = 5.0f,
+        endSec = 7.0f,
+        text = "Second line next",
+        part = DuetPart.V1
+      ),
+      LyricLine(
+        timeSec = 8.0f,
+        endSec = 10.0f,
+        text = "Final line",
+        part = DuetPart.V1
+      )
+    )
+
+    assertEquals(2.4f, resolveNowPlayingLineSweepEndSec(lines[0]), 0.001f)
+    // Mid-sweep keeps line 0 on top
+    assertEquals(0, resolveNowPlayingEffectiveDisplayLyricIndex(lines, 2.2f))
+    // Right after word sweep ends (even before line 1 timeSec = 5.0f), promotes to line 1
+    assertEquals(1, resolveNowPlayingEffectiveDisplayLyricIndex(lines, 2.45f))
+    // Last line stays clamped at lastIndex even after sweep completes
+    assertEquals(2, resolveNowPlayingEffectiveDisplayLyricIndex(lines, 12.0f))
   }
 }

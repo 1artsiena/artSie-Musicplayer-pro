@@ -150,11 +150,11 @@ half4 main(float2 fragCoord) {
 
   float2 normPos = rel / max(halfSize, float2(1.0));
 
-  // Medium convex perimeter meniscus & subtle interior lens curve
-  float rimFactor = exp(-insetDp * 0.145);
-  float deepLens = exp(-insetDp * 0.052);
+  // Light-medium convex perimeter meniscus & subtle interior lens curve
+  float rimFactor = exp(-insetDp * 0.165);
+  float deepLens = exp(-insetDp * 0.060);
 
-  // Smooth, medium-strength wavy liquid distortion field across the glass
+  // Smooth, restrained wavy liquid distortion field across the glass
   float2 dpPos = rel / max(density, 1.0);
   float w1 = sin(dpPos.x * 0.046 + dpPos.y * 0.036 + phase);
   float w2 = cos(dpPos.x * 0.072 - dpPos.y * 0.062 - phase * 0.80);
@@ -164,15 +164,15 @@ half4 main(float2 fragCoord) {
     w2 * 0.60 - w3 * 0.40
   );
 
-  float waveAmpPx = (2.6 + 4.0 * rimFactor) * density;
-  float meniscusPullPx = (11.0 * rimFactor + 2.2 * deepLens) * density;
+  float waveAmpPx = (1.8 + 2.8 * rimFactor) * density;
+  float meniscusPullPx = (8.2 * rimFactor + 1.5 * deepLens) * density;
 
   float2 refractOffset = -normal * meniscusPullPx + waveVec * waveAmpPx;
-  refractOffset += float2(normPos.x * 2.0 * deepLens * density, normPos.y * 3.8 * rimFactor * density);
+  refractOffset += float2(normPos.x * 1.4 * deepLens * density, normPos.y * 2.7 * rimFactor * density);
 
   // Optical RGB chromatic dispersion concentrated along the curved rim so interior text stays crisp
   float2 chromaDir = normalize(refractOffset + normal * 0.001 + float2(0.001, 0.0));
-  float chromaSpreadPx = (0.7 + 2.8 * rimFactor + 0.5 * abs(w3)) * density;
+  float chromaSpreadPx = (0.45 + 1.9 * rimFactor + 0.35 * abs(w3)) * density;
 
   float2 uvG = clamp(fragCoord + refractOffset, float2(1.0), resolution - float2(1.0));
   float2 uvR = clamp(uvG + chromaDir * chromaSpreadPx, float2(1.0), resolution - float2(1.0));
@@ -186,8 +186,8 @@ half4 main(float2 fragCoord) {
 
   // Gentle caustic light focusing along wave crests and curved meniscus rim
   float caustic = clamp(w1 * 0.55 + w3 * 0.45, -1.0, 1.0);
-  float rimGlow = rimFactor * (0.08 + 0.05 * caustic);
-  float waveSheen = max(0.0, caustic) * 0.045 * (0.40 + 0.60 * deepLens);
+  float rimGlow = rimFactor * (0.065 + 0.04 * caustic);
+  float waveSheen = max(0.0, caustic) * 0.034 * (0.40 + 0.60 * deepLens);
   half3 boosted = clamp(refracted.rgb + half3(rimGlow + waveSheen), half3(0.0), half3(1.0));
 
   return half4(boosted, refracted.a);
@@ -383,7 +383,7 @@ fun MiniPlayerBar(
             null
           }
         }
-        val frostBlurPx = remember(density.density) { with(density) { 2.2.dp.toPx() } }
+        val frostBlurPx = remember(density.density) { with(density) { 1.8.dp.toPx() } }
         val frostBlurEffect = remember(frostBlurPx) {
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && frostBlurPx > 0.5f) {
             AndroidRenderEffect.createBlurEffect(frostBlurPx, frostBlurPx, Shader.TileMode.CLAMP)
@@ -436,7 +436,7 @@ fun MiniPlayerBar(
                   }
                 }
               } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Modifier.blur(3.5.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                Modifier.blur(2.8.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
               } else {
                 Modifier
               }
@@ -486,8 +486,8 @@ fun MiniPlayerBar(
             drawCircle(
               brush = Brush.radialGradient(
                 colors = listOf(
-                  refractedTint.copy(alpha = if (isDark) 0.22f else 0.18f),
-                  refractedTint.copy(alpha = if (isDark) 0.07f else 0.05f),
+                  refractedTint.copy(alpha = if (isDark) 0.18f else 0.14f),
+                  refractedTint.copy(alpha = if (isDark) 0.05f else 0.04f),
                   Color.Transparent
                 ),
                 center = Offset(34.dp.toPx(), size.height * 0.50f),
@@ -501,7 +501,7 @@ fun MiniPlayerBar(
             drawCircle(
               brush = Brush.radialGradient(
                 colors = listOf(
-                  palette.teal.copy(alpha = if (isDark) 0.15f else 0.12f),
+                  palette.teal.copy(alpha = if (isDark) 0.12f else 0.09f),
                   Color.Transparent
                 ),
                 center = Offset(size.width * 0.86f, size.height * 0.68f),
@@ -515,7 +515,7 @@ fun MiniPlayerBar(
             drawOval(
               brush = Brush.radialGradient(
                 colors = listOf(
-                  Color.White.copy(alpha = if (isDark) 0.14f else 0.34f),
+                  Color.White.copy(alpha = if (isDark) 0.11f else 0.26f),
                   Color.Transparent
                 ),
                 center = Offset(size.width * 0.46f, size.height * 0.14f),
@@ -558,19 +558,19 @@ fun MiniPlayerBar(
         drawRoundRect(
           brush = Brush.verticalGradient(
             colorStops = arrayOf(
-              0.0f to Color.White.copy(alpha = if (isDark) 0.22f else 0.48f),
-              0.22f to Color.White.copy(alpha = if (isDark) 0.07f else 0.18f),
+              0.0f to Color.White.copy(alpha = if (isDark) 0.17f else 0.38f),
+              0.22f to Color.White.copy(alpha = if (isDark) 0.05f else 0.14f),
               0.52f to Color.Transparent,
               0.82f to Color.Transparent,
-              1.0f to Color.White.copy(alpha = if (isDark) 0.10f else 0.24f)
+              1.0f to Color.White.copy(alpha = if (isDark) 0.08f else 0.19f)
             )
           ),
           cornerRadius = corner
         )
 
         // Subtle undulating liquid caustic light ribbons inside the curved glass
-        val rippleAlpha = if (isDark) 0.055f else 0.13f
-        val waveShiftX = sin(phase) * 14.dp.toPx()
+        val rippleAlpha = if (isDark) 0.042f else 0.10f
+        val waveShiftX = sin(phase) * 11.dp.toPx()
         val wavePath1 = Path().apply {
           moveTo(-size.width * 0.05f, size.height * 0.36f)
           cubicTo(
@@ -593,7 +593,7 @@ fun MiniPlayerBar(
               Color.Transparent
             )
           ),
-          style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+          style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round)
         )
         val wavePath2 = Path().apply {
           moveTo(-size.width * 0.05f, size.height * 0.72f)
@@ -616,7 +616,7 @@ fun MiniPlayerBar(
               Color.Transparent
             )
           ),
-          style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round)
+          style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
         )
 
         // Chromatic aberration / prismatic glass edge dispersion
@@ -626,8 +626,8 @@ fun MiniPlayerBar(
         drawRoundRect(
           brush = Brush.linearGradient(
             colors = listOf(
-              Color(0xFF7DD3FC).copy(alpha = if (isDark) 0.36f else 0.38f),
-              Color(0xFFA5F3FC).copy(alpha = if (isDark) 0.16f else 0.18f),
+              Color(0xFF7DD3FC).copy(alpha = if (isDark) 0.28f else 0.30f),
+              Color(0xFFA5F3FC).copy(alpha = if (isDark) 0.12f else 0.14f),
               Color.Transparent
             ),
             start = Offset(0f, 0f),
@@ -643,8 +643,8 @@ fun MiniPlayerBar(
           brush = Brush.linearGradient(
             colors = listOf(
               Color.Transparent,
-              Color(0xFFC084FC).copy(alpha = if (isDark) 0.18f else 0.20f),
-              Color(0xFFF472B6).copy(alpha = if (isDark) 0.28f else 0.28f)
+              Color(0xFFC084FC).copy(alpha = if (isDark) 0.14f else 0.15f),
+              Color(0xFFF472B6).copy(alpha = if (isDark) 0.22f else 0.22f)
             ),
             start = Offset(size.width * 0.22f, 0f),
             end = Offset(size.width, size.height)
@@ -664,10 +664,10 @@ fun MiniPlayerBar(
         drawRoundRect(
           brush = Brush.verticalGradient(
             colorStops = arrayOf(
-              0.0f to borderVoiceBoost.copy(alpha = if (isDark) 0.48f else 0.85f),
-              0.38f to Color.White.copy(alpha = if (isDark) 0.18f else 0.38f),
-              0.72f to Color.White.copy(alpha = if (isDark) 0.12f else 0.26f),
-              1.0f to Color.White.copy(alpha = if (isDark) 0.28f else 0.56f)
+              0.0f to borderVoiceBoost.copy(alpha = if (isDark) 0.40f else 0.76f),
+              0.38f to Color.White.copy(alpha = if (isDark) 0.14f else 0.32f),
+              0.72f to Color.White.copy(alpha = if (isDark) 0.10f else 0.22f),
+              1.0f to Color.White.copy(alpha = if (isDark) 0.22f else 0.48f)
             )
           ),
           topLeft = Offset(strokeThin * 0.5f, strokeThin * 0.5f),
@@ -682,11 +682,11 @@ fun MiniPlayerBar(
         drawRoundRect(
           brush = Brush.verticalGradient(
             colorStops = arrayOf(
-              0.0f to Color.White.copy(alpha = if (isDark) 0.86f else 0.98f),
-              0.18f to Color.White.copy(alpha = if (isDark) 0.28f else 0.48f),
+              0.0f to Color.White.copy(alpha = if (isDark) 0.74f else 0.88f),
+              0.18f to Color.White.copy(alpha = if (isDark) 0.22f else 0.40f),
               0.42f to Color.Transparent,
               0.88f to Color.Transparent,
-              1.0f to Color.White.copy(alpha = if (isDark) 0.20f else 0.40f)
+              1.0f to Color.White.copy(alpha = if (isDark) 0.16f else 0.34f)
             )
           ),
           topLeft = Offset(topSpecInset, topSpecInset),

@@ -535,7 +535,7 @@ internal fun DefaultNowPlayingPortraitStage(
         }
       }
 
-      // Inline 1-line Lyrics + Horizontal Scrubber + Remaining Time
+      // Inline 2-line Lyrics + Horizontal Scrubber + Remaining Time
       val displayedProgress = if (isScrubbing) scrubProgress else liveProgress
       val activePosMs = if (isScrubbing) {
         (scrubProgress * durationMs).toLong()
@@ -562,7 +562,7 @@ internal fun DefaultNowPlayingPortraitStage(
           primaryColor = activePrimaryTint.copy(alpha = 0.92f),
           secondaryColor = activeSecondaryTint,
           compact = compact,
-          maxAvailableHeightDp = if (compact) 36f else 52f,
+          maxAvailableHeightDp = if (compact) 52f else 70f,
           isStageVisible = isStageVisible,
           onClick = { onSelectTab(PlayerSheetTab.LYRICS) }
         )
@@ -903,7 +903,7 @@ internal fun VinylPortraitRechordStage(
           .padding(horizontal = sidePadDp)
           .testTag("fs_player_controls_body")
       ) {
-        // Bottom-left Swipeable Single-Line Lyrics + Title / Artist / Playing from
+        // Bottom-left 2-line Swipeable Lyrics + Title / Artist / Playing from
         Column(
           modifier = Modifier
             .align(Alignment.BottomStart)
@@ -923,7 +923,7 @@ internal fun VinylPortraitRechordStage(
             primaryColor = ambientPalette.onAmbientPrimary.copy(alpha = 0.94f),
             secondaryColor = ambientPalette.onAmbientSecondary,
             compact = compact,
-            maxAvailableHeightDp = if (compact || stageH < 680.dp) 44f else 66f,
+            maxAvailableHeightDp = if (compact || stageH < 680.dp) 58f else 78f,
             isStageVisible = isStageVisible,
             onClick = { onSelectTab(PlayerSheetTab.LYRICS) },
             modifier = Modifier

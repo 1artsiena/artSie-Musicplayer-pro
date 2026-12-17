@@ -4,9 +4,8 @@ import android.content.Context
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -16,9 +15,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -106,10 +102,18 @@ import com.example.ui.components.buildNowPlayingWordSwipeAnnotatedText
 import com.example.ui.components.resolveNowPlayingWordSwipePalette
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.PlatformTextStyle
+import com.example.ui.components.resolveNowPlayingEffectiveDisplayLyricIndex
+import com.example.ui.components.resolveNowPlayingLineSweepEndSec
 import com.example.ui.theme.ArtworkAmbientPalette
 import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.viewmodel.ActiveLyricsSourceMeta
 import com.example.voice.VoiceUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -1356,12 +1360,73 @@ private fun EditorialWordSwipeHeadline(
   modifier: Modifier = Modifier
 ) {
   val hasLyrics = lyrics.isNotEmpty()
+  val density = LocalDensity.current
   val (swipeActiveColor, swipeBrightEdgeColor, swipeUnsungColor) = remember(primaryTint) {
     resolveNowPlayingWordSwipePalette(primaryTint)
   }
   val swipeGlowColor = remember(swipeBrightEdgeColor, primaryTint) {
     val lum = 0.299f * primaryTint.red + 0.587f * primaryTint.green + 0.114f * primaryTint.blue
     if (lum >= 0.45f) swipeBrightEdgeColor.copy(alpha = 0.62f) else primaryTint.copy(alpha = 0.28f)
+  }
+  val mutedNextColor = remember(primaryTint) {
+    primaryTint.copy(alpha = 0.48f)
+  }
+
+  val targetTopIdx by remember(lyrics, lyricsClockSecState, activeLyricIndex) {
+    derivedStateOf {
+      if (lyrics.isEmpty()) 0 else resolveNowPlayingEffectiveDisplayLyricIndex(lyrics, lyricsClockSecState.value)
+    }
+  }
+
+  var settledTopIdx by remember(lyrics) { mutableIntStateOf(targetTopIdx) }
+  var exitingTopIdx by remember(lyrics) { mutableIntStateOf(-1) }
+  val exitFadeAnim = remember(lyrics) { Animatable(0f) }
+  val promoteAnim = remember(lyrics) { Animatable(0f) }
+
+  LaunchedEffect(targetTopIdx, isStageVisible, lyrics) {
+    if (lyrics.isEmpty()) {
+      settledTopIdx = 0
+      exitingTopIdx = -1
+      exitFadeAnim.snapTo(0f)
+      promoteAnim.snapTo(0f)
+      return@LaunchedEffect
+    }
+    if (!isStageVisible || targetTopIdx < settledTopIdx || (targetTopIdx - settledTopIdx) > 2) {
+      settledTopIdx = targetTopIdx.coerceIn(0, lyrics.lastIndex)
+      exitingTopIdx = -1
+      exitFadeAnim.snapTo(0f)
+      promoteAnim.snapTo(0f)
+      return@LaunchedEffect
+    }
+    try {
+      while (settledTopIdx < targetTopIdx) {
+        val current = settledTopIdx
+        val fastCatchup = (targetTopIdx - current) > 1
+        exitingTopIdx = current
+        exitFadeAnim.snapTo(0f)
+        promoteAnim.snapTo(0f)
+        exitFadeAnim.animateTo(
+          targetValue = 1f,
+          animationSpec = tween(durationMillis = if (fastCatchup) 90 else 160, easing = FastOutSlowInEasing)
+        )
+        promoteAnim.animateTo(
+          targetValue = 1f,
+          animationSpec = tween(durationMillis = if (fastCatchup) 120 else 210, easing = FastOutSlowInEasing)
+        )
+        settledTopIdx = (current + 1).coerceAtMost(lyrics.lastIndex)
+        exitingTopIdx = -1
+        exitFadeAnim.snapTo(0f)
+        promoteAnim.snapTo(0f)
+      }
+    } catch (ce: CancellationException) {
+      if (exitingTopIdx >= 0 && promoteAnim.value > 0.35f) {
+        settledTopIdx = (exitingTopIdx + 1).coerceAtMost(lyrics.lastIndex)
+      }
+      exitingTopIdx = -1
+      exitFadeAnim.snapTo(0f)
+      promoteAnim.snapTo(0f)
+      throw ce
+    }
   }
 
   Box(
@@ -1379,104 +1444,215 @@ private fun EditorialWordSwipeHeadline(
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth()
       )
-    } else if (!isStageVisible) {
-      val line = lyrics.getOrNull(activeLyricIndex)
+    } else {
+      val topMaxLines = (maxLines - 1).coerceAtLeast(1)
+      val nextFontSizeSp = (secondarySizeSp * 0.78f).coerceIn(12.5f, 15.5f)
+      val nextLineHeightSp = (nextFontSizeSp * 1.28f)
+      val rowGapPx = with(density) { 4.dp.toPx() }
+      val defaultTopHeightPx = with(density) { (lineHeightSp * 1.05f).dp.toPx() }
+      val defaultBottomHeightPx = with(density) { (nextLineHeightSp * 1.05f).dp.toPx() }
+      var measuredTopHeightPx by remember { mutableIntStateOf(0) }
+      var measuredBottomHeightPx by remember { mutableIntStateOf(0) }
+      val topHeightPx = if (measuredTopHeightPx > 0) measuredTopHeightPx.toFloat() else defaultTopHeightPx
+      val bottomHeightPx = if (measuredBottomHeightPx > 0) measuredBottomHeightPx.toFloat() else defaultBottomHeightPx
+      val slotPitchPx = topHeightPx + rowGapPx
+      val totalHeightDp = with(density) { (topHeightPx + rowGapPx + bottomHeightPx).toDp() }
+
       val curSec = lyricsClockSecState.value
-      val text = remember(
-        line,
-        curSec,
-        fallbackAnnotated,
-        primarySizeSp,
-        secondarySizeSp,
-        swipeActiveColor,
-        swipeBrightEdgeColor,
-        swipeUnsungColor,
-        swipeGlowColor
+      val isTransitioning = exitingTopIdx >= 0
+      val exitP = exitFadeAnim.value.coerceIn(0f, 1f)
+      val promoteP = promoteAnim.value.coerceIn(0f, 1f)
+
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(totalHeightDp),
+        contentAlignment = Alignment.TopStart
       ) {
-        if (line != null && line.text.isNotBlank()) {
-          buildNowPlayingWordSwipeAnnotatedText(
-            line = line,
+        if (!isTransitioning) {
+          val currentIdx = settledTopIdx.coerceIn(0, lyrics.lastIndex)
+          val currentLine = lyrics[currentIdx]
+          val nextLine = lyrics.getOrNull(currentIdx + 1)
+
+          EditorialActiveHeadlineRow(
+            line = currentLine,
             curSec = curSec,
+            fallbackAnnotated = fallbackAnnotated,
+            primarySizeSp = primarySizeSp,
+            secondarySizeSp = secondarySizeSp,
+            lineHeightSp = lineHeightSp,
+            maxLines = topMaxLines,
             activeColor = swipeActiveColor,
             brightEdgeColor = swipeBrightEdgeColor,
             unsungColor = swipeUnsungColor,
             glowColor = swipeGlowColor,
-            firstWordFontSizeSp = primarySizeSp,
-            remainderFontSizeSp = secondarySizeSp,
-            firstWordFontWeight = FontWeight.ExtraBold,
-            remainderFontWeight = FontWeight.SemiBold
+            fallbackColor = primaryTint,
+            modifier = Modifier
+              .fillMaxWidth()
+              .onSizeChanged { sz -> if (sz.height > 0) measuredTopHeightPx = sz.height }
+              .testTag("fs_now_playing_single_lyric_text")
           )
+
+          if (nextLine != null) {
+            Text(
+              text = nextLine.text.trim().ifEmpty { "♪" },
+              fontFamily = PlusJakartaFontFamily,
+              fontSize = nextFontSizeSp.sp,
+              lineHeight = nextLineHeightSp.sp,
+              fontWeight = FontWeight.Medium,
+              color = mutedNextColor,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              style = androidx.compose.ui.text.TextStyle(
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { sz -> if (sz.height > 0) measuredBottomHeightPx = sz.height }
+                .graphicsLayer { translationY = slotPitchPx }
+                .testTag("fs_now_playing_next_lyric_text")
+            )
+          }
         } else {
-          fallbackAnnotated
-        }
-      }
-      Text(
-        text = text,
-        color = primaryTint,
-        lineHeight = lineHeightSp.sp,
-        maxLines = maxLines,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth()
-      )
-    } else {
-      AnimatedContent(
-        targetState = activeLyricIndex to fallbackRawText,
-        transitionSpec = {
-          val forward = targetState.first >= initialState.first
-          val enter = slideInHorizontally(
-            animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)
-          ) { fullWidth ->
-            if (forward) (fullWidth * 0.30f).roundToInt() else -(fullWidth * 0.30f).roundToInt()
-          } + fadeIn(animationSpec = tween(durationMillis = 210))
-          val exit = slideOutHorizontally(
-            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
-          ) { fullWidth ->
-            if (forward) -(fullWidth * 0.30f).roundToInt() else (fullWidth * 0.30f).roundToInt()
-          } + fadeOut(animationSpec = tween(durationMillis = 160))
-          (enter togetherWith exit).using(SizeTransform(clip = false))
-        },
-        label = "posterEditorialWordSwipe",
-        modifier = Modifier.fillMaxWidth()
-      ) { (targetIdx, _) ->
-        val targetLine = lyrics.getOrNull(targetIdx)
-        val curSec = lyricsClockSecState.value
-        val annotated = remember(
-          targetLine,
-          curSec,
-          fallbackAnnotated,
-          primarySizeSp,
-          secondarySizeSp,
-          swipeActiveColor,
-          swipeBrightEdgeColor,
-          swipeUnsungColor,
-          swipeGlowColor
-        ) {
-          if (targetLine != null && targetLine.text.isNotBlank()) {
-            buildNowPlayingWordSwipeAnnotatedText(
-              line = targetLine,
-              curSec = curSec,
+          val finishedIdx = exitingTopIdx.coerceIn(0, lyrics.lastIndex)
+          val finishedLine = lyrics[finishedIdx]
+          val promotedLine = lyrics.getOrNull(finishedIdx + 1)
+          val incomingNextLine = lyrics.getOrNull(finishedIdx + 2)
+
+          // 1. Finished current line fades upward and disappears once done sweeping
+          if (exitP < 0.995f) {
+            val completedEndSec = remember(finishedLine) {
+              resolveNowPlayingLineSweepEndSec(finishedLine) + 0.05f
+            }
+            EditorialActiveHeadlineRow(
+              line = finishedLine,
+              curSec = maxOf(curSec, completedEndSec),
+              fallbackAnnotated = fallbackAnnotated,
+              primarySizeSp = primarySizeSp,
+              secondarySizeSp = secondarySizeSp,
+              lineHeightSp = lineHeightSp,
+              maxLines = topMaxLines,
               activeColor = swipeActiveColor,
               brightEdgeColor = swipeBrightEdgeColor,
               unsungColor = swipeUnsungColor,
               glowColor = swipeGlowColor,
-              firstWordFontSizeSp = primarySizeSp,
-              remainderFontSizeSp = secondarySizeSp,
-              firstWordFontWeight = FontWeight.ExtraBold,
-              remainderFontWeight = FontWeight.SemiBold
+              fallbackColor = primaryTint,
+              modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                  translationY = -exitP * (slotPitchPx * 0.52f)
+                  alpha = (1f - exitP).coerceIn(0f, 1f)
+                }
             )
-          } else {
-            fallbackAnnotated
+          }
+
+          // 2. Next line moves smoothly up from bottom slot into current-line slot
+          if (promotedLine != null) {
+            val blendedActive = lerp(mutedNextColor, swipeActiveColor, promoteP)
+            val blendedBright = lerp(mutedNextColor, swipeBrightEdgeColor, promoteP)
+            val blendedUnsung = lerp(mutedNextColor, swipeUnsungColor, promoteP)
+            EditorialActiveHeadlineRow(
+              line = promotedLine,
+              curSec = curSec,
+              fallbackAnnotated = fallbackAnnotated,
+              primarySizeSp = primarySizeSp,
+              secondarySizeSp = secondarySizeSp,
+              lineHeightSp = lineHeightSp,
+              maxLines = topMaxLines,
+              activeColor = blendedActive,
+              brightEdgeColor = blendedBright,
+              unsungColor = blendedUnsung,
+              glowColor = swipeGlowColor.copy(alpha = swipeGlowColor.alpha * promoteP),
+              fallbackColor = lerp(mutedNextColor, primaryTint, promoteP),
+              modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                  translationY = slotPitchPx * (1f - promoteP)
+                  alpha = (0.76f + 0.24f * promoteP).coerceIn(0f, 1f)
+                }
+                .testTag("fs_now_playing_single_lyric_text")
+            )
+          }
+
+          // 3. Upcoming line glides softly into bottom slot
+          if (incomingNextLine != null && promoteP > 0.02f) {
+            Text(
+              text = incomingNextLine.text.trim().ifEmpty { "♪" },
+              fontFamily = PlusJakartaFontFamily,
+              fontSize = nextFontSizeSp.sp,
+              lineHeight = nextLineHeightSp.sp,
+              fontWeight = FontWeight.Medium,
+              color = mutedNextColor,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              style = androidx.compose.ui.text.TextStyle(
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                  translationY = slotPitchPx + (1f - promoteP) * 10.dp.toPx()
+                  alpha = promoteP.coerceIn(0f, 1f)
+                }
+                .testTag("fs_now_playing_next_lyric_text")
+            )
           }
         }
-        Text(
-          text = annotated,
-          color = primaryTint,
-          lineHeight = lineHeightSp.sp,
-          maxLines = maxLines,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.fillMaxWidth()
-        )
       }
     }
   }
+}
+
+@Composable
+private fun EditorialActiveHeadlineRow(
+  line: LyricLine,
+  curSec: Float,
+  fallbackAnnotated: AnnotatedString,
+  primarySizeSp: Float,
+  secondarySizeSp: Float,
+  lineHeightSp: Float,
+  maxLines: Int,
+  activeColor: Color,
+  brightEdgeColor: Color,
+  unsungColor: Color,
+  glowColor: Color,
+  fallbackColor: Color,
+  modifier: Modifier = Modifier
+) {
+  val annotated = remember(
+    line,
+    curSec,
+    fallbackAnnotated,
+    primarySizeSp,
+    secondarySizeSp,
+    activeColor,
+    brightEdgeColor,
+    unsungColor,
+    glowColor
+  ) {
+    if (line.text.isNotBlank()) {
+      buildNowPlayingWordSwipeAnnotatedText(
+        line = line,
+        curSec = curSec,
+        activeColor = activeColor,
+        brightEdgeColor = brightEdgeColor,
+        unsungColor = unsungColor,
+        glowColor = glowColor,
+        firstWordFontSizeSp = primarySizeSp,
+        remainderFontSizeSp = secondarySizeSp,
+        firstWordFontWeight = FontWeight.ExtraBold,
+        remainderFontWeight = FontWeight.SemiBold
+      )
+    } else {
+      fallbackAnnotated
+    }
+  }
+  Text(
+    text = annotated,
+    color = fallbackColor,
+    lineHeight = lineHeightSp.sp,
+    maxLines = maxLines,
+    overflow = TextOverflow.Ellipsis,
+    modifier = modifier
+  )
 }

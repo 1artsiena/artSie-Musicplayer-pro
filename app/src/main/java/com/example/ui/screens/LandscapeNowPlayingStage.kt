@@ -260,7 +260,7 @@ internal fun LandscapeNowPlayingRechordStage(
             primaryColor = primaryTint.copy(alpha = 0.92f),
             secondaryColor = secondaryTint.copy(alpha = 0.80f),
             compact = compact,
-            maxAvailableHeightDp = if (compact) 36f else 54f,
+            maxAvailableHeightDp = if (compact) 50f else 68f,
             isStageVisible = isStageVisible,
             onClick = { onSelectTab(PlayerSheetTab.LYRICS) }
           )
