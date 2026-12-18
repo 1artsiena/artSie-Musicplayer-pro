@@ -36,13 +36,16 @@ import com.example.data.youtube.InnerTubeClient
 import com.example.data.youtube.YouTubeStreamCache
 import com.example.data.youtube.YouTubeStreamPrewarmer
 import com.example.model.EqSettings
+import com.example.model.NetworkTransportType
 import com.example.model.YouTubeAudioQuality
+import com.example.util.NetworkTransportMonitor
 import com.example.voice.ArtCVoiceCoordinator
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -53,6 +56,9 @@ class PlaybackService : MediaSessionService() {
   private var mediaSession: MediaSession? = null
   private var exoPlayer: ExoPlayer? = null
   private val audioEnhancer = AudioEnhancerManager()
+  private val stereoBalanceProcessor = StereoBalanceAudioProcessor()
+  private var networkMonitor: NetworkTransportMonitor? = null
+  @Volatile private var stopMusicOnCloseFromRecents: Boolean = true
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
   private val audioManager by lazy {
@@ -91,6 +97,7 @@ class PlaybackService : MediaSessionService() {
         val defaultSink = DefaultAudioSink.Builder(context)
           .setAudioProcessors(
             arrayOf(
+              stereoBalanceProcessor,
               TeeAudioProcessor(SpectrumAudioSink),
               BitPerfectPcmPadProcessor(bitPerfectCoordinator)
             )
@@ -108,6 +115,7 @@ class PlaybackService : MediaSessionService() {
       .build()
 
     val settingsStore = SettingsDataStore(this)
+    val monitor = NetworkTransportMonitor(this).also { networkMonitor = it }
     var latestYtQuality = YouTubeAudioQuality.AUTO_BEST
 
     val httpDataSourceFactory = DefaultHttpDataSource.Factory()
@@ -270,12 +278,41 @@ class PlaybackService : MediaSessionService() {
     var hasAttachedEnhancer = false
 
     serviceScope.launch {
-      settingsStore.appSettingsFlow
-        .map { it.ytAudioQuality }
+      combine(
+        settingsStore.appSettingsFlow
+          .map { it.ytWifiAudioQuality to it.ytMobileAudioQuality }
+          .distinctUntilChanged(),
+        monitor.transportType
+      ) { (wifiQuality, mobileQuality), transport ->
+        when (transport) {
+          NetworkTransportType.WIFI_UNMETERED -> wifiQuality
+          NetworkTransportType.MOBILE_METERED -> mobileQuality
+          NetworkTransportType.OFFLINE -> wifiQuality
+        }
+      }
         .distinctUntilChanged()
         .collect { quality ->
           latestYtQuality = quality
           YouTubeStreamPrewarmer.setQuality(quality)
+          YouTubeStreamCache.setActiveQuality(quality)
+        }
+    }
+
+    serviceScope.launch {
+      settingsStore.appSettingsFlow
+        .map { it.songCacheLimitMb }
+        .distinctUntilChanged()
+        .collect { limitMb ->
+          YouTubeStreamCache.setCacheLimitMb(limitMb)
+        }
+    }
+
+    serviceScope.launch {
+      settingsStore.appSettingsFlow
+        .map { it.stopMusicOnCloseFromRecents }
+        .distinctUntilChanged()
+        .collect { stopOnRemove ->
+          stopMusicOnCloseFromRecents = stopOnRemove
         }
     }
 
@@ -295,11 +332,25 @@ class PlaybackService : MediaSessionService() {
     }
 
     serviceScope.launch {
+      combine(
+        settingsStore.appSettingsFlow.map { it.skipSilenceEnabled }.distinctUntilChanged(),
+        bitPerfectCoordinator.status.map { it.isBitPerfectActive }.distinctUntilChanged()
+      ) { skipSilence, bitPerfectActive ->
+        skipSilence && !bitPerfectActive
+      }
+        .distinctUntilChanged()
+        .collect { effectiveSkipSilence ->
+          player.skipSilenceEnabled = effectiveSkipSilence
+        }
+    }
+
+    serviceScope.launch {
       bitPerfectCoordinator.status
         .map { it.isBitPerfectActive }
         .distinctUntilChanged()
         .collect { active ->
           audioEnhancer.setBitPerfectBypass(active)
+          stereoBalanceProcessor.setBypass(active)
         }
     }
 
@@ -330,6 +381,7 @@ class PlaybackService : MediaSessionService() {
         .distinctUntilChanged()
         .collect { eq ->
           latestEqSettings = eq
+          stereoBalanceProcessor.setBalance(eq.stereoBalance)
           if (hasAttachedEnhancer || player.playWhenReady || player.isPlaying) {
             attachEnhancerIfNeeded()
           }
@@ -496,6 +548,15 @@ class PlaybackService : MediaSessionService() {
 
   override fun onTaskRemoved(rootIntent: Intent?) {
     val player = mediaSession?.player
+    if (stopMusicOnCloseFromRecents) {
+      runCatching {
+        player?.pause()
+        player?.stop()
+      }
+      abandonAudioFocus()
+      stopSelf()
+      return
+    }
     if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
       stopSelf()
     }
@@ -503,6 +564,8 @@ class PlaybackService : MediaSessionService() {
 
   override fun onDestroy() {
     BitPerfectAudioCoordinator.getInstance(this).setOnRebindRequiredListener(null)
+    networkMonitor?.unregister()
+    networkMonitor = null
     abandonAudioFocus()
     mediaSession?.run {
       player.release()

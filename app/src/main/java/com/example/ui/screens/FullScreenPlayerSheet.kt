@@ -203,6 +203,7 @@ fun FullScreenPlayerSheet(
   nextTrack: Track? = null,
   allTracks: List<Track>,
   upNextTracks: List<Track>,
+  historyTracks: List<Track> = emptyList(),
   playbackState: PlaybackUiState,
   positionMsProvider: () -> Long = { playbackState.currentPositionMs },
   spectrum: SpectrumFrame = SpectrumFrame(),
@@ -1107,6 +1108,7 @@ fun FullScreenPlayerSheet(
                     NowPlayingShuffleTabContent(
                       allTracks = allTracks,
                       upNextTracks = upNextTracks,
+                      historyTracks = historyTracks,
                       shuffleEnabled = playbackState.shuffleEnabled,
                       favoriteCount = favoriteCount,
                       compact = isCompactHeight,
@@ -1465,6 +1467,7 @@ fun FullScreenPlayerSheet(
                       NowPlayingShuffleTabContent(
                         allTracks = allTracks,
                         upNextTracks = upNextTracks,
+                        historyTracks = historyTracks,
                         shuffleEnabled = playbackState.shuffleEnabled,
                         favoriteCount = favoriteCount,
                         compact = isCompactHeight,
@@ -1656,6 +1659,7 @@ fun FullScreenPlayerSheet(
                     NowPlayingShuffleTabContent(
                       allTracks = allTracks,
                       upNextTracks = upNextTracks,
+                      historyTracks = historyTracks,
                       shuffleEnabled = playbackState.shuffleEnabled,
                       favoriteCount = favoriteCount,
                       compact = isCompactHeight,
@@ -2219,11 +2223,12 @@ private fun FullScreenTopBar(
             compact = true
           )
         } else {
+          val sheetStrings = com.example.ui.i18n.LocalAppStrings.current
           Text(
             text = when (activeTab) {
-              PlayerSheetTab.NOW_PLAYING -> "NOW PLAYING"
-              PlayerSheetTab.LYRICS -> "KARAOKE LYRICS"
-              PlayerSheetTab.SHUFFLE -> "NOW PLAYING SHUFFLE"
+              PlayerSheetTab.NOW_PLAYING -> sheetStrings.playerTabPlaying.uppercase()
+              PlayerSheetTab.LYRICS -> sheetStrings.playerTabLyrics.uppercase()
+              PlayerSheetTab.SHUFFLE -> sheetStrings.playerTabShuffle.uppercase()
             },
             fontSize = if (compact) 9.5.sp else 10.5.sp,
             fontWeight = FontWeight.Bold,
@@ -2309,11 +2314,12 @@ private fun FullScreenTopBar(
             .padding(horizontal = 4.dp),
           horizontalAlignment = Alignment.CenterHorizontally
         ) {
+          val sheetStrings = com.example.ui.i18n.LocalAppStrings.current
           Text(
             text = when (activeTab) {
-              PlayerSheetTab.NOW_PLAYING -> "NOW PLAYING"
-              PlayerSheetTab.LYRICS -> "KARAOKE LYRICS"
-              PlayerSheetTab.SHUFFLE -> "NOW PLAYING SHUFFLE"
+              PlayerSheetTab.NOW_PLAYING -> sheetStrings.playerTabPlaying.uppercase()
+              PlayerSheetTab.LYRICS -> sheetStrings.playerTabLyrics.uppercase()
+              PlayerSheetTab.SHUFFLE -> sheetStrings.playerTabShuffle.uppercase()
             },
             fontSize = if (compact) 9.5.sp else 10.5.sp,
             fontWeight = FontWeight.Bold,
@@ -2806,7 +2812,13 @@ private fun PlayerSheetTabPillItem(
   onClick: () -> Unit
 ) {
   val palette = LocalPlayerPalette.current
+  val strings = com.example.ui.i18n.LocalAppStrings.current
   val textColor = if (selected) palette.onAccent else Color.White.copy(alpha = 0.78f)
+  val pillLabel = when (tabItem) {
+    PlayerSheetTab.NOW_PLAYING -> strings.playerTabPlaying
+    PlayerSheetTab.LYRICS -> strings.playerTabLyrics
+    PlayerSheetTab.SHUFFLE -> strings.playerTabShuffle
+  }
 
   Box(
     modifier = Modifier
@@ -2821,7 +2833,7 @@ private fun PlayerSheetTabPillItem(
     contentAlignment = Alignment.Center
   ) {
     Text(
-      text = tabItem.title,
+      text = pillLabel,
       style = TextStyle(
         fontSize = if (compact) 10.sp else 10.5.sp,
         lineHeight = if (compact) 12.sp else 13.sp,

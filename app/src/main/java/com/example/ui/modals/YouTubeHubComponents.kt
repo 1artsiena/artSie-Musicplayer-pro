@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -86,6 +87,7 @@ import com.example.ui.components.cleanGradientCard
 import com.example.ui.components.interactiveTap
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.icons.AppIcons
+import com.example.ui.theme.LocalAppSettings
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.ui.theme.rememberArtworkAmbientColor
@@ -786,10 +788,11 @@ internal fun YouTubePlaylistShelf(
             modifier = Modifier.padding(6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
+            val useSquareThumb = LocalAppSettings.current.squareVideoThumbnails
             Box(
               modifier = Modifier
                 .fillMaxWidth()
-                .height(106.dp)
+                .then(if (useSquareThumb) Modifier.aspectRatio(1f) else Modifier.height(106.dp))
                 .clip(RoundedCornerShape(13.dp))
                 .border(
                   width = 0.75.dp,

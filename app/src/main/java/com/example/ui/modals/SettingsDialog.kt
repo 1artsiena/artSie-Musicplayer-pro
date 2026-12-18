@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.data.local.ReplayStatsSnapshot
 import com.example.model.AppSettings
 import com.example.model.BitPerfectStatus
 import com.example.model.ClassicLineEffect
@@ -76,7 +78,10 @@ import com.example.model.DEFAULT_TALKBACK_VOICE_NAME
 import com.example.model.LinkedFolder
 import com.example.model.LyricsAnimStyle
 import com.example.model.LyricsFontOption
+import com.example.model.NetworkTransportType
 import com.example.model.NowPlayingLayout
+import com.example.model.PolicyDocument
+import com.example.model.ReplayGainMode
 import com.example.model.ThemeConfig
 import com.example.model.ThemePreset
 import com.example.model.VinylAppearance
@@ -86,16 +91,19 @@ import com.example.ui.icons.AppIcons
 import com.example.ui.components.BlurredDropdownMenu
 import com.example.ui.components.BlurredMenuDivider
 import com.example.ui.components.ColorSwatchButton
+import com.example.ui.components.CompactPillTextField
 import com.example.ui.components.PillButton
 import com.example.ui.components.SettingsGroupCard
 import com.example.ui.components.StyledSlider
 import com.example.ui.components.StyledSwitch
 import com.example.ui.components.blurredMenuItemColors
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalModalViewportBounds
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.ui.theme.activeLyricsFontLabel
 import com.example.ui.theme.resolveLyricsFontFamily
+import com.example.viewmodel.StorageStatsUiState
 import com.example.voice.TtsVoiceOption
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -120,6 +128,10 @@ fun SettingsDialog(
   mediaStoreTrackCount: Int = 0,
   hasAudioPermission: Boolean = false,
   linkedFolders: List<LinkedFolder> = emptyList(),
+  networkTransport: NetworkTransportType = NetworkTransportType.OFFLINE,
+  storageStats: StorageStatsUiState = StorageStatsUiState(),
+  replayStats: ReplayStatsSnapshot = ReplayStatsSnapshot(),
+  downloadsFolderLabel: String = "Music/artSie/music",
   onTestTalkBackVoice: () -> Unit = {},
   onImportSoundFont: () -> Unit = {},
   onResetSoundFont: () -> Unit = {},
@@ -141,10 +153,26 @@ fun SettingsDialog(
   onUnlinkFolder: (String) -> Unit = {},
   onReauthorizeFolder: () -> Unit = {},
   onPickAudioFiles: () -> Unit = {},
-  onClearLibrary: () -> Unit = {}
+  onClearLibrary: () -> Unit = {},
+  onOpenEqStudio: () -> Unit = {},
+  onOpenQualityPicker: (String) -> Unit = {},
+  onDownloadLikedSongs: () -> Unit = {},
+  onClearSongCache: () -> Unit = {},
+  onClearImageCache: () -> Unit = {},
+  onOpenCachedSongs: () -> Unit = {},
+  onOpenReplayStats: () -> Unit = {},
+  onExportBackup: () -> Unit = {},
+  onImportBackup: () -> Unit = {},
+  onResetListeningStats: () -> Unit = {},
+  onOpenDiagnostics: () -> Unit = {},
+  onOpenLanguagePicker: () -> Unit = {},
+  onOpenQuickTutorial: () -> Unit = {},
+  onOpenPolicy: (PolicyDocument) -> Unit = {},
+  onOpenSupport: () -> Unit = {}
 ) {
   val palette = LocalPlayerPalette.current
   val modalBounds = LocalModalViewportBounds.current
+  val strings = LocalAppStrings.current
   val modalRadius = (settings.cornerRadiusDp * 1.0f).coerceAtLeast(12f).dp
 
   Dialog(
@@ -166,16 +194,15 @@ fun SettingsDialog(
           .padding(11.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
       ) {
-        // Unified Tab-Free Header
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically
         ) {
           Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text("Settings", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = palette.text)
+            Text(strings.settingsTitle, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = palette.text)
             Text(
-              text = "Sync, Theme, Audio, Lyrics & Voice",
+              text = "Mode, Quality, Audio DSP, Sync, Lyrics & Voice",
               fontSize = 11.sp,
               color = palette.muted,
               maxLines = 1,
@@ -185,7 +212,6 @@ fun SettingsDialog(
           IconButton(
             onClick = onDismiss,
             modifier = Modifier
-              .size(44.dp)
               .testTag("settings_modal_close_button")
           ) {
             Box(
@@ -196,7 +222,7 @@ fun SettingsDialog(
                 .border(1.dp, palette.border, CircleShape),
               contentAlignment = Alignment.Center
             ) {
-              Icon(Icons.Rounded.Close, contentDescription = "Close Settings", tint = palette.text, modifier = Modifier.size(16.dp))
+              Icon(Icons.Rounded.Close, contentDescription = strings.closeLabel, tint = palette.text, modifier = Modifier.size(16.dp))
             }
           }
         }
@@ -213,6 +239,10 @@ fun SettingsDialog(
           mediaStoreTrackCount = mediaStoreTrackCount,
           hasAudioPermission = hasAudioPermission,
           linkedFolders = linkedFolders,
+          networkTransport = networkTransport,
+          storageStats = storageStats,
+          replayStats = replayStats,
+          downloadsFolderLabel = downloadsFolderLabel,
           onTestTalkBackVoice = onTestTalkBackVoice,
           onImportSoundFont = onImportSoundFont,
           onResetSoundFont = onResetSoundFont,
@@ -234,6 +264,21 @@ fun SettingsDialog(
           onReauthorizeFolder = onReauthorizeFolder,
           onPickAudioFiles = onPickAudioFiles,
           onClearLibrary = onClearLibrary,
+          onOpenEqStudio = onOpenEqStudio,
+          onOpenQualityPicker = onOpenQualityPicker,
+          onDownloadLikedSongs = onDownloadLikedSongs,
+          onClearSongCache = onClearSongCache,
+          onClearImageCache = onClearImageCache,
+          onOpenCachedSongs = onOpenCachedSongs,
+          onOpenReplayStats = onOpenReplayStats,
+          onExportBackup = onExportBackup,
+          onImportBackup = onImportBackup,
+          onResetListeningStats = onResetListeningStats,
+          onOpenDiagnostics = onOpenDiagnostics,
+          onOpenLanguagePicker = onOpenLanguagePicker,
+          onOpenQuickTutorial = onOpenQuickTutorial,
+          onOpenPolicy = onOpenPolicy,
+          onOpenSupport = onOpenSupport,
           modifier = Modifier
             .weight(1f, fill = false)
             .fillMaxWidth()
@@ -258,6 +303,10 @@ fun UnifiedSettingsContent(
   mediaStoreTrackCount: Int,
   hasAudioPermission: Boolean,
   linkedFolders: List<LinkedFolder>,
+  networkTransport: NetworkTransportType = NetworkTransportType.OFFLINE,
+  storageStats: StorageStatsUiState = StorageStatsUiState(),
+  replayStats: ReplayStatsSnapshot = ReplayStatsSnapshot(),
+  downloadsFolderLabel: String = "Music/artSie/music",
   onTestTalkBackVoice: () -> Unit,
   onImportSoundFont: () -> Unit,
   onResetSoundFont: () -> Unit,
@@ -279,15 +328,27 @@ fun UnifiedSettingsContent(
   onReauthorizeFolder: () -> Unit,
   onPickAudioFiles: () -> Unit,
   onClearLibrary: () -> Unit,
+  onOpenEqStudio: () -> Unit = {},
+  onOpenQualityPicker: (String) -> Unit = {},
+  onDownloadLikedSongs: () -> Unit = {},
+  onClearSongCache: () -> Unit = {},
+  onClearImageCache: () -> Unit = {},
+  onOpenCachedSongs: () -> Unit = {},
+  onOpenReplayStats: () -> Unit = {},
+  onExportBackup: () -> Unit = {},
+  onImportBackup: () -> Unit = {},
+  onResetListeningStats: () -> Unit = {},
+  onOpenDiagnostics: () -> Unit = {},
+  onOpenLanguagePicker: () -> Unit = {},
+  onOpenQuickTutorial: () -> Unit = {},
+  onOpenPolicy: (PolicyDocument) -> Unit = {},
+  onOpenSupport: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
-  // Section start item indices:
-  // 0: Sync Header (+4 cards = indices 1..4)
-  // 5: Theme Header (+3 cards = indices 6..8)
-  // 9: Motion & UI Header (+3 cards = indices 10..12)
-  // 13: Audio & EQ Header (+5 cards = indices 14..18)
-  // 19: Lyrics Header (+1 card = index 20)
-  // 21: Voice Header (+1 card = index 22)
+  val palette = LocalPlayerPalette.current
+  val strings = LocalAppStrings.current
+  var searchQuery by remember { mutableStateOf("") }
+
   LaunchedEffect(initialCategoryHint) {
     val targetIdx = when (initialCategoryHint) {
       0 -> 13 // Audio & EQ
@@ -297,92 +358,203 @@ fun UnifiedSettingsContent(
       else -> null
     }
     if (targetIdx != null) {
-      listState.scrollToItem(targetIdx)
+      listState.scrollToItem(targetIdx.coerceAtMost((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)))
     }
   }
 
-  LazyColumn(
-    state = listState,
-    modifier = modifier.testTag("unified_settings_list"),
-    contentPadding = contentPadding,
+  Column(
+    modifier = modifier,
     verticalArrangement = Arrangement.spacedBy(8.dp)
   ) {
-    item(key = KEY_HEADER_SYNC, contentType = "section_header") {
-      UnifiedSectionHeader(title = "Local Files Sync", subtitle = "Auto-scan, folders & import")
-    }
-    localSyncSettingsItems(
-      trackCount = trackCount,
-      mediaStoreTrackCount = mediaStoreTrackCount,
-      hasAudioPermission = hasAudioPermission,
-      linkedFolders = linkedFolders,
-      settings = settings,
-      onSyncNow = onSyncNow,
-      onToggleMediaStoreScan = onToggleMediaStoreScan,
-      onRequestAudioPermission = onRequestAudioPermission,
-      onLinkFolder = onLinkFolder,
-      onUnlinkFolder = onUnlinkFolder,
-      onReauthorizeFolder = onReauthorizeFolder,
-      onPickAudioFiles = onPickAudioFiles,
-      onClearLibrary = onClearLibrary,
-      onUpdateSettings = onUpdateSettings
+    CompactPillTextField(
+      value = searchQuery,
+      onValueChange = { searchQuery = it },
+      placeholder = strings.searchSettingsPlaceholder,
+      leadingIcon = {
+        Icon(
+          Icons.Rounded.Search,
+          contentDescription = strings.searchSettingsPlaceholder,
+          tint = palette.muted,
+          modifier = Modifier.size(16.dp)
+        )
+      },
+      trailingIcon = if (searchQuery.isNotEmpty()) {
+        {
+          Box(
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .size(28.dp)
+              .clip(CircleShape)
+              .clickable { searchQuery = "" },
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              Icons.Rounded.Close,
+              contentDescription = "Clear search",
+              tint = palette.muted,
+              modifier = Modifier.size(15.dp)
+            )
+          }
+        }
+      } else null,
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("settings_search_input")
     )
 
-    item(key = KEY_HEADER_THEME, contentType = "section_header") {
-      UnifiedSectionHeader(title = "Theme & Visuals", subtitle = "Colors, wallpapers, video & glass")
-    }
-    themeVisualsSettingsItems(
-      themeConfig = themeConfig,
-      onSelectPreset = onSelectPreset,
-      onUpdateTheme = onUpdateTheme,
-      onPickWallpaperImage = onPickWallpaperImage,
-      onPickFallbackCoverImage = onPickFallbackCoverImage,
-      onPickBgVideo = onPickBgVideo,
-      onRemoveBgVideo = onRemoveBgVideo
-    )
+    LazyColumn(
+      state = listState,
+      modifier = Modifier
+        .weight(1f, fill = false)
+        .fillMaxWidth()
+        .testTag("unified_settings_list"),
+      contentPadding = contentPadding,
+      verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      appModeCardItem(
+        searchQuery = searchQuery,
+        settings = settings,
+        onUpdateSettings = onUpdateSettings
+      )
 
-    item(key = KEY_HEADER_MOTION, contentType = "section_header") {
-      UnifiedSectionHeader(title = "Now Playing & Motion", subtitle = "Stage layout, disc spin & corners")
-    }
-    motionAndUiSettingsItems(settings = settings, onUpdateSettings = onUpdateSettings)
+      audioQualityAndDownloadsItems(
+        searchQuery = searchQuery,
+        settings = settings,
+        networkTransport = networkTransport,
+        downloadsFolderLabel = downloadsFolderLabel,
+        onOpenQualityPicker = onOpenQualityPicker,
+        onDownloadLikedSongs = onDownloadLikedSongs,
+        onUpdateSettings = onUpdateSettings
+      )
 
-    item(key = KEY_HEADER_AUDIO, contentType = "section_header") {
-      UnifiedSectionHeader(title = "Audio & EQ", subtitle = "USB DAC, EQ, clarity & SoundFont")
-    }
-    audioAndEqSettingsItems(
-      settings = settings,
-      bitPerfectStatus = bitPerfectStatus,
-      sleepTimerRemainingSec = sleepTimerRemainingSec,
-      sleepTimerEndOfTrack = sleepTimerEndOfTrack,
-      onOpenSleepTimer = onOpenSleepTimer,
-      onImportSoundFont = onImportSoundFont,
-      onResetSoundFont = onResetSoundFont,
-      onUpdateSettings = onUpdateSettings
-    )
+      if (settingsMatches(searchQuery, "sync", "local files", "folder", "import", "mediastore", "scan", "library")) {
+        item(key = KEY_HEADER_SYNC, contentType = "section_header") {
+          UnifiedSectionHeader(title = "Local Files Sync", subtitle = "Auto-scan, folders & import")
+        }
+        localSyncSettingsItems(
+          trackCount = trackCount,
+          mediaStoreTrackCount = mediaStoreTrackCount,
+          hasAudioPermission = hasAudioPermission,
+          linkedFolders = linkedFolders,
+          settings = settings,
+          onSyncNow = onSyncNow,
+          onToggleMediaStoreScan = onToggleMediaStoreScan,
+          onRequestAudioPermission = onRequestAudioPermission,
+          onLinkFolder = onLinkFolder,
+          onUnlinkFolder = onUnlinkFolder,
+          onReauthorizeFolder = onReauthorizeFolder,
+          onPickAudioFiles = onPickAudioFiles,
+          onClearLibrary = onClearLibrary,
+          onUpdateSettings = onUpdateSettings
+        )
+      }
 
-    item(key = KEY_HEADER_LYRICS, contentType = "section_header") {
-      UnifiedSectionHeader(title = "Lyrics", subtitle = "Animation, fonts, colors & stroke")
-    }
-    lyricsSettingsItems(
-      settings = settings,
-      onImportLyricsFont = onImportLyricsFont,
-      onRemoveLyricsFont = onRemoveLyricsFont,
-      onUpdateSettings = onUpdateSettings
-    )
+      localFiltersAndStorageItems(
+        searchQuery = searchQuery,
+        settings = settings,
+        storageStats = storageStats,
+        onClearSongCache = onClearSongCache,
+        onClearImageCache = onClearImageCache,
+        onOpenCachedSongs = onOpenCachedSongs,
+        onUpdateSettings = onUpdateSettings
+      )
 
-    item(key = KEY_HEADER_VOICE, contentType = "section_header") {
-      UnifiedSectionHeader(title = "Voice Control", subtitle = "TalkBack replies, pitch & ducking")
+      if (settingsMatches(searchQuery, "theme", "appearance", "visuals", "wallpaper", "video", "glass", "color", "preset", "blur")) {
+        item(key = KEY_HEADER_THEME, contentType = "section_header") {
+          UnifiedSectionHeader(title = strings.catAppearance, subtitle = "Colors, wallpapers, video & glass")
+        }
+        themeVisualsSettingsItems(
+          themeConfig = themeConfig,
+          onSelectPreset = onSelectPreset,
+          onUpdateTheme = onUpdateTheme,
+          onPickWallpaperImage = onPickWallpaperImage,
+          onPickFallbackCoverImage = onPickFallbackCoverImage,
+          onPickBgVideo = onPickBgVideo,
+          onRemoveBgVideo = onRemoveBgVideo
+        )
+      }
+
+      if (settingsMatches(searchQuery, "now playing", "motion", "layout", "vinyl", "poster", "disc", "spin", "bounce", "corners")) {
+        item(key = KEY_HEADER_MOTION, contentType = "section_header") {
+          UnifiedSectionHeader(title = "Now Playing & Motion", subtitle = "Stage layout, disc spin & corners")
+        }
+        motionAndUiSettingsItems(settings = settings, onUpdateSettings = onUpdateSettings)
+      }
+
+      contentPrefsAndPerformanceItems(
+        searchQuery = searchQuery,
+        settings = settings,
+        onUpdateSettings = onUpdateSettings
+      )
+
+      if (settingsMatches(
+          searchQuery,
+          "audio", "eq", "equalizer", "spatial", "replaygain", "loudness", "crossfade",
+          "fade", "silence", "usb", "dac", "bit-perfect", "soundfont", "sf2", "midi",
+          "sleep timer", "speed", "shuffle", "album", "balance", "bass"
+        )
+      ) {
+        item(key = KEY_HEADER_AUDIO, contentType = "section_header") {
+          UnifiedSectionHeader(title = "Audio & ${strings.catPlayback}", subtitle = "USB DAC, EQ Studio, ReplayGain & DSP")
+        }
+        audioAndEqSettingsItems(
+          settings = settings,
+          bitPerfectStatus = bitPerfectStatus,
+          sleepTimerRemainingSec = sleepTimerRemainingSec,
+          sleepTimerEndOfTrack = sleepTimerEndOfTrack,
+          onOpenSleepTimer = onOpenSleepTimer,
+          onOpenEqStudio = onOpenEqStudio,
+          onImportSoundFont = onImportSoundFont,
+          onResetSoundFont = onResetSoundFont,
+          onUpdateSettings = onUpdateSettings
+        )
+      }
+
+      if (settingsMatches(searchQuery, "lyrics", "font", "typography", "karaoke", "kinetic", "stroke", "shadow", "color")) {
+        item(key = KEY_HEADER_LYRICS, contentType = "section_header") {
+          UnifiedSectionHeader(title = strings.catLyrics, subtitle = "Animation, fonts, colors & stroke")
+        }
+        lyricsSettingsItems(
+          settings = settings,
+          onImportLyricsFont = onImportLyricsFont,
+          onRemoveLyricsFont = onRemoveLyricsFont,
+          onUpdateSettings = onUpdateSettings
+        )
+      }
+
+      if (settingsMatches(searchQuery, "voice", "talkback", "artc", "tts", "pitch", "ducking")) {
+        item(key = KEY_HEADER_VOICE, contentType = "section_header") {
+          UnifiedSectionHeader(title = strings.catVoice, subtitle = "TalkBack replies, pitch & ducking")
+        }
+        voiceControlSettingsItems(
+          settings = settings,
+          availableTtsVoices = availableTtsVoices,
+          onTestTalkBackVoice = onTestTalkBackVoice,
+          onUpdateSettings = onUpdateSettings
+        )
+      }
+
+      backupReplayMiscAndSupportItems(
+        searchQuery = searchQuery,
+        settings = settings,
+        replayStats = replayStats,
+        onOpenReplayStats = onOpenReplayStats,
+        onExportBackup = onExportBackup,
+        onImportBackup = onImportBackup,
+        onResetListeningStats = onResetListeningStats,
+        onOpenDiagnostics = onOpenDiagnostics,
+        onOpenLanguagePicker = onOpenLanguagePicker,
+        onOpenQuickTutorial = onOpenQuickTutorial,
+        onOpenPolicy = onOpenPolicy,
+        onOpenSupport = onOpenSupport,
+        onUpdateSettings = onUpdateSettings
+      )
     }
-    voiceControlSettingsItems(
-      settings = settings,
-      availableTtsVoices = availableTtsVoices,
-      onTestTalkBackVoice = onTestTalkBackVoice,
-      onUpdateSettings = onUpdateSettings
-    )
   }
 }
 
 @Composable
-private fun UnifiedSectionHeader(
+internal fun UnifiedSectionHeader(
   title: String,
   subtitle: String
 ) {
@@ -418,6 +590,7 @@ private fun LazyListScope.audioAndEqSettingsItems(
   sleepTimerRemainingSec: Long?,
   sleepTimerEndOfTrack: Boolean,
   onOpenSleepTimer: () -> Unit,
+  onOpenEqStudio: () -> Unit,
   onImportSoundFont: () -> Unit,
   onResetSoundFont: () -> Unit,
   onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
@@ -519,105 +692,241 @@ private fun LazyListScope.audioAndEqSettingsItems(
 
   item(key = "audio_playback_behavior", contentType = "settings_card") {
     val palette = LocalPlayerPalette.current
+    val strings = LocalAppStrings.current
     SettingsGroupCard(
-    title = "Playback Behavior",
-    trailing = if (bitPerfectActive) {
-      {
-        BitPerfectBypassTag(color = palette.teal)
+      title = strings.catPlayback,
+      trailing = if (bitPerfectActive) {
+        {
+          BitPerfectBypassTag(color = palette.teal)
+        }
+      } else null
+    ) {
+      Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+          text = "${strings.crossfadeLabel}: ${if (settings.crossfade && settings.crossfadeDurationSec > 0.05f) "${settings.crossfadeDurationSec.roundToInt()}s" else "Off"}",
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = palette.text
+        )
+        StyledSlider(
+          value = if (settings.crossfade) settings.crossfadeDurationSec else 0f,
+          onValueChange = { v ->
+            val sec = v.coerceIn(0f, 12f)
+            onUpdateSettings { it.copy(crossfadeDurationSec = sec, crossfade = sec > 0.05f) }
+          },
+          valueRange = 0f..12f,
+          modifier = Modifier.fillMaxWidth().testTag("settings_crossfade_slider")
+        )
       }
-    } else null
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically
-    ) {
-      Text("Smooth Crossfade / Ramp", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
-      StyledSwitch(
-        checked = settings.crossfade,
-        onCheckedChange = { checked -> onUpdateSettings { it.copy(crossfade = checked) } }
-      )
-    }
 
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-      Text("Speed", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
-      Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        speedChoices.forEach { spd ->
-          val selected = settings.playbackSpeed == spd
-          PillButton(
-            onClick = { onUpdateSettings { it.copy(playbackSpeed = spd) } },
-            primary = selected,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            modifier = Modifier.testTag("speed_chip_${spd}x")
-          ) {
-            Text("${spd}x", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+      Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+          text = "${strings.fadePlayPauseLabel}: ${settings.playPauseFadeMs} ms",
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = palette.text
+        )
+        StyledSlider(
+          value = settings.playPauseFadeMs.toFloat(),
+          onValueChange = { v ->
+            onUpdateSettings { it.copy(playPauseFadeMs = v.roundToInt().coerceIn(0, 1500)) }
+          },
+          valueRange = 0f..1500f,
+          modifier = Modifier.fillMaxWidth()
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text(strings.skipSilenceLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        StyledSwitch(
+          checked = settings.skipSilenceEnabled,
+          onCheckedChange = { checked -> onUpdateSettings { it.copy(skipSilenceEnabled = checked) } },
+          modifier = Modifier.testTag("settings_skip_silence_switch")
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text(strings.loudnessNorm, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        StyledSwitch(
+          checked = settings.loudnessNormalizationEnabled,
+          onCheckedChange = { checked -> onUpdateSettings { it.copy(loudnessNormalizationEnabled = checked) } },
+          modifier = Modifier.testTag("settings_loudness_norm_switch")
+        )
+      }
+
+      Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(strings.replayGain, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          ReplayGainMode.entries.forEach { mode ->
+            val selected = settings.replayGainMode == mode
+            PillButton(
+              onClick = { onUpdateSettings { it.copy(replayGainMode = mode) } },
+              primary = selected,
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+              modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("replay_gain_${mode.name.lowercase()}")
+            ) {
+              Text(mode.label, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+            }
           }
         }
       }
-    }
 
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically
-    ) {
-      Text("Sleep Timer", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
-      val timerActive = sleepTimerRemainingSec != null || sleepTimerEndOfTrack
-      PillButton(
-        onClick = onOpenSleepTimer,
-        primary = timerActive,
-        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp),
-        modifier = Modifier.testTag("settings_sleep_timer_button")
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
       ) {
-        val label = when {
-          sleepTimerEndOfTrack -> "End of Song"
-          sleepTimerRemainingSec != null -> formatCountdown(sleepTimerRemainingSec)
-          else -> "Off / Set"
-        }
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text(strings.playResetsShuffle, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        StyledSwitch(
+          checked = settings.playResetsShuffle,
+          onCheckedChange = { checked -> onUpdateSettings { it.copy(playResetsShuffle = checked) } }
+        )
       }
-    }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text(strings.continueToNextAlbum, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        StyledSwitch(
+          checked = settings.continueToNextAlbum,
+          onCheckedChange = { checked -> onUpdateSettings { it.copy(continueToNextAlbum = checked) } }
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+      ) {
+        Text("Speed", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+          speedChoices.forEach { spd ->
+            val selected = settings.playbackSpeed == spd
+            PillButton(
+              onClick = { onUpdateSettings { it.copy(playbackSpeed = spd) } },
+              primary = selected,
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+              modifier = Modifier.testTag("speed_chip_${spd}x")
+            ) {
+              Text("${spd}x", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text(strings.sleepTimerLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+        val timerActive = sleepTimerRemainingSec != null || sleepTimerEndOfTrack
+        PillButton(
+          onClick = onOpenSleepTimer,
+          primary = timerActive,
+          contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp),
+          modifier = Modifier.testTag("settings_sleep_timer_button")
+        ) {
+          val label = when {
+            sleepTimerEndOfTrack -> "End of Song"
+            sleepTimerRemainingSec != null -> formatCountdown(sleepTimerRemainingSec)
+            else -> "Off / Set"
+          }
+          Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+          Text(strings.fadeOutBeforePausing, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+          Text("Gradually lowers volume over the last 30s of Sleep Timer", fontSize = 10.sp, color = palette.muted)
+        }
+        StyledSwitch(
+          checked = settings.sleepTimerFadeOut,
+          onCheckedChange = { checked -> onUpdateSettings { it.copy(sleepTimerFadeOut = checked) } }
+        )
+      }
     }
   }
 
   item(key = "audio_eq", contentType = "settings_card") {
     val palette = LocalPlayerPalette.current
+    val strings = LocalAppStrings.current
     SettingsGroupCard(
-    title = "3-Band Equalizer (AudioFX)",
-    trailing = {
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        if (bitPerfectActive) {
-          BitPerfectBypassTag(color = palette.teal)
-        }
-        PillButton(
-          onClick = {
-            onUpdateSettings {
-              it.copy(eq = it.eq.copy(bassDb = 0f, midDb = 0f, trebleDb = 0f))
-            }
-          },
-          contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp),
-          modifier = Modifier.testTag("reset_eq_button")
+      title = "${strings.equalizerLabel} & Spatial Audio",
+      trailing = {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically
         ) {
-          Text("Reset EQ", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+          if (bitPerfectActive) {
+            BitPerfectBypassTag(color = palette.teal)
+          }
+          PillButton(
+            onClick = onOpenEqStudio,
+            primary = true,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("open_eq_studio_button")
+          ) {
+            Text("EQ Studio", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+          }
         }
       }
-    }
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-      EqBandSlider("Bass", settings.eq.bassDb, { v -> onUpdateSettings { it.copy(eq = it.eq.copy(bassDb = v)) } }, Modifier.weight(1f))
-      EqBandSlider("Mid", settings.eq.midDb, { v -> onUpdateSettings { it.copy(eq = it.eq.copy(midDb = v)) } }, Modifier.weight(1f))
-      EqBandSlider("Treble", settings.eq.trebleDb, { v -> onUpdateSettings { it.copy(eq = it.eq.copy(trebleDb = v)) } }, Modifier.weight(1f))
-    }
+      ClickableSettingRow(
+        icon = AppIcons.GraphicEq,
+        title = "Multi-Band EQ, Presets & L/R Balance",
+        valueText = settings.eq.eqPresetName,
+        onClick = onOpenEqStudio,
+        testTag = "settings_open_eq_studio_row"
+      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+          Text(strings.spatialAudio, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text)
+          Text("Widens stereo tracks for a more immersive feel", fontSize = 10.sp, color = palette.muted)
+        }
+        StyledSwitch(
+          checked = settings.eq.spatialAudioEnabled,
+          onCheckedChange = { checked ->
+            onUpdateSettings { it.copy(eq = it.eq.copy(spatialAudioEnabled = checked)) }
+          },
+          modifier = Modifier.testTag("settings_spatial_audio_switch")
+        )
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        EqBandSlider("Bass", settings.eq.bassDb, { v -> onUpdateSettings { it.copy(eq = it.eq.copy(bassDb = v)) } }, Modifier.weight(1f))
+        EqBandSlider("Mid", settings.eq.midDb, { v -> onUpdateSettings { it.copy(eq = it.eq.copy(midDb = v)) } }, Modifier.weight(1f))
+        EqBandSlider("Treble", settings.eq.trebleDb, { v -> onUpdateSettings { it.copy(eq = it.eq.copy(trebleDb = v)) } }, Modifier.weight(1f))
+      }
     }
   }
 

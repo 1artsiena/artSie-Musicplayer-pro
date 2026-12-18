@@ -132,11 +132,12 @@ internal fun LandscapeNowPlayingRechordStage(
   onRequestRemoveFromLibrary: () -> Unit = {},
   onRequestDeleteFromDevice: () -> Unit = {}
 ) {
+  val strings = com.example.ui.i18n.LocalAppStrings.current
   val audioSpecLine = rememberAudioSpecSummary(track = track, bitPerfectStatus = bitPerfectStatus)
   val primaryTint = ambientPalette.onAmbientPrimary
   val secondaryTint = ambientPalette.onAmbientSecondary
-  val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "Playing from $it" }
-    ?: "Playing from Songs"
+  val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "${strings.playingFromLabel} $it" }
+    ?: "${strings.playingFromLabel} ${strings.tabSongs}"
   val lyricsFontFamily = remember(settings.lyrics.font, settings.lyrics.activeCustomFontId, settings.lyrics.customFonts) {
     resolveLyricsFontFamily(settings.lyrics)
   }
@@ -234,13 +235,15 @@ internal fun LandscapeNowPlayingRechordStage(
               velocity = 36.dp
             )
           )
-          Text(
-            text = playingFromLabel,
-            fontSize = if (compact) 10.5.sp else 11.5.sp,
-            color = secondaryTint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
+          if (!settings.hideSongStatus) {
+            Text(
+              text = playingFromLabel,
+              fontSize = if (compact) 10.5.sp else 11.5.sp,
+              color = secondaryTint,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
           if (bitPerfectStatus.nowPlayingBadgeText.isNotEmpty()) {
             Spacer(modifier = Modifier.height(2.dp))
             BitPerfectNowPlayingBadge(
@@ -316,7 +319,7 @@ internal fun LandscapeNowPlayingRechordStage(
           verticalArrangement = Arrangement.spacedBy(2.dp),
           horizontalAlignment = Alignment.CenterHorizontally
         ) {
-          if (audioSpecLine.isNotBlank()) {
+          if (settings.showStatsForNerds && audioSpecLine.isNotBlank()) {
             Text(
               text = audioSpecLine,
               fontSize = 10.5.sp,
@@ -537,10 +540,11 @@ internal fun LandscapeBottomTabIconRow(
   modifier: Modifier = Modifier
 ) {
   val palette = LocalPlayerPalette.current
+  val strings = com.example.ui.i18n.LocalAppStrings.current
   val items = listOf(
-    Triple(PlayerSheetTab.LYRICS, AppIcons.Lyrics, "Lyrics"),
-    Triple(PlayerSheetTab.NOW_PLAYING, AppIcons.Headphones, "Now Playing"),
-    Triple(PlayerSheetTab.SHUFFLE, AppIcons.QueueMusic, "Queue & Shuffle")
+    Triple(PlayerSheetTab.LYRICS, AppIcons.Lyrics, strings.playerTabLyrics),
+    Triple(PlayerSheetTab.NOW_PLAYING, AppIcons.Headphones, strings.playerTabPlaying),
+    Triple(PlayerSheetTab.SHUFFLE, AppIcons.QueueMusic, strings.playerTabShuffle)
   )
 
   Row(

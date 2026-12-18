@@ -14,6 +14,7 @@ import com.example.model.ClassicLineEffect
 import com.example.model.CoverAnimStyle
 import com.example.model.CustomLyricsFont
 import com.example.model.EqSettings
+import com.example.model.FastScrollMode
 import com.example.model.LyricsAnimStyle
 import com.example.model.LyricsFontOption
 import com.example.model.LyricsSettings
@@ -22,7 +23,9 @@ import com.example.model.NowPlayingLayout
 import com.example.model.PlayerSheetTab
 import com.example.model.PlaylistSubTab
 import com.example.model.RepeatMode
+import com.example.model.ReplayGainMode
 import com.example.model.SortOrder
+import com.example.model.YouTubeAudioQuality
 import com.example.model.TabTransitionStyle
 import com.example.model.ThemeConfig
 import com.example.model.VinylAppearance
@@ -72,15 +75,30 @@ class SettingsDataStore(private val context: Context) {
     val THEME_V13_DEFAULT_MIGRATED = booleanPreferencesKey("theme_v13_default_migrated")
 
     // Audio & EQ
+    val APP_MODE_ONLINE = booleanPreferencesKey("app_mode_online_enabled")
     val CROSSFADE = booleanPreferencesKey("crossfade")
+    val CROSSFADE_DURATION_SEC = floatPreferencesKey("crossfade_duration_sec")
+    val PLAY_PAUSE_FADE_MS = intPreferencesKey("play_pause_fade_ms")
+    val SKIP_SILENCE = booleanPreferencesKey("skip_silence_enabled")
+    val SLEEP_TIMER_FADE_OUT = booleanPreferencesKey("sleep_timer_fade_out")
+    val LOUDNESS_NORMALIZATION = booleanPreferencesKey("loudness_normalization_enabled")
+    val REPLAY_GAIN_MODE = stringPreferencesKey("replay_gain_mode")
+    val PLAY_RESETS_SHUFFLE = booleanPreferencesKey("play_resets_shuffle")
+    val CONTINUE_TO_NEXT_ALBUM = booleanPreferencesKey("continue_to_next_album")
+    val DONT_REPEAT_IN_SESSION = booleanPreferencesKey("dont_repeat_in_session")
     val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
     val BIT_PERFECT_USB_ENABLED = booleanPreferencesKey("bit_perfect_usb_enabled")
     val EQ_BASS = floatPreferencesKey("eq_bass")
     val EQ_MID = floatPreferencesKey("eq_mid")
     val EQ_TREBLE = floatPreferencesKey("eq_treble")
+    val EQ_BAND_LEVELS_JSON = stringPreferencesKey("eq_band_levels_json")
+    val EQ_PRESET_NAME = stringPreferencesKey("eq_preset_name")
     val STUDIO_CLARITY = booleanPreferencesKey("studio_clarity")
     val BASS_BOOST = intPreferencesKey("bass_boost")
     val LOUDNESS_MB = intPreferencesKey("loudness_mb")
+    val STEREO_BALANCE = floatPreferencesKey("stereo_balance")
+    val SPATIAL_AUDIO_ENABLED = booleanPreferencesKey("spatial_audio_enabled")
+    val SPATIAL_AUDIO_STRENGTH = intPreferencesKey("spatial_audio_strength")
 
     // Lyrics
     val LYRICS_STYLE = stringPreferencesKey("lyrics_style")
@@ -140,6 +158,10 @@ class SettingsDataStore(private val context: Context) {
     val HAS_COMPLETED_QUICK_TUTORIAL = booleanPreferencesKey("has_completed_quick_tutorial")
     val MEDIASTORE_AUTO_SCAN = booleanPreferencesKey("mediastore_auto_scan")
     val SKIP_SHORT_CLIPS_15S = booleanPreferencesKey("skip_short_clips_15s")
+    val IGNORE_SHORT_AUDIO_SEC = intPreferencesKey("ignore_short_audio_sec")
+    val FILTER_NON_MUSIC_AUDIO = booleanPreferencesKey("filter_non_music_audio")
+    val SKIP_NOMEDIA_FOLDERS = booleanPreferencesKey("skip_nomedia_folders")
+    val LIBRARY_FAST_SCROLL_MODE = stringPreferencesKey("library_fast_scroll_mode")
     val TALKBACK_ENABLED = booleanPreferencesKey("talkback_enabled")
     val TALKBACK_ANNOUNCE_TRACKS = booleanPreferencesKey("talkback_announce_tracks")
     val TALKBACK_VOLUME = floatPreferencesKey("talkback_volume")
@@ -157,7 +179,22 @@ class SettingsDataStore(private val context: Context) {
     val LAST_SYNC_DIFF = stringPreferencesKey("last_sync_diff")
     val EXCLUDED_FOLDER_PATHS = stringSetPreferencesKey("excluded_folder_paths")
     val YT_AUDIO_QUALITY = stringPreferencesKey("yt_audio_quality")
+    val YT_WIFI_AUDIO_QUALITY = stringPreferencesKey("yt_wifi_audio_quality")
+    val YT_MOBILE_AUDIO_QUALITY = stringPreferencesKey("yt_mobile_audio_quality")
+    val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
+    val DOWNLOAD_OVER_WIFI_ONLY = booleanPreferencesKey("download_over_wifi_only")
     val YT_RADIO_AUTO_QUEUE = booleanPreferencesKey("yt_radio_auto_queue")
+    val HIDE_VIDEOS_FROM_HOME = booleanPreferencesKey("hide_videos_from_home")
+    val SQUARE_VIDEO_THUMBNAILS = booleanPreferencesKey("square_video_thumbnails")
+    val HIGH_PERFORMANCE_MODE = booleanPreferencesKey("high_performance_mode")
+    val SONG_CACHE_LIMIT_MB = intPreferencesKey("song_cache_limit_mb")
+    val SHOW_CACHED_SONGS_FOLDER = booleanPreferencesKey("show_cached_songs_folder")
+    val STOP_MUSIC_ON_CLOSE_FROM_RECENTS = booleanPreferencesKey("stop_music_on_close_from_recents")
+    val HIDE_STATUS_BAR_IN_PLAYER = booleanPreferencesKey("hide_status_bar_in_player")
+    val SHOW_QUEUE_HISTORY = booleanPreferencesKey("show_queue_history")
+    val HIDE_SONG_STATUS = booleanPreferencesKey("hide_song_status")
+    val SHOW_STATS_FOR_NERDS = booleanPreferencesKey("show_stats_for_nerds")
+    val APP_LANGUAGE_CODE = stringPreferencesKey("app_language_code")
 
     // Session & Playback State
     val SORT_ORDER = stringPreferencesKey("session_sort_order")
@@ -223,17 +260,38 @@ class SettingsDataStore(private val context: Context) {
 
   val appSettingsFlow: Flow<AppSettings> = context.musicDataStore.data.map { p ->
     val d = AppSettings()
+    val legacyCrossfade = p[Keys.CROSSFADE] ?: d.crossfade
+    val crossfadeSec = (p[Keys.CROSSFADE_DURATION_SEC] ?: if (legacyCrossfade) d.crossfadeDurationSec else 0f)
+      .coerceIn(0f, 12f)
+    val legacySkipShort = p[Keys.SKIP_SHORT_CLIPS_15S] ?: d.skipShortClipsUnder15s
+    val shortSec = (p[Keys.IGNORE_SHORT_AUDIO_SEC] ?: if (legacySkipShort) 15 else 0).coerceIn(0, 60)
+    val legacyYtQuality = safeEnum(p[Keys.YT_AUDIO_QUALITY], d.ytAudioQuality)
     AppSettings(
-      crossfade = p[Keys.CROSSFADE] ?: d.crossfade,
+      appModeOnlineEnabled = p[Keys.APP_MODE_ONLINE] ?: d.appModeOnlineEnabled,
+      crossfade = crossfadeSec > 0.05f,
+      crossfadeDurationSec = crossfadeSec,
+      playPauseFadeMs = (p[Keys.PLAY_PAUSE_FADE_MS] ?: d.playPauseFadeMs).coerceIn(0, 1500),
+      skipSilenceEnabled = p[Keys.SKIP_SILENCE] ?: d.skipSilenceEnabled,
+      sleepTimerFadeOut = p[Keys.SLEEP_TIMER_FADE_OUT] ?: d.sleepTimerFadeOut,
+      loudnessNormalizationEnabled = p[Keys.LOUDNESS_NORMALIZATION] ?: d.loudnessNormalizationEnabled,
+      replayGainMode = safeEnum(p[Keys.REPLAY_GAIN_MODE], d.replayGainMode),
+      playResetsShuffle = p[Keys.PLAY_RESETS_SHUFFLE] ?: d.playResetsShuffle,
+      continueToNextAlbum = p[Keys.CONTINUE_TO_NEXT_ALBUM] ?: d.continueToNextAlbum,
+      dontRepeatInSession = p[Keys.DONT_REPEAT_IN_SESSION] ?: d.dontRepeatInSession,
       playbackSpeed = p[Keys.PLAYBACK_SPEED] ?: d.playbackSpeed,
       bitPerfectUsbEnabled = p[Keys.BIT_PERFECT_USB_ENABLED] ?: d.bitPerfectUsbEnabled,
       eq = EqSettings(
         bassDb = p[Keys.EQ_BASS] ?: d.eq.bassDb,
         midDb = p[Keys.EQ_MID] ?: d.eq.midDb,
         trebleDb = p[Keys.EQ_TREBLE] ?: d.eq.trebleDb,
+        bandLevelsMb = decodeIntList(p[Keys.EQ_BAND_LEVELS_JSON]),
+        eqPresetName = p[Keys.EQ_PRESET_NAME] ?: d.eq.eqPresetName,
         studioClarityEnabled = p[Keys.STUDIO_CLARITY] ?: d.eq.studioClarityEnabled,
-        bassBoostStrength = p[Keys.BASS_BOOST] ?: d.eq.bassBoostStrength,
-        loudnessGainMb = p[Keys.LOUDNESS_MB] ?: d.eq.loudnessGainMb
+        bassBoostStrength = (p[Keys.BASS_BOOST] ?: d.eq.bassBoostStrength).coerceIn(0, 1000),
+        loudnessGainMb = (p[Keys.LOUDNESS_MB] ?: d.eq.loudnessGainMb).coerceIn(0, 1200),
+        stereoBalance = (p[Keys.STEREO_BALANCE] ?: d.eq.stereoBalance).coerceIn(-1f, 1f),
+        spatialAudioEnabled = p[Keys.SPATIAL_AUDIO_ENABLED] ?: d.eq.spatialAudioEnabled,
+        spatialAudioStrength = (p[Keys.SPATIAL_AUDIO_STRENGTH] ?: d.eq.spatialAudioStrength).coerceIn(0, 1000)
       ),
       lyrics = LyricsSettings(
         style = if (p[Keys.LYRICS_STYLE_KINETIC_V13_MIGRATED] != true) {
@@ -337,7 +395,11 @@ class SettingsDataStore(private val context: Context) {
       hasCompletedSyncOnboarding = p[Keys.HAS_COMPLETED_SYNC_ONBOARDING] ?: d.hasCompletedSyncOnboarding,
       hasCompletedQuickTutorial = p[Keys.HAS_COMPLETED_QUICK_TUTORIAL] ?: d.hasCompletedQuickTutorial,
       mediaStoreAutoScanEnabled = p[Keys.MEDIASTORE_AUTO_SCAN] ?: d.mediaStoreAutoScanEnabled,
-      skipShortClipsUnder15s = p[Keys.SKIP_SHORT_CLIPS_15S] ?: d.skipShortClipsUnder15s,
+      skipShortClipsUnder15s = shortSec > 0,
+      ignoreShortAudioSec = shortSec,
+      filterNonMusicAudio = p[Keys.FILTER_NON_MUSIC_AUDIO] ?: d.filterNonMusicAudio,
+      skipNomediaFolders = p[Keys.SKIP_NOMEDIA_FOLDERS] ?: d.skipNomediaFolders,
+      libraryFastScrollMode = safeEnum(p[Keys.LIBRARY_FAST_SCROLL_MODE], d.libraryFastScrollMode),
       talkBackEnabled = if (p[Keys.OFF_DEFAULTS_V1_MIGRATED] != true) d.talkBackEnabled else (p[Keys.TALKBACK_ENABLED] ?: d.talkBackEnabled),
       talkBackAnnounceTracks = if (p[Keys.OFF_DEFAULTS_V1_MIGRATED] != true) d.talkBackAnnounceTracks else (p[Keys.TALKBACK_ANNOUNCE_TRACKS] ?: d.talkBackAnnounceTracks),
       talkBackVolume = (p[Keys.TALKBACK_VOLUME] ?: d.talkBackVolume).coerceIn(0f, 1f),
@@ -366,8 +428,23 @@ class SettingsDataStore(private val context: Context) {
       lastSyncAt = p[Keys.LAST_SYNC_AT] ?: d.lastSyncAt,
       lastSyncDiff = p[Keys.LAST_SYNC_DIFF] ?: d.lastSyncDiff,
       excludedFolderPaths = p[Keys.EXCLUDED_FOLDER_PATHS] ?: d.excludedFolderPaths,
-      ytAudioQuality = safeEnum(p[Keys.YT_AUDIO_QUALITY], d.ytAudioQuality),
-      ytRadioAutoQueue = p[Keys.YT_RADIO_AUTO_QUEUE] ?: d.ytRadioAutoQueue
+      ytAudioQuality = legacyYtQuality,
+      ytWifiAudioQuality = safeEnum(p[Keys.YT_WIFI_AUDIO_QUALITY], legacyYtQuality),
+      ytMobileAudioQuality = safeEnum(p[Keys.YT_MOBILE_AUDIO_QUALITY], d.ytMobileAudioQuality),
+      downloadQuality = safeEnum(p[Keys.DOWNLOAD_QUALITY], legacyYtQuality),
+      downloadOverWifiOnly = p[Keys.DOWNLOAD_OVER_WIFI_ONLY] ?: d.downloadOverWifiOnly,
+      ytRadioAutoQueue = p[Keys.YT_RADIO_AUTO_QUEUE] ?: d.ytRadioAutoQueue,
+      hideVideosFromHome = p[Keys.HIDE_VIDEOS_FROM_HOME] ?: d.hideVideosFromHome,
+      squareVideoThumbnails = p[Keys.SQUARE_VIDEO_THUMBNAILS] ?: d.squareVideoThumbnails,
+      highPerformanceMode = p[Keys.HIGH_PERFORMANCE_MODE] ?: d.highPerformanceMode,
+      songCacheLimitMb = (p[Keys.SONG_CACHE_LIMIT_MB] ?: d.songCacheLimitMb).coerceIn(128, 2048),
+      showCachedSongsFolder = p[Keys.SHOW_CACHED_SONGS_FOLDER] ?: d.showCachedSongsFolder,
+      stopMusicOnCloseFromRecents = p[Keys.STOP_MUSIC_ON_CLOSE_FROM_RECENTS] ?: d.stopMusicOnCloseFromRecents,
+      hideStatusBarInPlayer = p[Keys.HIDE_STATUS_BAR_IN_PLAYER] ?: d.hideStatusBarInPlayer,
+      showQueueHistory = p[Keys.SHOW_QUEUE_HISTORY] ?: d.showQueueHistory,
+      hideSongStatus = p[Keys.HIDE_SONG_STATUS] ?: d.hideSongStatus,
+      showStatsForNerds = p[Keys.SHOW_STATS_FOR_NERDS] ?: d.showStatsForNerds,
+      appLanguageCode = p[Keys.APP_LANGUAGE_CODE] ?: d.appLanguageCode
     )
   }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
@@ -392,15 +469,32 @@ class SettingsDataStore(private val context: Context) {
 
   suspend fun saveAppSettings(s: AppSettings) {
     context.musicDataStore.edit { p ->
-      p[Keys.CROSSFADE] = s.crossfade
+      val coercedCrossfadeSec = s.crossfadeDurationSec.coerceIn(0f, 12f)
+      val coercedShortSec = s.ignoreShortAudioSec.coerceIn(0, 60)
+      p[Keys.APP_MODE_ONLINE] = s.appModeOnlineEnabled
+      p[Keys.CROSSFADE] = coercedCrossfadeSec > 0.05f
+      p[Keys.CROSSFADE_DURATION_SEC] = coercedCrossfadeSec
+      p[Keys.PLAY_PAUSE_FADE_MS] = s.playPauseFadeMs.coerceIn(0, 1500)
+      p[Keys.SKIP_SILENCE] = s.skipSilenceEnabled
+      p[Keys.SLEEP_TIMER_FADE_OUT] = s.sleepTimerFadeOut
+      p[Keys.LOUDNESS_NORMALIZATION] = s.loudnessNormalizationEnabled
+      p[Keys.REPLAY_GAIN_MODE] = s.replayGainMode.name
+      p[Keys.PLAY_RESETS_SHUFFLE] = s.playResetsShuffle
+      p[Keys.CONTINUE_TO_NEXT_ALBUM] = s.continueToNextAlbum
+      p[Keys.DONT_REPEAT_IN_SESSION] = s.dontRepeatInSession
       p[Keys.PLAYBACK_SPEED] = s.playbackSpeed
       p[Keys.BIT_PERFECT_USB_ENABLED] = s.bitPerfectUsbEnabled
       p[Keys.EQ_BASS] = s.eq.bassDb
       p[Keys.EQ_MID] = s.eq.midDb
       p[Keys.EQ_TREBLE] = s.eq.trebleDb
+      p[Keys.EQ_BAND_LEVELS_JSON] = encodeIntList(s.eq.bandLevelsMb)
+      p[Keys.EQ_PRESET_NAME] = s.eq.eqPresetName
       p[Keys.STUDIO_CLARITY] = s.eq.studioClarityEnabled
-      p[Keys.BASS_BOOST] = s.eq.bassBoostStrength
-      p[Keys.LOUDNESS_MB] = s.eq.loudnessGainMb
+      p[Keys.BASS_BOOST] = s.eq.bassBoostStrength.coerceIn(0, 1000)
+      p[Keys.LOUDNESS_MB] = s.eq.loudnessGainMb.coerceIn(0, 1200)
+      p[Keys.STEREO_BALANCE] = s.eq.stereoBalance.coerceIn(-1f, 1f)
+      p[Keys.SPATIAL_AUDIO_ENABLED] = s.eq.spatialAudioEnabled
+      p[Keys.SPATIAL_AUDIO_STRENGTH] = s.eq.spatialAudioStrength.coerceIn(0, 1000)
 
       p[Keys.LYRICS_STYLE] = s.lyrics.style.name
       p[Keys.LYRICS_FONT] = s.lyrics.font.name
@@ -457,7 +551,11 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.HAS_COMPLETED_SYNC_ONBOARDING] = s.hasCompletedSyncOnboarding
       p[Keys.HAS_COMPLETED_QUICK_TUTORIAL] = s.hasCompletedQuickTutorial
       p[Keys.MEDIASTORE_AUTO_SCAN] = s.mediaStoreAutoScanEnabled
-      p[Keys.SKIP_SHORT_CLIPS_15S] = s.skipShortClipsUnder15s
+      p[Keys.SKIP_SHORT_CLIPS_15S] = coercedShortSec > 0
+      p[Keys.IGNORE_SHORT_AUDIO_SEC] = coercedShortSec
+      p[Keys.FILTER_NON_MUSIC_AUDIO] = s.filterNonMusicAudio
+      p[Keys.SKIP_NOMEDIA_FOLDERS] = s.skipNomediaFolders
+      p[Keys.LIBRARY_FAST_SCROLL_MODE] = s.libraryFastScrollMode.name
       p[Keys.TALKBACK_ENABLED] = s.talkBackEnabled
       p[Keys.TALKBACK_ANNOUNCE_TRACKS] = s.talkBackAnnounceTracks
       p[Keys.TALKBACK_VOLUME] = s.talkBackVolume.coerceIn(0f, 1f)
@@ -475,7 +573,22 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.LAST_SYNC_DIFF] = s.lastSyncDiff
       p[Keys.EXCLUDED_FOLDER_PATHS] = s.excludedFolderPaths
       p[Keys.YT_AUDIO_QUALITY] = s.ytAudioQuality.name
+      p[Keys.YT_WIFI_AUDIO_QUALITY] = s.ytWifiAudioQuality.name
+      p[Keys.YT_MOBILE_AUDIO_QUALITY] = s.ytMobileAudioQuality.name
+      p[Keys.DOWNLOAD_QUALITY] = s.downloadQuality.name
+      p[Keys.DOWNLOAD_OVER_WIFI_ONLY] = s.downloadOverWifiOnly
       p[Keys.YT_RADIO_AUTO_QUEUE] = s.ytRadioAutoQueue
+      p[Keys.HIDE_VIDEOS_FROM_HOME] = s.hideVideosFromHome
+      p[Keys.SQUARE_VIDEO_THUMBNAILS] = s.squareVideoThumbnails
+      p[Keys.HIGH_PERFORMANCE_MODE] = s.highPerformanceMode
+      p[Keys.SONG_CACHE_LIMIT_MB] = s.songCacheLimitMb.coerceIn(128, 2048)
+      p[Keys.SHOW_CACHED_SONGS_FOLDER] = s.showCachedSongsFolder
+      p[Keys.STOP_MUSIC_ON_CLOSE_FROM_RECENTS] = s.stopMusicOnCloseFromRecents
+      p[Keys.HIDE_STATUS_BAR_IN_PLAYER] = s.hideStatusBarInPlayer
+      p[Keys.SHOW_QUEUE_HISTORY] = s.showQueueHistory
+      p[Keys.HIDE_SONG_STATUS] = s.hideSongStatus
+      p[Keys.SHOW_STATS_FOR_NERDS] = s.showStatsForNerds
+      p[Keys.APP_LANGUAGE_CODE] = s.appLanguageCode
     }
   }
 
@@ -683,6 +796,36 @@ class SettingsDataStore(private val context: Context) {
           )
         }
       }.distinctBy { it.videoId }.take(MAX_YT_RECENTLY_PLAYED)
+    }.getOrDefault(emptyList())
+  }
+
+  suspend fun replaceAllLyricsOffsets(offsets: Map<String, Long>) {
+    context.musicDataStore.edit { p ->
+      val clean = offsets.filter { it.key.isNotBlank() && it.value != 0L }
+      if (clean.isEmpty()) {
+        p.remove(Keys.LYRICS_OFFSETS_JSON)
+      } else {
+        p[Keys.LYRICS_OFFSETS_JSON] = encodeLyricsOffsets(clean)
+      }
+    }
+  }
+
+  private fun encodeIntList(list: List<Int>): String {
+    if (list.isEmpty()) return ""
+    val arr = JSONArray()
+    list.forEach { arr.put(it) }
+    return arr.toString()
+  }
+
+  private fun decodeIntList(raw: String?): List<Int> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+      val arr = JSONArray(raw)
+      buildList(arr.length()) {
+        for (i in 0 until arr.length()) {
+          add(arr.optInt(i, 0))
+        }
+      }
     }.getOrDefault(emptyList())
   }
 

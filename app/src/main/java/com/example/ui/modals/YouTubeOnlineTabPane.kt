@@ -63,6 +63,7 @@ import com.example.model.YouTubeMoodCategory
 import com.example.model.YouTubePlaylistDetail
 import com.example.model.YouTubeSearchFilter
 import com.example.model.YouTubeTrackItem
+import com.example.model.isLikelyVideoItem
 import com.example.ui.components.PillButton
 import com.example.ui.components.cleanGradientCard
 import com.example.ui.components.interactiveTap
@@ -637,6 +638,14 @@ private fun YouTubeHomeFeedPane(
   onDownloadTrack: (YouTubeTrackItem) -> Unit
 ) {
   val palette = LocalPlayerPalette.current
+  val visibleHomeTracks = remember(state.homeTracks, settings.hideVideosFromHome) {
+    if (settings.hideVideosFromHome) {
+      state.homeTracks.filterNot { it.isLikelyVideoItem() }
+    } else {
+      state.homeTracks
+    }
+  }
+  val hiddenVideoCount = (state.homeTracks.size - visibleHomeTracks.size).coerceAtLeast(0)
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -703,7 +712,7 @@ private fun YouTubeHomeFeedPane(
             )
           }
         }
-        if (state.homeTracks.isNotEmpty()) {
+        if (visibleHomeTracks.isNotEmpty() || hiddenVideoCount > 0) {
           item("home_tracks_header") {
             Row(
               modifier = Modifier
@@ -720,29 +729,41 @@ private fun YouTubeHomeFeedPane(
                 letterSpacing = (-0.25).sp,
                 color = palette.text
               )
-              Box(
-                modifier = Modifier
-                  .clip(CircleShape)
-                  .background(palette.accentSoft)
-                  .padding(horizontal = 8.dp, vertical = 2.dp)
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
               ) {
-                Text(
-                  text = "${state.homeTracks.size}",
-                  fontSize = 10.5.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = palette.accent
-                )
+                if (hiddenVideoCount > 0) {
+                  Text(
+                    text = "$hiddenVideoCount video${if (hiddenVideoCount == 1) "" else "s"} hidden",
+                    fontSize = 10.sp,
+                    color = palette.muted
+                  )
+                }
+                Box(
+                  modifier = Modifier
+                    .clip(CircleShape)
+                    .background(palette.accentSoft)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                  Text(
+                    text = "${visibleHomeTracks.size}",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.accent
+                  )
+                }
               }
             }
           }
         }
-        items(state.homeTracks, key = { "home_${it.videoId}" }) { item ->
+        items(visibleHomeTracks, key = { "home_${it.videoId}" }) { item ->
           YouTubeTrackRow(
             item = item,
             isCurrentPlaying = currentTrackId == "yt_${item.videoId}",
             downloadTask = downloads[item.videoId],
             audioQuality = settings.ytAudioQuality,
-            onPlay = { onPlayTrack(item, state.homeTracks) },
+            onPlay = { onPlayTrack(item, visibleHomeTracks) },
             onPlayNext = { onPlayNext(item) },
             onAddToQueue = { onAddToQueue(item) },
             onStartRadio = { onStartRadio(item) },

@@ -139,22 +139,30 @@ import com.example.ui.components.cleanGradientCard
 import com.example.ui.components.isTvDevice
 import com.example.ui.components.rememberSharedArtworkTransitionState
 import com.example.ui.components.tvFocusHighlight
+import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.i18n.resolveAppStrings
+import com.example.ui.modals.CachedSongsDialog
 import com.example.ui.modals.ConfirmTrackActionDialog
 import com.example.ui.modals.CoverArtSearchDialog
+import com.example.ui.modals.DiagnosticsReportDialog
 import com.example.ui.modals.DonationDialog
 import com.example.ui.modals.EditTrackDialog
+import com.example.ui.modals.EqStudioDialog
+import com.example.ui.modals.LanguagePickerDialog
 import com.example.ui.modals.LyricsEditorDialog
 import com.example.ui.modals.LyricsOffsetDialog
 import com.example.ui.modals.LyricsProviderDialog
 import com.example.ui.modals.PlaylistPickerDialog
 import com.example.ui.modals.PolicyLegalDialog
 import com.example.ui.modals.QuickTutorialDialog
+import com.example.ui.modals.ReplayStatsDialog
 import com.example.ui.modals.SettingsDialog
 import com.example.ui.modals.SleepTimerDialog
 import com.example.ui.modals.SongInfoDialog
 import com.example.ui.modals.UnifiedSettingsContent
 import com.example.ui.modals.WelcomeSyncDialog
 import com.example.ui.modals.YouTubeOnlineTabPane
+import com.example.ui.modals.YtQualityPickerDialog
 import com.example.ui.theme.LocalModalViewportBounds
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.ui.theme.ModalViewportBounds
@@ -191,7 +199,9 @@ fun MainShellScreen(
   onPickFallbackCoverImage: () -> Unit,
   onPickBgVideo: () -> Unit,
   onMicTap: () -> Unit,
-  onRequestDeleteTrackFromDevice: (Track) -> Unit = {}
+  onRequestDeleteTrackFromDevice: (Track) -> Unit = {},
+  onExportBackup: () -> Unit = {},
+  onImportBackup: () -> Unit = {}
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
@@ -207,9 +217,15 @@ fun MainShellScreen(
   val prevTrack by viewModel.prevTrackInQueue.collectAsStateWithLifecycle()
   val nextTrack by viewModel.nextTrackInQueue.collectAsStateWithLifecycle()
   val upNextTracks by viewModel.upNextTracks.collectAsStateWithLifecycle()
+  val historyTracks by viewModel.historyTracks.collectAsStateWithLifecycle()
   val activeTrackLyrics by viewModel.activeTrackLyrics.collectAsStateWithLifecycle()
   val activeTrackLyricsMeta by viewModel.activeTrackLyricsMeta.collectAsStateWithLifecycle()
   val lyricsOffsetsMs by viewModel.lyricsOffsetsMs.collectAsStateWithLifecycle()
+  val networkTransport by viewModel.networkTransport.collectAsStateWithLifecycle()
+  val replayStats by viewModel.replayStats.collectAsStateWithLifecycle()
+  val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
+  val eqBandMetadata by viewModel.eqBandMetadata.collectAsStateWithLifecycle()
+  val eqHardwareAttached by viewModel.eqHardwareAttached.collectAsStateWithLifecycle()
 
   val palette = LocalPlayerPalette.current
   val context = LocalContext.current
@@ -228,19 +244,26 @@ fun MainShellScreen(
     }
   }
 
-  val mainTabs = MainTab.entries
+  val mainTabs = remember(appSettings.appModeOnlineEnabled) {
+    if (appSettings.appModeOnlineEnabled) MainTab.entries
+    else MainTab.entries.filter { it != MainTab.ONLINE }
+  }
   val mainTabCount = mainTabs.size
   val pagerState = rememberPagerState(
     initialPage = mainTabs.indexOf(uiState.activeTab).coerceAtLeast(0),
     pageCount = { mainTabCount }
   )
 
-  LaunchedEffect(uiState.activeTab) {
+  LaunchedEffect(uiState.activeTab, appSettings.appModeOnlineEnabled, mainTabs) {
+    if (!appSettings.appModeOnlineEnabled && uiState.activeTab == MainTab.ONLINE) {
+      viewModel.selectTab(MainTab.SONGS)
+      return@LaunchedEffect
+    }
     val targetIdx = mainTabs.indexOf(uiState.activeTab).coerceAtLeast(0)
     if (pagerState.currentPage != targetIdx) {
       pagerState.scrollToPage(targetIdx)
     }
-    if (uiState.activeTab == MainTab.ONLINE) {
+    if (uiState.activeTab == MainTab.ONLINE && appSettings.appModeOnlineEnabled) {
       viewModel.onOnlineTabVisible()
     }
   }
@@ -395,7 +418,8 @@ fun MainShellScreen(
 
     CompositionLocalProvider(
       LocalModalViewportBounds provides viewportBounds,
-      LocalSharedArtworkTransition provides sharedArtworkTransition
+      LocalSharedArtworkTransition provides sharedArtworkTransition,
+      LocalAppStrings provides resolveAppStrings(appSettings.appLanguageCode)
     ) {
       Box(
         modifier = Modifier
@@ -438,6 +462,7 @@ fun MainShellScreen(
             }
         ) {
           // Full-bleed Wallpaper (custom or bundled default) / Video BGV / Cover Backdrop spanning portrait & landscape
+          val effectiveBgBlurDp = if (appSettings.highPerformanceMode) themeConfig.bgBlurDp else 0f
           if (showBackdrop) {
             if (bgImageModel != null) {
               LocalAsyncImage(
@@ -451,8 +476,8 @@ fun MainShellScreen(
                 modifier = Modifier
                   .fillMaxSize()
                   .then(
-                    if (themeConfig.bgBlurDp > 0.5f) {
-                      Modifier.blur(themeConfig.bgBlurDp.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                    if (effectiveBgBlurDp > 0.5f) {
+                      Modifier.blur(effectiveBgBlurDp.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
                     } else {
                       Modifier
                     }
@@ -464,7 +489,7 @@ fun MainShellScreen(
                 BackgroundVideoPlayer(
                   videoFile = activeVideoFile,
                   isPlayingAllowed = !isCompactSheetCovering,
-                  blurDp = themeConfig.bgBlurDp,
+                  blurDp = effectiveBgBlurDp,
                   modifier = Modifier.fillMaxSize()
                 )
               }
@@ -590,6 +615,8 @@ fun MainShellScreen(
                   onPickWallpaperImage = onPickWallpaperImage,
                   onPickFallbackCoverImage = onPickFallbackCoverImage,
                   onPickBgVideo = onPickBgVideo,
+                  onExportBackup = onExportBackup,
+                  onImportBackup = onImportBackup,
                   modifier = Modifier.weight(1f)
                 )
               } else {
@@ -615,7 +642,7 @@ fun MainShellScreen(
               hasTracks = tracks.isNotEmpty() || currentTrack != null,
               backdropLayer = glassBackdropLayer,
               backdropOriginInRoot = glassBackdropOriginInRoot,
-              pauseLiquidAnimation = isCompactSheetCovering,
+              pauseLiquidAnimation = isCompactSheetCovering || !appSettings.highPerformanceMode,
               onSheetDragStart = onSheetDragStart,
               onSheetDragDelta = onSheetDragDelta,
               onSheetDragEnd = onSheetDragEnd,
@@ -625,6 +652,7 @@ fun MainShellScreen(
             )
 
             MainBottomTabBar(
+              tabs = mainTabs,
               activeTab = uiState.activeTab,
               isLandscape = isMainScreenLandscape,
               applyNavigationBarsPadding = true,
@@ -771,6 +799,7 @@ fun MainShellScreen(
                 nextTrack = nextTrack,
                 allTracks = tracks,
                 upNextTracks = upNextTracks,
+                historyTracks = historyTracks,
                 lyrics = activeTrackLyrics,
                 isFavorite = currentTrack?.let { favorites.contains(it.signature) } == true,
                 favoriteCount = favorites.size,
@@ -950,6 +979,7 @@ fun MainShellScreen(
       }
       LaunchedEffect(Unit) {
         viewModel.refreshTalkBackVoices()
+        viewModel.refreshStorageStats()
       }
       SettingsDialog(
         settings = appSettings,
@@ -993,7 +1023,101 @@ fun MainShellScreen(
         onUnlinkFolder = { viewModel.unlinkFolder(it) },
         onReauthorizeFolder = onPickFolderTree,
         onPickAudioFiles = onPickAudioFiles,
-        onClearLibrary = { viewModel.clearLibrary() }
+        onClearLibrary = { viewModel.clearLibrary() },
+        networkTransport = networkTransport,
+        storageStats = storageStats,
+        replayStats = replayStats,
+        downloadsFolderLabel = viewModel.getDownloadsDirectoryLabel(),
+        onOpenEqStudio = { viewModel.setShowEqStudioModal(true) },
+        onOpenQualityPicker = { mode -> viewModel.openQualityPicker(mode) },
+        onDownloadLikedSongs = { viewModel.downloadLikedYouTubeTracks() },
+        onClearSongCache = { viewModel.clearSongCache() },
+        onClearImageCache = { viewModel.clearImageCache() },
+        onOpenCachedSongs = { viewModel.setShowCachedSongsModal(true) },
+        onOpenReplayStats = { viewModel.setShowReplayStatsModal(true) },
+        onExportBackup = onExportBackup,
+        onImportBackup = onImportBackup,
+        onResetListeningStats = { viewModel.resetListeningStats() },
+        onOpenDiagnostics = { viewModel.setShowDiagnosticsModal(true) },
+        onOpenLanguagePicker = { viewModel.setShowLanguagePickerModal(true) },
+        onOpenQuickTutorial = {
+          viewModel.setShowSettingsModal(false)
+          viewModel.setShowQuickTutorialModal(true)
+        },
+        onOpenPolicy = {
+          viewModel.setShowSettingsModal(false)
+          viewModel.setShowPolicyModal(true)
+        },
+        onOpenSupport = {
+          viewModel.setShowSettingsModal(false)
+          viewModel.setShowDonationModal(true)
+        }
+      )
+    }
+
+    if (uiState.showEqStudioModal) {
+      EqStudioDialog(
+        settings = appSettings,
+        bandsMeta = eqBandMetadata,
+        isHardwareAttached = eqHardwareAttached,
+        onSelectPreset = { name, curve -> viewModel.applyEqPreset(name, curve) },
+        onUpdateBand = { idx, mb -> viewModel.updateEqBand(idx, mb) },
+        onUpdateBalance = { bal -> viewModel.updateStereoBalance(bal) },
+        onUpdateSettings = { viewModel.updateSettings(it) },
+        onDismiss = { viewModel.setShowEqStudioModal(false) }
+      )
+    }
+
+    if (uiState.showReplayStatsModal) {
+      ReplayStatsDialog(
+        stats = replayStats,
+        onResetStats = { viewModel.resetListeningStats() },
+        onDismiss = { viewModel.setShowReplayStatsModal(false) }
+      )
+    }
+
+    if (uiState.showDiagnosticsModal) {
+      val report = remember(uiState.showDiagnosticsModal) {
+        viewModel.buildDiagnosticLogReport()
+      }
+      DiagnosticsReportDialog(
+        reportText = report,
+        onDismiss = { viewModel.setShowDiagnosticsModal(false) },
+        onCopied = { viewModel.showToast("Diagnostic report copied") }
+      )
+    }
+
+    uiState.qualityPickerMode?.let { mode ->
+      YtQualityPickerDialog(
+        mode = mode,
+        settings = appSettings,
+        networkTransport = networkTransport,
+        onSelect = { quality ->
+          when (mode) {
+            "wifi" -> viewModel.updateSettings { it.copy(ytWifiAudioQuality = quality) }
+            "mobile" -> viewModel.updateSettings { it.copy(ytMobileAudioQuality = quality) }
+            else -> viewModel.updateSettings { it.copy(downloadQuality = quality) }
+          }
+        },
+        onDismiss = { viewModel.openQualityPicker(null) }
+      )
+    }
+
+    if (uiState.showLanguagePickerModal) {
+      LanguagePickerDialog(
+        selectedCode = appSettings.appLanguageCode,
+        onSelect = { lang -> viewModel.updateSettings { it.copy(appLanguageCode = lang.code) } },
+        onDismiss = { viewModel.setShowLanguagePickerModal(false) }
+      )
+    }
+
+    if (uiState.showCachedSongsModal) {
+      CachedSongsDialog(
+        cachedSongs = storageStats.cachedSongs,
+        totalBytes = storageStats.songCacheBytes,
+        onEvictSong = { key -> viewModel.evictCachedSong(key) },
+        onClearAll = { viewModel.clearSongCache() },
+        onDismiss = { viewModel.setShowCachedSongsModal(false) }
       )
     }
 
@@ -1357,6 +1481,7 @@ private fun PermissionFallbackBanner(
 
 @Composable
 private fun MainBottomTabBar(
+  tabs: List<MainTab> = MainTab.entries,
   activeTab: MainTab,
   isLandscape: Boolean,
   applyNavigationBarsPadding: Boolean,
@@ -1364,6 +1489,7 @@ private fun MainBottomTabBar(
   modifier: Modifier = Modifier
 ) {
   val palette = LocalPlayerPalette.current
+  val strings = LocalAppStrings.current
 
   Column(
     modifier = modifier
@@ -1381,7 +1507,7 @@ private fun MainBottomTabBar(
       horizontalArrangement = Arrangement.spacedBy(1.dp),
       verticalAlignment = Alignment.CenterVertically
     ) {
-      MainTab.entries.forEach { tab ->
+      tabs.forEach { tab ->
         val selected = tab == activeTab
         val icon = when (tab) {
           MainTab.PLAYLISTS -> AppIcons.QueueMusic
@@ -1390,6 +1516,14 @@ private fun MainBottomTabBar(
           MainTab.FOLDERS -> AppIcons.Folder
           MainTab.SETTINGS -> AppIcons.Settings
           MainTab.ONLINE -> AppIcons.Podcasts
+        }
+        val tabLabel = when (tab) {
+          MainTab.PLAYLISTS -> strings.tabPlaylists
+          MainTab.SONGS -> strings.tabSongs
+          MainTab.ARTISTS -> strings.tabArtists
+          MainTab.FOLDERS -> strings.tabFolders
+          MainTab.SETTINGS -> strings.settingsTitle
+          MainTab.ONLINE -> strings.tabOnline
         }
         Column(
           modifier = Modifier
@@ -1415,13 +1549,13 @@ private fun MainBottomTabBar(
           ) {
             Icon(
               imageVector = icon,
-              contentDescription = tab.title,
+              contentDescription = tabLabel,
               tint = if (selected) palette.onAccent else palette.muted,
               modifier = Modifier.size(if (isLandscape) 16.dp else 18.dp)
             )
           }
           Text(
-            text = tab.title,
+            text = tabLabel,
             style = TextStyle(
               fontFamily = PlusJakartaFontFamily,
               fontSize = if (isLandscape) 9.sp else 9.5.sp,
@@ -1574,6 +1708,7 @@ private fun FullScreenPlayerSheetSection(
   nextTrack: Track? = null,
   allTracks: List<Track>,
   upNextTracks: List<Track>,
+  historyTracks: List<Track> = emptyList(),
   lyrics: List<LyricLine>,
   isFavorite: Boolean,
   favoriteCount: Int,
@@ -1612,6 +1747,7 @@ private fun FullScreenPlayerSheetSection(
     nextTrack = nextTrack,
     allTracks = allTracks,
     upNextTracks = upNextTracks,
+    historyTracks = historyTracks,
     playbackState = playbackMeta,
     positionMsProvider = { positionMsState.value },
     spectrumProvider = { spectrumState.value },
@@ -1722,6 +1858,8 @@ private fun LibraryPagerContent(
   onPickWallpaperImage: () -> Unit,
   onPickFallbackCoverImage: () -> Unit,
   onPickBgVideo: () -> Unit,
+  onExportBackup: () -> Unit,
+  onImportBackup: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val scrollStates = rememberLibraryScrollStates()
@@ -1738,7 +1876,13 @@ private fun LibraryPagerContent(
       .distinctUntilChanged()
   }.collectAsStateWithLifecycle(initialValue = null to false)
 
-  val tabs = MainTab.entries
+  val appModeOnlineEnabled by remember(viewModel) {
+    viewModel.appSettings.map { it.appModeOnlineEnabled }.distinctUntilChanged()
+  }.collectAsStateWithLifecycle(initialValue = true)
+  val tabs = remember(appModeOnlineEnabled) {
+    if (appModeOnlineEnabled) MainTab.entries
+    else MainTab.entries.filter { it != MainTab.ONLINE }
+  }
   val tabCount = tabs.size
 
   HorizontalPager(
@@ -1976,6 +2120,9 @@ private fun LibraryPagerContent(
           val availableTtsVoices by viewModel.availableTtsVoices.collectAsStateWithLifecycle()
           val tracks by viewModel.tracks.collectAsStateWithLifecycle()
           val linkedFolders by viewModel.linkedFolders.collectAsStateWithLifecycle()
+          val networkTransport by viewModel.networkTransport.collectAsStateWithLifecycle()
+          val replayStats by viewModel.replayStats.collectAsStateWithLifecycle()
+          val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
           val sleepTimerState by remember(viewModel) {
             viewModel.uiState
               .map { it.sleepTimerRemainingSec to it.sleepTimerEndOfTrack }
@@ -1987,6 +2134,7 @@ private fun LibraryPagerContent(
           }
           LaunchedEffect(Unit) {
             viewModel.refreshTalkBackVoices()
+            viewModel.refreshStorageStats()
           }
 
           LibraryGlassFrame(modifier = Modifier.fillMaxSize()) {
@@ -2030,6 +2178,25 @@ private fun LibraryPagerContent(
               onReauthorizeFolder = onLinkFolder,
               onPickAudioFiles = onPickAudioFiles,
               onClearLibrary = { viewModel.clearLibrary() },
+              networkTransport = networkTransport,
+              storageStats = storageStats,
+              replayStats = replayStats,
+              downloadsFolderLabel = viewModel.getDownloadsDirectoryLabel(),
+              onOpenEqStudio = { viewModel.setShowEqStudioModal(true) },
+              onOpenQualityPicker = { mode -> viewModel.openQualityPicker(mode) },
+              onDownloadLikedSongs = { viewModel.downloadLikedYouTubeTracks() },
+              onClearSongCache = { viewModel.clearSongCache() },
+              onClearImageCache = { viewModel.clearImageCache() },
+              onOpenCachedSongs = { viewModel.setShowCachedSongsModal(true) },
+              onOpenReplayStats = { viewModel.setShowReplayStatsModal(true) },
+              onExportBackup = onExportBackup,
+              onImportBackup = onImportBackup,
+              onResetListeningStats = { viewModel.resetListeningStats() },
+              onOpenDiagnostics = { viewModel.setShowDiagnosticsModal(true) },
+              onOpenLanguagePicker = { viewModel.setShowLanguagePickerModal(true) },
+              onOpenQuickTutorial = { viewModel.setShowQuickTutorialModal(true) },
+              onOpenPolicy = { viewModel.setShowPolicyModal(true) },
+              onOpenSupport = { viewModel.setShowDonationModal(true) },
               modifier = Modifier.fillMaxSize()
             )
           }

@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,6 +44,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -284,6 +287,47 @@ class MainActivity : ComponentActivity() {
         if (uri != null) viewModel.importBgVideo(uri)
       }
 
+      // Zero-permission SAF: Export & Import JSON Backup
+      val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = CreateDocumentWithMimeContract()
+      ) { uri ->
+        if (uri != null) viewModel.exportBackupToUri(uri)
+      }
+
+      val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+      ) { uri ->
+        if (uri != null) viewModel.importBackupFromUri(uri)
+      }
+
+      LaunchedEffect(appSettings.highPerformanceMode) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+          runCatching {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+              this@MainActivity.display
+            } else {
+              @Suppress("DEPRECATION")
+              windowManager.defaultDisplay
+            } ?: return@runCatching
+            val modes = activeDisplay.supportedModes
+            if (modes.isNotEmpty()) {
+              val targetMode = if (appSettings.highPerformanceMode) {
+                modes.maxByOrNull { it.refreshRate }
+              } else {
+                modes.minByOrNull { kotlin.math.abs(it.refreshRate - 60f) }
+              }
+              if (targetMode != null) {
+                val attrs: WindowManager.LayoutParams = window.attributes
+                if (attrs.preferredDisplayModeId != targetMode.modeId) {
+                  attrs.preferredDisplayModeId = targetMode.modeId
+                  window.attributes = attrs
+                }
+              }
+            }
+          }
+        }
+      }
+
       // Scoped Audio Read Permission (READ_MEDIA_AUDIO on API 33+, READ_EXTERNAL_STORAGE on API <= 32)
       val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -450,12 +494,19 @@ class MainActivity : ComponentActivity() {
         val playerPalette = LocalPlayerPalette.current
         val currentView = LocalView.current
         val useLightStatusAndNavContent = uiState.isFullScreenOpen || playerPalette.isDark
+        val hideStatusInPlayer = uiState.isFullScreenOpen && appSettings.hideStatusBarInPlayer
         if (!currentView.isInEditMode) {
           SideEffect {
             val window = (currentView.context as? Activity)?.window ?: this@MainActivity.window
             val controller = WindowCompat.getInsetsController(window, currentView)
             controller.isAppearanceLightStatusBars = !useLightStatusAndNavContent
             controller.isAppearanceLightNavigationBars = !useLightStatusAndNavContent
+            if (hideStatusInPlayer) {
+              controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+              controller.hide(WindowInsetsCompat.Type.statusBars())
+            } else {
+              controller.show(WindowInsetsCompat.Type.statusBars())
+            }
           }
         }
 
@@ -581,6 +632,18 @@ class MainActivity : ComponentActivity() {
                 viewModel.cancelVoiceListening()
               } else {
                 requestMicForCommand()
+              }
+            },
+            onExportBackup = {
+              safeLaunch("Backup export unavailable on this device") {
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+                  .format(java.util.Date())
+                exportBackupLauncher.launch("application/json" to "artSie-backup-$stamp.json")
+              }
+            },
+            onImportBackup = {
+              safeLaunch("Backup import unavailable on this device") {
+                importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
               }
             }
           )

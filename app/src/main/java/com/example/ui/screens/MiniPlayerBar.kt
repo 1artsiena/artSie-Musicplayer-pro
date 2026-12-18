@@ -107,6 +107,7 @@ import com.example.ui.components.LocalSharedArtworkTransition
 import com.example.ui.components.interactiveTap
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.icons.AppIcons
+import com.example.ui.theme.LocalAppSettings
 import com.example.ui.theme.LocalPlayerPalette
 import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.ui.theme.rememberArtworkAmbientColor
@@ -373,8 +374,9 @@ fun MiniPlayerBar(
         }
         .clip(shape)
     ) {
-      // Layer 1A: Live overscanned backdrop with AGSL wavy liquid refraction & RGB dispersion (API 33+)
-      if (backdropLayer != null) {
+      // Layer 1A: Live overscanned backdrop with AGSL wavy liquid refraction & RGB dispersion (API 33+, gated by highPerformanceMode)
+      val allowFullGlass = LocalAppSettings.current.highPerformanceMode
+      if (backdropLayer != null && allowFullGlass) {
         val overscanPx = remember(density.density) { with(density) { 16.dp.toPx() } }
         val liquidShader = remember {
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

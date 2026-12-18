@@ -60,9 +60,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import com.example.model.FastScrollMode
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1433,28 +1445,196 @@ private fun SongsTabContent(
         modifier = Modifier.weight(1f)
       )
     } else {
-      LazyColumn(
-        state = listState,
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(bottom = bottomContentPadding)
-      ) {
-        items(
-          items = displayedTracks,
-          key = { t -> "song_${t.id}" },
-          contentType = { _ -> "track_row" }
-        ) { track ->
-          TrackRow(
-            track = track,
-            isActive = track.id == currentTrackId,
-            isPlaying = isPlaying && track.id == currentTrackId,
-            isFavorite = favorites.contains(track.signature),
-            onClick = { onPlayTrack(track, displayedTracks) },
-            onToggleFavorite = { onToggleFavorite(track) },
-            onEdit = { onEditTrack(track) },
-            onAddToPlaylist = { onPickPlaylistForTrack(track) }
+      val appSettings = LocalAppSettings.current
+      val scope = rememberCoroutineScope()
+      Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(
+          state = listState,
+          modifier = Modifier.fillMaxSize(),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+          contentPadding = PaddingValues(end = 22.dp, bottom = bottomContentPadding)
+        ) {
+          items(
+            items = displayedTracks,
+            key = { t -> "song_${t.id}" },
+            contentType = { _ -> "track_row" }
+          ) { track ->
+            TrackRow(
+              track = track,
+              isActive = track.id == currentTrackId,
+              isPlaying = isPlaying && track.id == currentTrackId,
+              isFavorite = favorites.contains(track.signature),
+              onClick = { onPlayTrack(track, displayedTracks) },
+              onToggleFavorite = { onToggleFavorite(track) },
+              onEdit = { onEditTrack(track) },
+              onAddToPlaylist = { onPickPlaylistForTrack(track) }
+            )
+          }
+        }
+
+        if (displayedTracks.size > 10) {
+          LibraryFastScrollOverlay(
+            mode = appSettings.libraryFastScrollMode,
+            tracks = displayedTracks,
+            listState = listState,
+            onScrollToIndex = { idx ->
+              scope.launch { listState.scrollToItem(idx.coerceIn(0, displayedTracks.lastIndex)) }
+            },
+            modifier = Modifier
+              .align(Alignment.CenterEnd)
+              .padding(bottom = bottomContentPadding)
           )
         }
+      }
+    }
+  }
+}
+
+private val ALPHABET_INDEX_LABELS = listOf("#") + ('A'..'Z').map { it.toString() }
+
+@Composable
+private fun LibraryFastScrollOverlay(
+  mode: FastScrollMode,
+  tracks: List<Track>,
+  listState: LazyListState,
+  onScrollToIndex: (Int) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val palette = LocalPlayerPalette.current
+  val density = LocalDensity.current
+  var containerHeightPx by remember { mutableFloatStateOf(1f) }
+  var activeBubbleLabel by remember { mutableStateOf<String?>(null) }
+
+  val firstIndexMap = remember(tracks) {
+    val map = LinkedHashMap<String, Int>(28)
+    tracks.forEachIndexed { idx, track ->
+      val ch = track.title.trim().firstOrNull()?.uppercaseChar()
+      val bucket = if (ch != null && ch in 'A'..'Z') ch.toString() else "#"
+      if (!map.containsKey(bucket)) {
+        map[bucket] = idx
+      }
+    }
+    map
+  }
+
+  val scrollFraction by remember(tracks.size) {
+    derivedStateOf {
+      val maxFirst = (tracks.size - 1).coerceAtLeast(1)
+      (listState.firstVisibleItemIndex.toFloat() / maxFirst.toFloat()).coerceIn(0f, 1f)
+    }
+  }
+
+  Box(
+    modifier = modifier.height(312.dp),
+    contentAlignment = Alignment.CenterEnd
+  ) {
+    if (activeBubbleLabel != null) {
+      Surface(
+        shape = CircleShape,
+        color = palette.accent,
+        shadowElevation = 6.dp,
+        modifier = Modifier
+          .padding(end = 34.dp)
+          .size(44.dp)
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Text(
+            text = activeBubbleLabel.orEmpty(),
+            fontSize = 18.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = palette.onAccent
+          )
+        }
+      }
+    }
+
+    if (mode == FastScrollMode.ALPHABET) {
+      Column(
+        modifier = Modifier
+          .width(22.dp)
+          .height(312.dp)
+          .clip(CircleShape)
+          .background(palette.card.copy(alpha = 0.62f))
+          .border(0.75.dp, palette.subtleBorder, CircleShape)
+          .padding(vertical = 4.dp)
+          .onSizeChanged { containerHeightPx = it.height.toFloat().coerceAtLeast(1f) }
+          .pointerInput(tracks, firstIndexMap) {
+            detectTapGestures { offset ->
+              val frac = (offset.y / containerHeightPx).coerceIn(0f, 1f)
+              val letterIdx = (frac * (ALPHABET_INDEX_LABELS.size - 1)).roundToInt()
+                .coerceIn(0, ALPHABET_INDEX_LABELS.lastIndex)
+              val label = ALPHABET_INDEX_LABELS[letterIdx]
+              val targetIdx = firstIndexMap[label]
+                ?: ((frac * (tracks.size - 1)).roundToInt().coerceIn(0, tracks.lastIndex))
+              activeBubbleLabel = label
+              onScrollToIndex(targetIdx)
+            }
+          }
+          .pointerInput(tracks, firstIndexMap) {
+            detectVerticalDragGestures(
+              onDragEnd = { activeBubbleLabel = null },
+              onDragCancel = { activeBubbleLabel = null }
+            ) { change, _ ->
+              change.consume()
+              val frac = (change.position.y / containerHeightPx).coerceIn(0f, 1f)
+              val letterIdx = (frac * (ALPHABET_INDEX_LABELS.size - 1)).roundToInt()
+                .coerceIn(0, ALPHABET_INDEX_LABELS.lastIndex)
+              val label = ALPHABET_INDEX_LABELS[letterIdx]
+              val targetIdx = firstIndexMap[label]
+                ?: ((frac * (tracks.size - 1)).roundToInt().coerceIn(0, tracks.lastIndex))
+              activeBubbleLabel = label
+              onScrollToIndex(targetIdx)
+            }
+          }
+          .testTag("library_alphabet_fast_scroll"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly
+      ) {
+        ALPHABET_INDEX_LABELS.forEach { letter ->
+          val enabled = firstIndexMap.containsKey(letter)
+          Text(
+            text = letter,
+            fontSize = 8.sp,
+            fontWeight = if (enabled) FontWeight.Bold else FontWeight.Normal,
+            color = if (enabled) palette.text else palette.muted.copy(alpha = 0.45f),
+            lineHeight = 9.sp
+          )
+        }
+      }
+    } else {
+      val railHeightPx = with(density) { 300.dp.toPx() }
+      val thumbHeightPx = with(density) { 42.dp.toPx() }
+      val thumbOffsetY = ((railHeightPx - thumbHeightPx) * scrollFraction).roundToInt()
+      Box(
+        modifier = Modifier
+          .width(20.dp)
+          .height(300.dp)
+          .clip(CircleShape)
+          .background(palette.card.copy(alpha = 0.50f))
+          .pointerInput(tracks) {
+            detectVerticalDragGestures(
+              onDragEnd = { activeBubbleLabel = null },
+              onDragCancel = { activeBubbleLabel = null }
+            ) { change, _ ->
+              change.consume()
+              val frac = (change.position.y / railHeightPx).coerceIn(0f, 1f)
+              val target = (frac * (tracks.size - 1)).roundToInt().coerceIn(0, tracks.lastIndex)
+              val ch = tracks.getOrNull(target)?.title?.trim()?.firstOrNull()?.uppercaseChar()
+              activeBubbleLabel = if (ch != null && ch in 'A'..'Z') ch.toString() else "#"
+              onScrollToIndex(target)
+            }
+          }
+          .testTag("library_scrollbar_fast_scroll"),
+        contentAlignment = Alignment.TopCenter
+      ) {
+        Box(
+          modifier = Modifier
+            .offset { IntOffset(0, thumbOffsetY) }
+            .width(6.dp)
+            .height(42.dp)
+            .clip(CircleShape)
+            .background(palette.accent)
+        )
       }
     }
   }

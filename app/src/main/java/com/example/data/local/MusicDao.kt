@@ -44,6 +44,9 @@ interface MusicDao {
   @Query("DELETE FROM playlists WHERE id = :playlistId")
   suspend fun deletePlaylistById(playlistId: String)
 
+  @Query("DELETE FROM playlists")
+  suspend fun deleteAllPlaylists()
+
   @Query("SELECT trackSignature FROM favorites ORDER BY addedAt DESC")
   fun observeFavoriteSignatures(): Flow<List<String>>
 
@@ -52,6 +55,9 @@ interface MusicDao {
 
   @Query("DELETE FROM favorites WHERE trackSignature = :signature")
   suspend fun removeFavorite(signature: String)
+
+  @Query("DELETE FROM favorites")
+  suspend fun clearAllFavorites()
 
   @Query("SELECT * FROM custom_lyrics")
   fun observeCustomLyrics(): Flow<List<CustomLyricsEntity>>

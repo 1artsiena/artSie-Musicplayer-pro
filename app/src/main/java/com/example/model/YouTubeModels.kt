@@ -154,6 +154,23 @@ val Track.youTubeVideoId: String?
     null
   }
 
+fun YouTubeTrackItem.isLikelyVideoItem(): Boolean {
+  val lowerTitle = title.lowercase()
+  val lowerAlbum = album.lowercase()
+  if (lowerAlbum == "youtube" || lowerAlbum == "video" || lowerAlbum == "music video") return true
+  if (lowerTitle.contains("official video") ||
+    lowerTitle.contains("official music video") ||
+    lowerTitle.contains("music video") ||
+    lowerTitle.contains("[mv]") ||
+    lowerTitle.contains("(mv)") ||
+    lowerTitle.contains("official m/v")
+  ) {
+    return true
+  }
+  return thumbnailUrl.contains("i.ytimg.com/vi/", ignoreCase = true) &&
+    !thumbnailUrl.contains("googleusercontent", ignoreCase = true)
+}
+
 private val GOOGLE_USERCONTENT_SIZE_REGEX = Regex("=(?:w\\d+-h\\d+|s\\d+)[^/?#]*$")
 
 fun upgradeYouTubeArtworkUrl(rawUrl: String, videoId: String = ""): String {

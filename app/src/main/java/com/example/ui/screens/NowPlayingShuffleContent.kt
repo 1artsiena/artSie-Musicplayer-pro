@@ -70,6 +70,7 @@ import com.example.ui.components.CoverArtImage
 import com.example.ui.components.formatMillis
 import com.example.ui.components.interactiveTap
 import com.example.ui.components.tvFocusHighlight
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.FavoritePink
 import com.example.ui.theme.LocalAppSettings
 import com.example.ui.theme.LocalPlayerPalette
@@ -80,6 +81,7 @@ import kotlinx.coroutines.isActive
 fun NowPlayingShuffleTabContent(
   allTracks: List<Track>,
   upNextTracks: List<Track>,
+  historyTracks: List<Track> = emptyList(),
   shuffleEnabled: Boolean,
   favoriteCount: Int,
   compact: Boolean,
@@ -99,6 +101,7 @@ fun NowPlayingShuffleTabContent(
 ) {
   val palette = LocalPlayerPalette.current
   val settings = LocalAppSettings.current
+  val strings = LocalAppStrings.current
   val cardRadius = (settings.cornerRadiusDp * 0.78f).coerceAtLeast(10f).dp
 
   if (allTracks.isEmpty()) {
@@ -239,6 +242,72 @@ fun NowPlayingShuffleTabContent(
           active = false,
           onClick = onClearUpNext,
           modifier = Modifier.testTag("clear_queue_button")
+        )
+      }
+    }
+
+    if (settings.showQueueHistory && historyTracks.isNotEmpty()) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("queue_history_section"),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+      ) {
+        Text(
+          text = "${strings.queueHistoryLabel} (${historyTracks.size})",
+          fontSize = 11.sp,
+          fontWeight = FontWeight.Bold,
+          color = Color.White.copy(alpha = 0.72f)
+        )
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          historyTracks.take(12).forEach { histTrack ->
+            Surface(
+              shape = CircleShape,
+              color = Color.White.copy(alpha = 0.10f),
+              border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f)),
+              modifier = Modifier
+                .clip(CircleShape)
+                .interactiveTap(onClick = { onSkipToTrack(histTrack) })
+                .testTag("queue_history_item_${histTrack.id}")
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                CoverArtImage(
+                  artworkPath = histTrack.artworkPath,
+                  contentDescription = histTrack.title,
+                  thumbnailSizeDp = 24.dp,
+                  modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                )
+                Text(
+                  text = histTrack.title,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  color = Color.White.copy(alpha = 0.90f),
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.width(120.dp)
+                )
+              }
+            }
+          }
+        }
+        Text(
+          text = strings.upNextLabel,
+          fontSize = 11.sp,
+          fontWeight = FontWeight.Bold,
+          color = Color.White.copy(alpha = 0.72f),
+          modifier = Modifier.padding(top = 2.dp)
         )
       }
     }

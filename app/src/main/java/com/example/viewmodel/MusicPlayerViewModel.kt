@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.AppBackupBundle
+import com.example.data.local.AppBackupManager
 import com.example.data.local.AudioExportPackager
 import com.example.data.local.BackgroundMediaScannerScheduler
 import com.example.data.local.ExportSuggestion
@@ -14,6 +16,8 @@ import com.example.data.local.LocalLibraryRepository
 import com.example.data.local.MediaObserverMonitor
 import com.example.data.local.MetadataExtractor
 import com.example.data.local.MusicDatabase
+import com.example.data.local.ReplayStatsSnapshot
+import com.example.data.local.ReplayStatsStore
 import com.example.data.local.SettingsDataStore
 import com.example.data.local.SyncResult
 import com.example.data.local.TrackExportDraft
@@ -23,11 +27,14 @@ import com.example.util.DiagnosticLogBuffer
 import com.example.util.DiagnosticLogFormatter
 import com.example.util.LyricsOffsetMath
 import com.example.util.LyricsSearchPlaybackCoordinator
+import com.example.util.NetworkTransportMonitor
 import com.example.data.lyrics.LyricsProvider
 import com.example.data.lyrics.OnlineLyricsRepository
 import com.example.data.lyrics.TrackOnlineLyricsState
+import com.example.data.youtube.CachedSongEntry
 import com.example.data.youtube.InnerTubeClient
 import com.example.data.youtube.YouTubeDownloadManager
+import com.example.data.youtube.YouTubeStreamCache
 import com.example.data.youtube.YouTubeStreamPrewarmer
 import com.example.model.AppSettings
 import com.example.model.AttachedMidi
@@ -38,12 +45,14 @@ import com.example.ui.components.LocalBitmapCache
 import com.example.ui.theme.ArtworkAmbientColorCache
 import com.example.ui.theme.evictCachedCustomFont
 import com.example.model.MainTab
+import com.example.model.NetworkTransportType
 import com.example.model.PlaybackSource
 import com.example.model.Playlist
 import com.example.model.PlaylistSubTab
 import com.example.model.PlayerSheetTab
 import com.example.model.PolicyDocument
 import com.example.model.RepeatMode
+import com.example.model.ReplayGainMode
 import com.example.model.SortOrder
 import com.example.model.SubFilter
 import com.example.model.THEME_PRESETS
@@ -60,7 +69,10 @@ import com.example.model.YouTubeTrackItem
 import com.example.model.buildYouTubeArtworkCandidateUrls
 import com.example.model.isYouTubeStream
 import com.example.model.upgradeYouTubeArtworkUrl
+import com.example.model.youTubeVideoId
+import com.example.player.AudioDspHardwareRegistry
 import com.example.player.BitPerfectAudioCoordinator
+import com.example.player.EqBandMeta
 import com.example.player.PlaybackUiState
 import com.example.player.PlayerController
 import com.example.player.SpectrumAudioSink
@@ -114,6 +126,13 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 @Immutable
+data class StorageStatsUiState(
+  val songCacheBytes: Long = 0L,
+  val imageCacheBytes: Long = 0L,
+  val cachedSongs: List<CachedSongEntry> = emptyList()
+)
+
+@Immutable
 data class MusicUiState(
   val activeTab: MainTab = MainTab.ONLINE,
   val tabDirection: Int = 1,
@@ -135,6 +154,12 @@ data class MusicUiState(
   val showWelcomeSyncModal: Boolean = false,
   val showQuickTutorialModal: Boolean = false,
   val showLyricsProviderModal: Boolean = false,
+  val showEqStudioModal: Boolean = false,
+  val showReplayStatsModal: Boolean = false,
+  val showDiagnosticsModal: Boolean = false,
+  val showLanguagePickerModal: Boolean = false,
+  val showCachedSongsModal: Boolean = false,
+  val qualityPickerMode: String? = null, // "wifi", "mobile", "download"
   val syncPermissionDenied: Boolean = false,
   val showSleepTimerModal: Boolean = false,
   val sleepTimerRemainingSec: Long? = null,
@@ -190,6 +215,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   private val systemTalkBackMonitor = SystemTalkBackMonitor(application)
   private val bitPerfectCoordinator = BitPerfectAudioCoordinator.getInstance(application)
   private val onlineLyricsRepository = OnlineLyricsRepository.getInstance(application)
+  private val networkMonitor = NetworkTransportMonitor(application)
+  private val replayStatsStore = ReplayStatsStore(application)
   private val youtubeDownloadManager = YouTubeDownloadManager(application, repository) { savedTrack ->
     showToast("Saved \"${savedTrack.title}\" to artSie/music")
   }
@@ -199,6 +226,13 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   val voiceState: StateFlow<VoiceUiState> = voiceCoordinator.voiceState
   val availableTtsVoices: StateFlow<List<TtsVoiceOption>> = talkBackSpeaker.availableVoices
   val bitPerfectStatus: StateFlow<BitPerfectStatus> = bitPerfectCoordinator.status
+  val networkTransport: StateFlow<NetworkTransportType> = networkMonitor.transportType
+  val replayStats: StateFlow<ReplayStatsSnapshot> = replayStatsStore.statsFlow
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ReplayStatsSnapshot())
+  private val _storageStats = MutableStateFlow(StorageStatsUiState())
+  val storageStats: StateFlow<StorageStatsUiState> = _storageStats.asStateFlow()
+  val eqBandMetadata: StateFlow<List<EqBandMeta>> = AudioDspHardwareRegistry.bandsMeta
+  val eqHardwareAttached: StateFlow<Boolean> = AudioDspHardwareRegistry.isHardwareAttached
   private var pendingAssistantCommand: VoiceCommand? = null
   private var lastAnnouncedTrackId: String? = null
   private var suppressTrackAnnounceUntilMs: Long = 0L
@@ -246,6 +280,18 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   private val _appSettings = MutableStateFlow(AppSettings())
   val appSettings: StateFlow<AppSettings> = _appSettings.asStateFlow()
 
+  val activeYtQuality: StateFlow<YouTubeAudioQuality> = combine(
+    appSettings,
+    networkTransport
+  ) { settings, transport ->
+    when (transport) {
+      NetworkTransportType.WIFI_UNMETERED -> settings.ytWifiAudioQuality
+      NetworkTransportType.MOBILE_METERED -> settings.ytMobileAudioQuality
+      NetworkTransportType.OFFLINE -> settings.ytWifiAudioQuality
+    }
+  }.distinctUntilChanged()
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), YouTubeAudioQuality.AUTO_BEST)
+
   val lyricsOffsetsMs: StateFlow<Map<String, Long>> = settingsStore.lyricsOffsetsFlow
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
@@ -292,6 +338,17 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     if (upNextIds.isEmpty()) return@combine emptyList()
     val byId = list.associateBy { it.id }
     upNextIds.mapNotNull { byId[it] ?: ytMap[it] }
+  }.flowOn(Dispatchers.Default)
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val historyTracks: StateFlow<List<Track>> = combine(
+    tracks,
+    youtubeStreamTracksFlow,
+    playbackState.map { it.historyTrackIds }.distinctUntilChanged()
+  ) { list, ytMap, historyIds ->
+    if (historyIds.isEmpty()) return@combine emptyList()
+    val byId = list.associateBy { it.id }
+    historyIds.mapNotNull { byId[it] ?: ytMap[it] }
   }.flowOn(Dispatchers.Default)
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -597,8 +654,15 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       }
     }
     viewModelScope.launch {
-      appSettings.map { it.ytAudioQuality }.distinctUntilChanged().collect { quality ->
+      activeYtQuality.collect { quality ->
         YouTubeStreamPrewarmer.setQuality(quality)
+        YouTubeStreamCache.setActiveQuality(quality)
+      }
+    }
+    viewModelScope.launch {
+      appSettings.map { it.songCacheLimitMb }.distinctUntilChanged().collect { limitMb ->
+        YouTubeStreamCache.setCacheLimitMb(limitMb)
+        refreshStorageStats()
       }
     }
     viewModelScope.launch {
@@ -607,8 +671,36 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       }
     }
     viewModelScope.launch {
-      appSettings.map { it.crossfade }.distinctUntilChanged().collect { enabled ->
+      appSettings.map { it.crossfade to it.crossfadeDurationSec }.distinctUntilChanged().collect { (enabled, sec) ->
         playerController.setCrossfadeEnabled(enabled)
+        playerController.setCrossfadeDurationSec(sec)
+      }
+    }
+    viewModelScope.launch {
+      appSettings.map { it.playPauseFadeMs }.distinctUntilChanged().collect { fadeMs ->
+        playerController.setPlayPauseFadeMs(fadeMs)
+      }
+    }
+    viewModelScope.launch {
+      appSettings.map { it.replayGainMode to it.loudnessNormalizationEnabled }.distinctUntilChanged().collect { (mode, norm) ->
+        playerController.setReplayGainSettings(mode, norm)
+      }
+    }
+    viewModelScope.launch {
+      appSettings.map {
+        Triple(it.playResetsShuffle, it.continueToNextAlbum, it.dontRepeatInSession)
+      }.distinctUntilChanged().collect { (resetShuffle, contAlbum, noRepeat) ->
+        playerController.setPlayResetsShuffle(resetShuffle)
+        playerController.setContinueToNextAlbum(contAlbum)
+        playerController.setDontRepeatInSession(noRepeat)
+      }
+    }
+    viewModelScope.launch {
+      appSettings.map { it.appModeOnlineEnabled }.distinctUntilChanged().collect { onlineEnabled ->
+        if (!onlineEnabled && _uiState.value.activeTab == MainTab.ONLINE) {
+          _uiState.update { it.copy(activeTab = MainTab.SONGS, subFilter = null) }
+          persistNavigationState()
+        }
       }
     }
     viewModelScope.launch {
@@ -624,6 +716,39 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     viewModelScope.launch {
       appSettings.map { it.customSoundFontPath }.distinctUntilChanged().collect { path ->
         playerController.loadSoundFont(path)
+      }
+    }
+    viewModelScope.launch {
+      var trackedId: String? = null
+      var accumulatedMs = 0L
+      var countedPlay = false
+      var lastTickMs = System.currentTimeMillis()
+      while (isActive) {
+        delay(2000L)
+        val now = System.currentTimeMillis()
+        val delta = (now - lastTickMs).coerceIn(0L, 4000L)
+        lastTickMs = now
+        val pb = playbackState.value
+        val track = currentTrack.value
+        if (pb.isPlaying && track != null) {
+          if (track.id != trackedId) {
+            trackedId = track.id
+            accumulatedMs = 0L
+            countedPlay = false
+          }
+          accumulatedMs += delta
+          val shouldCountPlay = !countedPlay && accumulatedMs >= 6_000L
+          if (shouldCountPlay) {
+            countedPlay = true
+          }
+          runCatching {
+            replayStatsStore.recordTrackListen(
+              track = track,
+              listenDeltaMs = delta,
+              countAsNewPlay = shouldCountPlay
+            )
+          }
+        }
       }
     }
     viewModelScope.launch {
@@ -749,9 +874,14 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       if (session.volume > 0.02f) {
         lastNonZeroVolume = session.volume.coerceIn(0f, 1f)
       }
+      val safeActiveTab = if (!s.appModeOnlineEnabled && session.activeTab == MainTab.ONLINE) {
+        MainTab.SONGS
+      } else {
+        session.activeTab
+      }
       _uiState.update {
         it.copy(
-          activeTab = session.activeTab,
+          activeTab = safeActiveTab,
           playlistSubTab = session.playlistSubTab,
           activePlayerTab = if (openedExternalUriThisLaunch) it.activePlayerTab else session.activePlayerTab,
           sortOrder = session.sortOrder,
@@ -767,12 +897,16 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       )
 
       playerController.onPlaybackError = { errMsg -> showToast(errMsg) }
+      playerController.onQueueEndedNeedsNextAlbum = { endedTrack ->
+        handleContinueToNextAlbum(endedTrack)
+      }
       playerController.onYouTubeBotCheckRequired = { failedTrack ->
         _isYouTubeSignedIn.value = InnerTubeClient.isSignedIn()
         youtubeController.onBotCheckRequired(failedTrack)
+        val fallbackTab = if (appSettings.value.appModeOnlineEnabled) MainTab.ONLINE else MainTab.SONGS
         _uiState.update {
           it.copy(
-            activeTab = MainTab.ONLINE,
+            activeTab = fallbackTab,
             subFilter = null,
             isFullScreenOpen = false,
             isNowPlayingLandscape = false
@@ -780,6 +914,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         }
         persistNavigationState()
       }
+      refreshStorageStats()
       launch {
         val restoredRecent = settingsStore.youtubeRecentlyPlayedFlow.first()
         youtubeController.restoreRecentlyPlayed(restoredRecent)
@@ -934,17 +1069,26 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
   // Navigation & Tabs
   fun selectTab(tab: MainTab, forcedDir: Int? = null) {
-    val entries = MainTab.entries
+    val entries = if (appSettings.value.appModeOnlineEnabled) {
+      MainTab.entries
+    } else {
+      MainTab.entries.filterNot { it == MainTab.ONLINE }
+    }
+    val safeTab = if (tab !in entries) MainTab.SONGS else tab
     val oldIdx = entries.indexOf(_uiState.value.activeTab)
-    val newIdx = entries.indexOf(tab)
+    val newIdx = entries.indexOf(safeTab)
     val dir = forcedDir ?: if (newIdx >= oldIdx) 1 else -1
-    _uiState.update { it.copy(activeTab = tab, tabDirection = dir, subFilter = null) }
+    _uiState.update { it.copy(activeTab = safeTab, tabDirection = dir, subFilter = null) }
     persistNavigationState()
   }
 
   fun stepTab(delta: Int) {
-    val entries = MainTab.entries
-    val currIdx = entries.indexOf(_uiState.value.activeTab)
+    val entries = if (appSettings.value.appModeOnlineEnabled) {
+      MainTab.entries
+    } else {
+      MainTab.entries.filterNot { it == MainTab.ONLINE }
+    }
+    val currIdx = entries.indexOf(_uiState.value.activeTab).coerceAtLeast(0)
     val nextIdx = (currIdx + delta).coerceIn(0, entries.lastIndex)
     if (nextIdx != currIdx) {
       selectTab(entries[nextIdx], forcedDir = delta)
@@ -1113,11 +1257,19 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   }
 
   fun downloadYouTubeTrack(item: YouTubeTrackItem) {
-    youtubeController.downloadTrack(item, appSettings.value.ytAudioQuality)
+    youtubeController.downloadTrack(
+      item = item,
+      quality = appSettings.value.downloadQuality,
+      requireWifi = appSettings.value.downloadOverWifiOnly
+    )
   }
 
   fun downloadYouTubePlaylist(detail: YouTubePlaylistDetail) {
-    youtubeController.downloadPlaylist(detail, appSettings.value.ytAudioQuality)
+    youtubeController.downloadPlaylist(
+      detail = detail,
+      quality = appSettings.value.downloadQuality,
+      requireWifi = appSettings.value.downloadOverWifiOnly
+    )
   }
 
   fun clearFinishedYouTubeDownloads() {
@@ -1152,7 +1304,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   }
 
   fun setYouTubeAudioQuality(quality: YouTubeAudioQuality) {
-    updateSettings { it.copy(ytAudioQuality = quality) }
+    updateSettings { it.copy(ytAudioQuality = quality, ytWifiAudioQuality = quality) }
   }
 
   fun setYouTubeRadioAutoQueue(enabled: Boolean) {
@@ -1175,10 +1327,14 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     showToast("Sleep timer set for $minutes min")
     sleepTimerJob = viewModelScope.launch {
       var remaining = totalSec
+      val fadeWindowSec = minOf(totalSec, 30L).coerceAtLeast(1L)
       while (remaining > 0 && isActive) {
         delay(1000L)
         remaining -= 1L
-        if (remaining in 1L..5L) {
+        val shouldFadeOut = appSettings.value.sleepTimerFadeOut
+        if (shouldFadeOut && remaining in 1L..fadeWindowSec) {
+          playerController.setSleepFadeMultiplier(remaining.toFloat() / fadeWindowSec.toFloat())
+        } else if (!shouldFadeOut && remaining in 1L..5L) {
           playerController.setSleepFadeMultiplier(remaining / 5f)
         }
         _uiState.update { it.copy(sleepTimerRemainingSec = remaining) }
@@ -2234,7 +2390,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         )
       }
       var lastProgressUiAt = 0L
-      val res = repository.linkFolderAndSync(treeUri, current.pruneDeletedOnSync) { done, total ->
+      val res = repository.linkFolderAndSync(
+        treeUri = treeUri,
+        pruneMissing = current.pruneDeletedOnSync,
+        filterNonMusicAudio = current.filterNonMusicAudio,
+        skipNomediaFolders = current.skipNomediaFolders
+      ) { done, total ->
         val nowMs = System.currentTimeMillis()
         if (done == total || nowMs - lastProgressUiAt >= 100L) {
           lastProgressUiAt = nowMs
@@ -2244,7 +2405,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       _uiState.update { it.copy(isRefreshing = false, isImporting = false) }
       updateSyncStats(res.added, res.removed)
       showToast("Synced: +${res.added} added, ${res.updated} updated, -${res.removed} removed")
-      scheduleBackgroundEnrichment(res.pendingEnrichmentIds, current.skipShortClipsUnder15s)
+      scheduleBackgroundEnrichment(res.pendingEnrichmentIds, current.ignoreShortAudioSec)
     }
   }
 
@@ -2328,9 +2489,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         if (canScanMediaStore) {
           var lastProgressUiAt = 0L
           mediaRes = repository.syncMediaStoreAudio(
-            skipShortClipsUnder15s = s.skipShortClipsUnder15s,
+            skipShortClipsUnder15s = s.ignoreShortAudioSec > 0,
             pruneMissing = s.pruneDeletedOnSync,
-            excludedFolderPaths = s.excludedFolderPaths
+            excludedFolderPaths = s.excludedFolderPaths,
+            ignoreShortAudioSec = s.ignoreShortAudioSec,
+            filterNonMusicAudio = s.filterNonMusicAudio,
+            skipNomediaFolders = s.skipNomediaFolders
           ) { done, total ->
             if (!silentIfEmpty) {
               val nowMs = System.currentTimeMillis()
@@ -2352,7 +2516,11 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         var folderRes = SyncResult(0, 0, 0)
         if (hasFolders) {
           var lastFolderProgressUiAt = 0L
-          folderRes = repository.syncAllLinkedFolders(s.pruneDeletedOnSync) { done, total ->
+          folderRes = repository.syncAllLinkedFolders(
+            pruneMissing = s.pruneDeletedOnSync,
+            filterNonMusicAudio = s.filterNonMusicAudio,
+            skipNomediaFolders = s.skipNomediaFolders
+          ) { done, total ->
             if (!silentIfEmpty) {
               val nowMs = System.currentTimeMillis()
               if (done == total || nowMs - lastFolderProgressUiAt >= 100L) {
@@ -2398,14 +2566,14 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         val pendingIds = mediaRes.pendingEnrichmentIds + folderRes.pendingEnrichmentIds
-        scheduleBackgroundEnrichment(pendingIds, s.skipShortClipsUnder15s)
+        scheduleBackgroundEnrichment(pendingIds, s.ignoreShortAudioSec)
       }
     }
   }
 
   private fun scheduleBackgroundEnrichment(
     trackIds: List<String>,
-    skipShortClipsUnder15s: Boolean
+    ignoreShortAudioSec: Int
   ) {
     if (trackIds.isEmpty()) return
     val snapshot = synchronized(pendingEnrichmentLock) {
@@ -2417,7 +2585,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
       runCatching {
         repository.enrichTracksInBackground(
           trackIds = snapshot,
-          skipShortClipsUnder15s = skipShortClipsUnder15s
+          skipShortClipsUnder15s = ignoreShortAudioSec > 0,
+          ignoreShortAudioSec = ignoreShortAudioSec
         )
       }
       synchronized(pendingEnrichmentLock) {
@@ -2885,6 +3054,256 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
   }
 
+  // Expanded Settings, Equalizer Studio, Storage, Replay & Backup Actions
+  fun setShowQuickTutorialModal(show: Boolean) {
+    _uiState.update { it.copy(showQuickTutorialModal = show) }
+  }
+
+  fun setShowEqStudioModal(show: Boolean) {
+    _uiState.update { it.copy(showEqStudioModal = show) }
+  }
+
+  fun setShowReplayStatsModal(show: Boolean) {
+    _uiState.update { it.copy(showReplayStatsModal = show) }
+  }
+
+  fun setShowDiagnosticsModal(show: Boolean) {
+    _uiState.update { it.copy(showDiagnosticsModal = show) }
+  }
+
+  fun setShowLanguagePickerModal(show: Boolean) {
+    _uiState.update { it.copy(showLanguagePickerModal = show) }
+  }
+
+  fun setShowCachedSongsModal(show: Boolean) {
+    if (show) refreshStorageStats()
+    _uiState.update { it.copy(showCachedSongsModal = show) }
+  }
+
+  fun openQualityPicker(mode: String?) {
+    _uiState.update { it.copy(qualityPickerMode = mode) }
+  }
+
+  fun applyEqPreset(presetName: String, bandsMb: List<Int>) {
+    val cleanBands = bandsMb.map { it.coerceIn(-1500, 1500) }
+    val bassDb = if (cleanBands.isNotEmpty()) (cleanBands.take(3).average().toFloat() / 100f).coerceIn(-12f, 12f) else 0f
+    val midStart = (cleanBands.size / 3).coerceAtLeast(0)
+    val midEnd = ((cleanBands.size * 2) / 3).coerceAtLeast(midStart + 1).coerceAtMost(cleanBands.size)
+    val midDb = if (cleanBands.size > midStart) {
+      (cleanBands.subList(midStart, midEnd).average().toFloat() / 100f).coerceIn(-12f, 12f)
+    } else 0f
+    val trebleDb = if (cleanBands.size >= 3) {
+      (cleanBands.takeLast(3).average().toFloat() / 100f).coerceIn(-12f, 12f)
+    } else 0f
+
+    updateSettings {
+      it.copy(
+        eq = it.eq.copy(
+          eqPresetName = presetName,
+          bandLevelsMb = cleanBands,
+          bassDb = bassDb,
+          midDb = midDb,
+          trebleDb = trebleDb
+        )
+      )
+    }
+  }
+
+  fun updateEqBand(index: Int, valueMb: Int) {
+    val bandCount = eqBandMetadata.value.size.coerceAtLeast(5)
+    val clamped = valueMb.coerceIn(-1500, 1500)
+    updateSettings { s ->
+      val base = s.eq.bandLevelsMb
+      val nextBands = MutableList(bandCount) { i ->
+        base.getOrNull(i) ?: 0
+      }
+      if (index in nextBands.indices) {
+        nextBands[index] = clamped
+      }
+      val bassDb = (nextBands.take(3).average().toFloat() / 100f).coerceIn(-12f, 12f)
+      val midStart = (nextBands.size / 3).coerceAtLeast(0)
+      val midEnd = ((nextBands.size * 2) / 3).coerceAtLeast(midStart + 1).coerceAtMost(nextBands.size)
+      val midDb = (nextBands.subList(midStart, midEnd).average().toFloat() / 100f).coerceIn(-12f, 12f)
+      val trebleDb = (nextBands.takeLast(3).average().toFloat() / 100f).coerceIn(-12f, 12f)
+      s.copy(
+        eq = s.eq.copy(
+          eqPresetName = "Custom",
+          bandLevelsMb = nextBands,
+          bassDb = bassDb,
+          midDb = midDb,
+          trebleDb = trebleDb
+        )
+      )
+    }
+  }
+
+  fun updateStereoBalance(balance: Float) {
+    val clamped = balance.coerceIn(-1f, 1f)
+    updateSettings {
+      it.copy(eq = it.eq.copy(stereoBalance = clamped))
+    }
+  }
+
+  fun refreshStorageStats() {
+    viewModelScope.launch(Dispatchers.IO) {
+      val appCtx = getApplication<Application>()
+      val songBytes = runCatching { YouTubeStreamCache.computeSongCacheUsageBytes(appCtx) }.getOrDefault(0L)
+      val imgBytes = runCatching { YouTubeStreamCache.computeImageCacheUsageBytes(appCtx) }.getOrDefault(0L)
+      val cachedList = runCatching { YouTubeStreamCache.listCachedSongs(appCtx) }.getOrDefault(emptyList())
+      _storageStats.value = StorageStatsUiState(
+        songCacheBytes = songBytes,
+        imageCacheBytes = imgBytes,
+        cachedSongs = cachedList
+      )
+    }
+  }
+
+  fun clearSongCache() {
+    viewModelScope.launch(Dispatchers.IO) {
+      YouTubeStreamCache.clearSongCache(getApplication())
+      refreshStorageStats()
+      withContext(Dispatchers.Main) {
+        showToast("Song cache cleared")
+      }
+    }
+  }
+
+  fun evictCachedSong(cacheKey: String) {
+    viewModelScope.launch(Dispatchers.IO) {
+      YouTubeStreamCache.evictByCacheKey(getApplication(), cacheKey)
+      refreshStorageStats()
+      withContext(Dispatchers.Main) {
+        showToast("Removed cached song")
+      }
+    }
+  }
+
+  fun clearImageCache() {
+    viewModelScope.launch(Dispatchers.IO) {
+      YouTubeStreamCache.clearImageCache(getApplication())
+      refreshStorageStats()
+      withContext(Dispatchers.Main) {
+        showToast("Image cache cleared")
+      }
+    }
+  }
+
+  fun resetListeningStats() {
+    viewModelScope.launch {
+      replayStatsStore.reset()
+      showToast("Listening stats reset")
+    }
+  }
+
+  fun exportBackupToUri(uri: Uri) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val result = runCatching {
+        val bundle = AppBackupBundle(
+          settings = settingsStore.appSettingsFlow.first(),
+          themeConfig = settingsStore.themeConfigFlow.first(),
+          playlists = playlists.value,
+          favorites = favorites.value,
+          lyricsOffsetsMs = lyricsOffsetsMs.value,
+          replayStats = replayStatsStore.exportSnapshot()
+        )
+        val json = AppBackupManager.encodeBackupJson(bundle)
+        val stream = getApplication<Application>().contentResolver.openOutputStream(uri)
+          ?: error("Unable to open backup destination")
+        stream.bufferedWriter().use { it.write(json) }
+      }
+      withContext(Dispatchers.Main) {
+        result.onSuccess {
+          showToast("Backup exported")
+        }.onFailure { err ->
+          showToast(err.message?.takeIf { it.isNotBlank() } ?: "Backup export failed")
+        }
+      }
+    }
+  }
+
+  fun importBackupFromUri(uri: Uri) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val result = runCatching {
+        val raw = getApplication<Application>().contentResolver.openInputStream(uri)
+          ?.bufferedReader()?.use { it.readText() }
+          ?: error("Unable to read backup file")
+        val bundle = AppBackupManager.decodeBackupJson(raw).getOrThrow()
+        settingsStore.saveThemeConfig(bundle.themeConfig)
+        saveAppSettingsImmediate(bundle.settings)
+        repository.replacePlaylistsAndFavorites(bundle.playlists, bundle.favorites)
+        settingsStore.replaceAllLyricsOffsets(bundle.lyricsOffsetsMs)
+        replayStatsStore.replaceAll(bundle.replayStats)
+        bundle
+      }
+      withContext(Dispatchers.Main) {
+        result.onSuccess { bundle ->
+          _themeConfig.value = bundle.themeConfig
+          showToast("Backup restored (${bundle.playlists.size} playlists)")
+        }.onFailure { err ->
+          showToast(err.message?.takeIf { it.isNotBlank() } ?: "Invalid backup file")
+        }
+      }
+    }
+  }
+
+  fun downloadLikedYouTubeTracks() {
+    val favSigs = favorites.value
+    if (favSigs.isEmpty()) {
+      showToast("No liked songs yet")
+      return
+    }
+    val ytLiked = (tracks.value + youtubeStreamTracksFlow.value.values)
+      .filter { it.signature in favSigs && it.isYouTubeStream }
+      .distinctBy { it.youTubeVideoId ?: it.id }
+    if (ytLiked.isEmpty()) {
+      showToast("No liked online tracks available to download")
+      return
+    }
+    val s = appSettings.value
+    if (s.downloadOverWifiOnly && !networkMonitor.isWifiConnected()) {
+      showToast("Connect to Wi-Fi or turn off Wi-Fi-only downloads")
+      return
+    }
+    var enqueued = 0
+    ytLiked.forEach { track ->
+      val vid = track.youTubeVideoId ?: return@forEach
+      val item = YouTubeTrackItem(
+        videoId = vid,
+        title = track.title,
+        artist = track.artist,
+        album = track.album,
+        durationMs = track.durationMs,
+        durationText = "",
+        thumbnailUrl = track.artworkPath.orEmpty()
+      )
+      if (youtubeDownloadManager.enqueueDownload(item, s.downloadQuality, s.downloadOverWifiOnly)) {
+        enqueued++
+      }
+    }
+    showToast("Queued $enqueued liked track${if (enqueued == 1) "" else "s"} for download")
+  }
+
+  fun getDownloadsDirectoryLabel(): String = youtubeDownloadManager.getDownloadFolderDisplayPath()
+
+  private fun handleContinueToNextAlbum(endedTrack: Track?): Boolean {
+    val all = tracks.value
+    if (all.isEmpty()) return false
+    val grouped = all
+      .filter { it.album.isNotBlank() }
+      .groupBy { it.album.trim() }
+      .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+    if (grouped.size <= 1) return false
+    val albumNames = grouped.keys.toList()
+    val currentAlbum = endedTrack?.album?.trim().orEmpty()
+    val curIdx = albumNames.indexOfFirst { it.equals(currentAlbum, ignoreCase = true) }
+    val nextAlbumName = albumNames.getOrNull(if (curIdx >= 0 && curIdx + 1 < albumNames.size) curIdx + 1 else 0)
+      ?: return false
+    val nextTracks = grouped[nextAlbumName].orEmpty()
+    if (nextTracks.isEmpty()) return false
+    playTrack(nextTracks.first(), nextTracks)
+    return true
+  }
+
   fun getRawLyricsForTrack(track: Track): String {
     val baseKey = track.fileName.substringBeforeLast('.').lowercase()
     return customLyrics.value[track.signature]
@@ -2898,6 +3317,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
   override fun onCleared() {
     backgroundEnrichmentJob?.cancel()
     flushPendingSettingsSaves()
+    networkMonitor.unregister()
     voiceCoordinator.release()
     mediaObserverMonitor.stop()
     sleepTimerJob?.cancel()

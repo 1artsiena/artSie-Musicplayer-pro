@@ -13,6 +13,7 @@ import com.example.model.YouTubeAudioQuality
 import com.example.model.YouTubeDownloadStatus
 import com.example.model.YouTubeDownloadTask
 import com.example.model.YouTubeTrackItem
+import com.example.util.NetworkTransportMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -47,6 +48,8 @@ class YouTubeDownloadManager(
     val fileSize: Long
   )
 
+  fun getDownloadFolderDisplayPath(): String = "Music/artSie/music"
+
   fun getDownloadsDirectory(): File {
     @Suppress("DEPRECATION")
     val publicMusic = runCatching {
@@ -66,10 +69,35 @@ class YouTubeDownloadManager(
   private fun getStagingDirectory(): File =
     File(context.cacheDir, "yt_dl_staging").apply { if (!exists()) mkdirs() }
 
-  fun enqueueDownload(item: YouTubeTrackItem, quality: YouTubeAudioQuality) {
+  fun enqueueDownload(
+    item: YouTubeTrackItem,
+    quality: YouTubeAudioQuality,
+    requireWifi: Boolean = false
+  ): Boolean {
+    if (requireWifi) {
+      val monitor = NetworkTransportMonitor(context)
+      val onWifi = monitor.isWifiConnected()
+      monitor.unregister()
+      if (!onWifi) {
+        _tasks.update { map ->
+          map + (
+            item.videoId to YouTubeDownloadTask(
+              videoId = item.videoId,
+              title = item.title,
+              artist = item.artist,
+              thumbnailUrl = item.thumbnailUrl,
+              quality = quality,
+              status = YouTubeDownloadStatus.FAILED,
+              errorMessage = "Wi-Fi required (Download over Wi-Fi only is enabled)"
+            )
+          )
+        }
+        return false
+      }
+    }
     val current = _tasks.value[item.videoId]
     if (current?.status == YouTubeDownloadStatus.QUEUED || current?.status == YouTubeDownloadStatus.DOWNLOADING) {
-      return
+      return true
     }
     _tasks.update { map ->
       map + (
@@ -87,12 +115,21 @@ class YouTubeDownloadManager(
     scope.launch {
       performDownload(item, quality)
     }
+    return true
   }
 
-  fun enqueueAll(items: List<YouTubeTrackItem>, quality: YouTubeAudioQuality) {
+  fun enqueueAll(
+    items: List<YouTubeTrackItem>,
+    quality: YouTubeAudioQuality,
+    requireWifi: Boolean = false
+  ): Int {
+    var enqueued = 0
     for (item in items) {
-      enqueueDownload(item, quality)
+      if (enqueueDownload(item, quality, requireWifi)) {
+        enqueued++
+      }
     }
+    return enqueued
   }
 
   fun clearFinished() {

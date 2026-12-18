@@ -13,6 +13,8 @@ import androidx.media3.datasource.cache.SimpleCache
 import com.example.model.YouTubeAudioQuality
 import com.example.model.YouTubeResolvedAudioStream
 import com.example.model.YouTubeTrackItem
+import com.example.ui.components.LocalBitmapCache
+import com.example.ui.theme.ArtworkAmbientColorCache
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -21,15 +23,23 @@ data class YouTubeTrackHint(
   val artist: String
 )
 
+data class CachedSongEntry(
+  val cacheKey: String,
+  val videoId: String,
+  val title: String,
+  val artist: String,
+  val cachedBytes: Long
+)
+
 @OptIn(UnstableApi::class)
 object YouTubeStreamCache {
 
   private const val CACHE_DIR_NAME = "yt_audio_stream_cache"
-  private const val MAX_CACHE_BYTES = 128L * 1024L * 1024L
   const val PREBUFFER_HEAD_BYTES = 160L * 1024L
 
   @Volatile private var simpleCache: SimpleCache? = null
   @Volatile private var activeQuality: YouTubeAudioQuality = YouTubeAudioQuality.AUTO_BEST
+  @Volatile private var cacheLimitMb: Int = 512
 
   private val trackHints = ConcurrentHashMap<String, YouTubeTrackHint>()
   private val sessionHeadCodecByKey = ConcurrentHashMap<String, String>()
@@ -39,6 +49,27 @@ object YouTubeStreamCache {
   }
 
   fun getActiveQuality(): YouTubeAudioQuality = activeQuality
+
+  fun setCacheLimitMb(mb: Int) {
+    val clamped = mb.coerceIn(128, 2048)
+    cacheLimitMb = clamped
+    val cache = simpleCache ?: return
+    val maxBytes = clamped.toLong() * 1024L * 1024L
+    runCatching {
+      var total = cache.cacheSpace
+      if (total > maxBytes) {
+        for (key in cache.keys.toList()) {
+          if (total <= maxBytes) break
+          val sz = cache.getCachedBytes(key, 0L, Long.MAX_VALUE)
+          cache.removeResource(key)
+          sessionHeadCodecByKey.remove(key)
+          total = (total - sz).coerceAtLeast(0L)
+        }
+      }
+    }
+  }
+
+  fun getCacheLimitMb(): Int = cacheLimitMb
 
   fun cacheKeyFor(
     videoId: String,
@@ -71,7 +102,8 @@ object YouTubeStreamCache {
       val cacheDir = File(appCtx.cacheDir, CACHE_DIR_NAME).apply {
         if (!exists()) mkdirs()
       }
-      val evictor = LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES)
+      val maxBytes = cacheLimitMb.toLong() * 1024L * 1024L
+      val evictor = LeastRecentlyUsedCacheEvictor(maxBytes)
       val dbProvider = StandaloneDatabaseProvider(appCtx)
       return SimpleCache(cacheDir, evictor, dbProvider).also { created ->
         // Remove incomplete/stale partial head chunks left over from previous app processes whose signed URLs expired.
@@ -87,6 +119,111 @@ object YouTubeStreamCache {
         simpleCache = created
       }
     }
+  }
+
+  fun computeSongCacheUsageBytes(context: Context): Long {
+    val active = simpleCache
+    if (active != null) {
+      return runCatching { active.cacheSpace }.getOrDefault(0L)
+    }
+    val cacheDir = File(context.applicationContext.cacheDir, CACHE_DIR_NAME)
+    return folderSizeBytes(cacheDir)
+  }
+
+  fun clearSongCache(context: Context) {
+    sessionHeadCodecByKey.clear()
+    val active = simpleCache
+    if (active != null) {
+      runCatching {
+        for (key in active.keys.toList()) {
+          active.removeResource(key)
+        }
+      }
+    } else {
+      val cacheDir = File(context.applicationContext.cacheDir, CACHE_DIR_NAME)
+      runCatching {
+        cacheDir.listFiles()?.forEach { child ->
+          if (child.isDirectory) child.deleteRecursively() else child.delete()
+        }
+      }
+    }
+  }
+
+  fun listCachedSongs(context: Context): List<CachedSongEntry> {
+    val cache = runCatching { getCache(context) }.getOrNull() ?: return emptyList()
+    return runCatching {
+      cache.keys.mapNotNull { key ->
+        val bytes = cache.getCachedBytes(key, 0L, Long.MAX_VALUE)
+        if (bytes <= 0L) return@mapNotNull null
+        val vid = extractVideoIdFromCacheKey(key)
+        val hint = trackHints[vid]
+        CachedSongEntry(
+          cacheKey = key,
+          videoId = vid,
+          title = hint?.title ?: "Stream ($vid)",
+          artist = hint?.artist ?: "Cached Online Audio",
+          cachedBytes = bytes
+        )
+      }.sortedByDescending { it.cachedBytes }
+    }.getOrDefault(emptyList())
+  }
+
+  fun evictByCacheKey(context: Context, cacheKey: String) {
+    sessionHeadCodecByKey.remove(cacheKey)
+    val cache = simpleCache ?: runCatching { getCache(context) }.getOrNull() ?: return
+    runCatching { cache.removeResource(cacheKey) }
+  }
+
+  fun computeImageCacheUsageBytes(context: Context): Long {
+    val appCtx = context.applicationContext
+    val dirs = listOf(
+      File(appCtx.filesDir, "artworks"),
+      File(appCtx.cacheDir, "image_cache"),
+      File(appCtx.cacheDir, "coil3_disk_cache")
+    )
+    return dirs.sumOf { folderSizeBytes(it) }
+  }
+
+  fun clearImageCache(context: Context) {
+    LocalBitmapCache.clear()
+    ArtworkAmbientColorCache.clear()
+    val appCtx = context.applicationContext
+    val dirs = listOf(
+      File(appCtx.filesDir, "artworks"),
+      File(appCtx.cacheDir, "image_cache"),
+      File(appCtx.cacheDir, "coil3_disk_cache")
+    )
+    dirs.forEach { dir ->
+      if (dir.exists()) {
+        runCatching {
+          dir.listFiles()?.forEach { child ->
+            if (child.isDirectory) child.deleteRecursively() else child.delete()
+          }
+        }
+      }
+    }
+  }
+
+  private fun extractVideoIdFromCacheKey(cacheKey: String): String {
+    if (!cacheKey.startsWith("yt_audio_")) return cacheKey
+    val stripped = cacheKey.removePrefix("yt_audio_")
+    for (q in YouTubeAudioQuality.entries) {
+      val suffix = "_${q.name}"
+      if (stripped.endsWith(suffix)) {
+        return stripped.removeSuffix(suffix)
+      }
+    }
+    return stripped
+  }
+
+  private fun folderSizeBytes(dir: File): Long {
+    if (!dir.exists()) return 0L
+    if (dir.isFile) return dir.length().coerceAtLeast(0L)
+    var total = 0L
+    dir.listFiles()?.forEach { child ->
+      total += if (child.isDirectory) folderSizeBytes(child) else child.length().coerceAtLeast(0L)
+    }
+    return total
   }
 
   fun recordSessionHeadCodec(

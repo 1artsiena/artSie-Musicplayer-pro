@@ -436,15 +436,31 @@ class YouTubeHubController(
     onToast("Queued ${domainTracks.size} tracks from \"${detail.title}\"")
   }
 
-  fun downloadTrack(item: YouTubeTrackItem, quality: YouTubeAudioQuality) {
-    downloadManager.enqueueDownload(item, quality)
-    onToast("Downloading \"${item.title}\" (${quality.shortLabel})")
+  fun downloadTrack(
+    item: YouTubeTrackItem,
+    quality: YouTubeAudioQuality,
+    requireWifi: Boolean = false
+  ) {
+    val started = downloadManager.enqueueDownload(item, quality, requireWifi)
+    if (started) {
+      onToast("Downloading \"${item.title}\" (${quality.shortLabel})")
+    } else {
+      onToast("Wi-Fi required (Download over Wi-Fi only is enabled)")
+    }
   }
 
-  fun downloadPlaylist(detail: YouTubePlaylistDetail, quality: YouTubeAudioQuality) {
+  fun downloadPlaylist(
+    detail: YouTubePlaylistDetail,
+    quality: YouTubeAudioQuality,
+    requireWifi: Boolean = false
+  ) {
     if (detail.tracks.isEmpty()) return
-    downloadManager.enqueueAll(detail.tracks, quality)
-    onToast("Queued ${detail.tracks.size} downloads (${quality.shortLabel})")
+    val count = downloadManager.enqueueAll(detail.tracks, quality, requireWifi)
+    if (count > 0) {
+      onToast("Queued $count downloads (${quality.shortLabel})")
+    } else {
+      onToast("Wi-Fi required (Download over Wi-Fi only is enabled)")
+    }
   }
 
   fun clearFinishedDownloads() {

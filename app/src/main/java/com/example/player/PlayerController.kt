@@ -20,6 +20,7 @@ import com.example.data.youtube.YouTubeStreamPrewarmer
 import com.example.model.AttachedMidi
 import com.example.model.PlaybackSource
 import com.example.model.RepeatMode
+import com.example.model.ReplayGainMode
 import com.example.model.Track
 import com.example.model.VoiceDuckingBehavior
 import com.example.model.youTubeVideoId
@@ -60,6 +61,7 @@ data class PlaybackUiState(
   val volume: Float = 1.0f,
   val queueTrackIds: List<String> = emptyList(),
   val upNextTrackIds: List<String> = emptyList(),
+  val historyTrackIds: List<String> = emptyList(),
   val activeSource: PlaybackSource = PlaybackSource.AUDIO,
   val hasMidiAttachment: Boolean = false,
   val attachedMidiName: String = "",
@@ -120,16 +122,29 @@ class PlayerController(private val context: Context) {
 
   private var positionJob: Job? = null
   private var rampJob: Job? = null
+  private var pauseFadeJob: Job? = null
+  private var replayGainJob: Job? = null
   private var sourceSwitchJob: Job? = null
   private var duckAnimJob: Job? = null
   private var unduckJob: Job? = null
   private var crossfadeEnabled: Boolean = true
+  private var crossfadeDurationSec: Float = 3f
+  private var playPauseFadeMs: Int = 180
+  private var replayGainMode: ReplayGainMode = ReplayGainMode.OFF
+  private var loudnessNormalizationEnabled: Boolean = false
+  private var playResetsShuffle: Boolean = false
+  private var continueToNextAlbum: Boolean = false
+  private var dontRepeatInSession: Boolean = false
+  @Volatile private var replayGainMultiplier: Float = 1.0f
+  @Volatile private var trackCrossfadeFactor: Float = 1.0f
   @Volatile private var activeAudioFadeFactor: Float = 1.0f
   @Volatile private var activeMidiFadeFactor: Float = 1.0f
   @Volatile private var targetSpeed: Float = 1.0f
   @Volatile private var userVolume: Float = 1.0f
   @Volatile private var sleepFadeMultiplier: Float = 1.0f
   @Volatile private var voiceDuckMultiplier: Float = 1.0f
+  private val sessionPlayedIds = LinkedHashSet<String>()
+  private val trackHistoryIds = ArrayDeque<String>(25)
   private var currentDuckBehavior: VoiceDuckingBehavior = VoiceDuckingBehavior.LOWER_VOLUME
   private var currentDuckLevel: Float = 0.20f
   private var isVoiceDuckRequested: Boolean = false
@@ -156,6 +171,7 @@ class PlayerController(private val context: Context) {
   private var audioSoundingObserveJob: Job? = null
   var onPlaybackError: ((String) -> Unit)? = null
   var onYouTubeBotCheckRequired: ((Track?) -> Unit)? = null
+  var onQueueEndedNeedsNextAlbum: ((Track?) -> Boolean)? = null
 
   private fun isAudioBitPerfectActive(): Boolean =
     isBitPerfectActive && _playbackState.value.activeSource == PlaybackSource.AUDIO
@@ -483,6 +499,8 @@ class PlayerController(private val context: Context) {
         val controller = mediaController
         if (controller != null && controller.hasNextMediaItem()) {
           next()
+        } else if (continueToNextAlbum && onQueueEndedNeedsNextAlbum?.invoke(findTrackById(state.currentTrackId)) == true) {
+          return
         } else {
           desiredPlaying = false
           _playbackState.update { it.copy(isPlaying = false) }
@@ -736,11 +754,26 @@ class PlayerController(private val context: Context) {
 
       override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         val id = mediaItem?.mediaId
+        val prevId = _playbackState.value.currentTrackId
         if (id != null && id != activeRecoveryAttemptedTrackId) {
           activeRecoveryAttemptedTrackId = null
         }
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+          dontRepeatInSession &&
+          id != null &&
+          id != prevId &&
+          id in sessionPlayedIds
+        ) {
+          val unplayedId = _playbackState.value.upNextTrackIds.firstOrNull { it != id && it !in sessionPlayedIds }
+          if (unplayedId != null) {
+            recordTrackTransitionHistory(prevId, null)
+            skipToQueueTrack(unplayedId)
+            return
+          }
+        }
+        recordTrackTransitionHistory(prevId, id)
+        recomputeReplayGain(id ?: prevId)
         if (_playbackState.value.activeSource == PlaybackSource.MIDI) {
-          val prevId = _playbackState.value.currentTrackId
           _playbackState.update {
             it.copy(
               currentTrackId = id ?: it.currentTrackId,
@@ -761,6 +794,15 @@ class PlayerController(private val context: Context) {
         val transitionedTrack = findTrackById(id)
         if (!controller.isPlaying && reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
           SpectrumAudioSink.clearSoundingSignal()
+        }
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+          crossfadeEnabled &&
+          crossfadeDurationSec >= 0.5f &&
+          !isAudioBitPerfectActive()
+        ) {
+          animateCrossfadeEntry()
+        } else {
+          trackCrossfadeFactor = 1.0f
         }
         val soundingNow = SpectrumAudioSink.isAudioSounding.value && desiredPlaying
         val startedNow = controller.isPlaying || soundingNow || controller.currentPosition > 0L
@@ -800,6 +842,15 @@ class PlayerController(private val context: Context) {
 
       override fun onPlaybackStateChanged(playbackState: Int) {
         if (_playbackState.value.activeSource == PlaybackSource.MIDI) return
+        if (playbackState == Player.STATE_ENDED &&
+          _playbackState.value.repeatMode == RepeatMode.OFF &&
+          continueToNextAlbum
+        ) {
+          val endedTrack = findTrackById(_playbackState.value.currentTrackId)
+          if (onQueueEndedNeedsNextAlbum?.invoke(endedTrack) == true) {
+            return
+          }
+        }
         val dur = controller.duration.takeIf { it > 0 } ?: _playbackState.value.durationMs
         val rawPos = controller.currentPosition.coerceAtLeast(0L)
         val soundingNow = SpectrumAudioSink.isAudioSounding.value && desiredPlaying
@@ -1109,6 +1160,47 @@ class PlayerController(private val context: Context) {
 
   fun setCrossfadeEnabled(enabled: Boolean) {
     crossfadeEnabled = enabled
+    if (!enabled) {
+      trackCrossfadeFactor = 1.0f
+      syncVolumesToEngines()
+    }
+  }
+
+  fun setCrossfadeDurationSec(seconds: Float) {
+    crossfadeDurationSec = seconds.coerceIn(0f, 12f)
+    if (crossfadeDurationSec <= 0f) {
+      trackCrossfadeFactor = 1.0f
+      syncVolumesToEngines()
+    }
+  }
+
+  fun setPlayPauseFadeMs(ms: Int) {
+    playPauseFadeMs = ms.coerceIn(0, 1500)
+  }
+
+  fun setReplayGainSettings(mode: ReplayGainMode, loudnessNormalization: Boolean) {
+    if (replayGainMode == mode && loudnessNormalizationEnabled == loudnessNormalization) return
+    replayGainMode = mode
+    loudnessNormalizationEnabled = loudnessNormalization
+    recomputeReplayGain(_playbackState.value.currentTrackId)
+  }
+
+  fun setPlayResetsShuffle(enabled: Boolean) {
+    playResetsShuffle = enabled
+  }
+
+  fun setContinueToNextAlbum(enabled: Boolean) {
+    continueToNextAlbum = enabled
+  }
+
+  fun setDontRepeatInSession(enabled: Boolean) {
+    dontRepeatInSession = enabled
+  }
+
+  fun clearSessionPlayedHistory() {
+    sessionPlayedIds.clear()
+    trackHistoryIds.clear()
+    _playbackState.update { it.copy(historyTrackIds = emptyList()) }
   }
 
   fun setPlaybackSpeed(speed: Float) {
@@ -1256,6 +1348,11 @@ class PlayerController(private val context: Context) {
       return
     }
 
+    val prevId = _playbackState.value.currentTrackId
+    recordTrackTransitionHistory(prevId, trackId)
+    recomputeReplayGain(trackId)
+    trackCrossfadeFactor = 1.0f
+
     val stayInMidi = _playbackState.value.activeSource == PlaybackSource.MIDI
     val mediaItems = queue.map { it.toMediaItem() }
     val exoIdx = mediaItems.indexOfFirst { it.mediaId == trackId }.coerceAtLeast(0)
@@ -1264,12 +1361,16 @@ class PlayerController(private val context: Context) {
     } else {
       0L
     }
+    if (playResetsShuffle && controller.shuffleModeEnabled) {
+      controller.shuffleModeEnabled = false
+    }
     desiredPlaying = autoPlay
     _playbackState.update {
       it.copy(
         currentTrackId = trackId,
         currentPositionMs = clampedStart,
         durationMs = track.durationMs,
+        shuffleEnabled = if (playResetsShuffle) false else it.shuffleEnabled,
         hasAudioStarted = clampedStart > 0L,
         isBuffering = autoPlay && !stayInMidi && isRemoteTrack,
         isAudioSounding = false
@@ -1547,7 +1648,10 @@ class PlayerController(private val context: Context) {
   }
 
   fun play() {
+    pauseFadeJob?.cancel()
+    pauseFadeJob = null
     cancelSourceCrossfade()
+    trackCrossfadeFactor = 1.0f
     if (_playbackState.value.activeSource == PlaybackSource.MIDI) {
       unduckJob?.cancel()
       pausedByVoiceDuck = false
@@ -1574,6 +1678,8 @@ class PlayerController(private val context: Context) {
     desiredPlaying = true
     if (!controller.isPlaying) {
       rampPlay(controller)
+    } else {
+      syncVolumesToEngines()
     }
   }
 
@@ -1581,12 +1687,39 @@ class PlayerController(private val context: Context) {
     cancelSourceCrossfade()
     unduckJob?.cancel()
     rampJob?.cancel()
+    pauseFadeJob?.cancel()
     pausedByVoiceDuck = false
     desiredPlaying = false
     SpectrumAudioSink.clearSoundingSignal()
-    midiSynth.pause()
-    mediaController?.pause()
-    _playbackState.update { it.copy(isPlaying = false, isBuffering = false, isAudioSounding = false) }
+    val fadeMs = playPauseFadeMs
+    val inMidi = _playbackState.value.activeSource == PlaybackSource.MIDI
+    val controller = mediaController
+    val activelySounding = if (inMidi) midiSynth.isPlaying() else (controller?.isPlaying == true)
+    if (fadeMs >= 60 && activelySounding && !isAudioBitPerfectActive()) {
+      _playbackState.update { it.copy(isPlaying = false, isBuffering = false, isAudioSounding = false) }
+      val startVol = effectiveVolume()
+      pauseFadeJob = scope.launch {
+        val steps = (fadeMs / 20).coerceIn(4, 30)
+        val stepDelay = (fadeMs / steps).toLong().coerceAtLeast(15L)
+        for (i in 1..steps) {
+          if (!isActive || desiredPlaying) return@launch
+          val frac = 1f - (i.toFloat() / steps.toFloat())
+          val v = (startVol * frac).coerceIn(0f, 1f)
+          if (inMidi) midiSynth.setVolume(v) else controller?.volume = v
+          if (i < steps) delay(stepDelay)
+        }
+        if (!desiredPlaying) {
+          if (inMidi) midiSynth.pause() else controller?.pause()
+          syncVolumesToEngines()
+        }
+        pauseFadeJob = null
+      }
+    } else {
+      midiSynth.pause()
+      controller?.pause()
+      syncVolumesToEngines()
+      _playbackState.update { it.copy(isPlaying = false, isBuffering = false, isAudioSounding = false) }
+    }
   }
 
   fun isPlaybackActiveOrPending(): Boolean {
@@ -1602,7 +1735,11 @@ class PlayerController(private val context: Context) {
 
   private fun effectiveVolume(): Float {
     if (isAudioBitPerfectActive()) return 1.0f
-    return (userVolume * sleepFadeMultiplier * voiceDuckMultiplier).coerceIn(0f, 1f)
+    return (userVolume *
+      sleepFadeMultiplier *
+      voiceDuckMultiplier *
+      replayGainMultiplier *
+      trackCrossfadeFactor).coerceIn(0f, 1f)
   }
 
   private fun syncVolumesToEngines() {
@@ -1742,25 +1879,101 @@ class PlayerController(private val context: Context) {
     }
   }
 
-  private fun rampPlay(controller: MediaController) {
+  private fun recordTrackTransitionHistory(prevId: String?, newId: String?) {
+    if (!prevId.isNullOrBlank() && prevId != newId) {
+      if (trackHistoryIds.lastOrNull() != prevId) {
+        trackHistoryIds.addLast(prevId)
+        while (trackHistoryIds.size > 25) {
+          trackHistoryIds.removeFirst()
+        }
+        _playbackState.update { it.copy(historyTrackIds = trackHistoryIds.toList().reversed()) }
+      }
+    }
+    if (!newId.isNullOrBlank()) {
+      sessionPlayedIds.add(newId)
+      if (sessionPlayedIds.size > 1500) {
+        sessionPlayedIds.iterator().let { iter ->
+          repeat(250) { if (iter.hasNext()) { iter.next(); iter.remove() } }
+        }
+      }
+    }
+  }
+
+  private fun recomputeReplayGain(trackId: String?) {
+    replayGainJob?.cancel()
+    val track = findTrackById(trackId)
+    val bitPerfect = isAudioBitPerfectActive()
+    val mode = replayGainMode
+    val loudnessNorm = loudnessNormalizationEnabled
+    if (track == null || bitPerfect || (mode == ReplayGainMode.OFF && !loudnessNorm)) {
+      replayGainMultiplier = 1.0f
+      syncVolumesToEngines()
+      return
+    }
+    replayGainJob = scope.launch {
+      val mult = withContext(Dispatchers.IO) {
+        ReplayGainAnalyzer.resolveMultiplier(
+          context = context,
+          track = track,
+          mode = mode,
+          loudnessNormalizationEnabled = loudnessNorm,
+          isBitPerfectActive = bitPerfect
+        )
+      }
+      if (_playbackState.value.currentTrackId == track.id) {
+        replayGainMultiplier = mult
+        syncVolumesToEngines()
+      }
+    }
+  }
+
+  private fun animateCrossfadeEntry() {
     rampJob?.cancel()
+    trackCrossfadeFactor = 0.22f
+    syncVolumesToEngines()
+    val entryDurationMs = minOf((crossfadeDurationSec * 500f).toLong(), 1500L).coerceAtLeast(180L)
+    val steps = (entryDurationMs / 25L).toInt().coerceIn(5, 32)
+    val stepDelay = (entryDurationMs / steps).coerceAtLeast(16L)
+    rampJob = scope.launch {
+      for (i in 1..steps) {
+        if (!isActive) break
+        val t = i.toFloat() / steps.toFloat()
+        trackCrossfadeFactor = 0.22f + 0.78f * t
+        syncVolumesToEngines()
+        if (i < steps) delay(stepDelay)
+      }
+      trackCrossfadeFactor = 1.0f
+      syncVolumesToEngines()
+    }
+  }
+
+  private fun rampPlay(controller: MediaController) {
+    pauseFadeJob?.cancel()
+    pauseFadeJob = null
+    rampJob?.cancel()
+    trackCrossfadeFactor = 1.0f
     val target = effectiveVolume()
-    if (crossfadeEnabled && !isAudioBitPerfectActive() && target > 0.25f) {
-      val start = min(0.25f, target)
+    val fadeMs = when {
+      isAudioBitPerfectActive() -> 0
+      playPauseFadeMs > 0 -> playPauseFadeMs
+      crossfadeEnabled && crossfadeDurationSec > 0f -> 180
+      else -> 0
+    }
+    if (fadeMs >= 40 && target > 0.05f) {
+      val start = min(0.15f * target, target)
       controller.volume = start
       controller.play()
       rampJob = scope.launch {
-        var vol = start
-        while (isActive) {
+        val steps = (fadeMs / 20).coerceIn(4, 40)
+        val stepDelay = (fadeMs / steps).toLong().coerceAtLeast(16L)
+        for (i in 1..steps) {
+          if (!isActive) break
+          val frac = i.toFloat() / steps.toFloat()
           val liveTarget = effectiveVolume()
-          if (vol >= liveTarget) {
-            controller.volume = liveTarget
-            break
-          }
-          vol = min(liveTarget, vol + 0.15f)
-          controller.volume = vol
-          delay(16L)
+          controller.volume = (start + (liveTarget - start) * frac).coerceIn(0f, 1f)
+          if (i < steps) delay(stepDelay)
         }
+        controller.volume = effectiveVolume()
       }
     } else {
       controller.volume = target
@@ -1769,6 +1982,9 @@ class PlayerController(private val context: Context) {
   }
 
   fun next() {
+    pauseFadeJob?.cancel()
+    pauseFadeJob = null
+    trackCrossfadeFactor = 1.0f
     streamRecoveryJob?.cancel()
     activeRecoveryAttemptedTrackId = null
     cancelSourceCrossfade()
@@ -1776,6 +1992,14 @@ class PlayerController(private val context: Context) {
     val stayInMidi = _playbackState.value.activeSource == PlaybackSource.MIDI
     desiredPlaying = true
     pausedByVoiceDuck = false
+    if (dontRepeatInSession) {
+      val unplayedNext = _playbackState.value.upNextTrackIds.firstOrNull { it !in sessionPlayedIds }
+      if (unplayedNext != null && _playbackState.value.upNextTrackIds.firstOrNull() != unplayedNext) {
+        recordTrackTransitionHistory(_playbackState.value.currentTrackId, null)
+        skipToQueueTrack(unplayedNext)
+        return
+      }
+    }
     if (controller.hasNextMediaItem()) {
       SpectrumAudioSink.clearSoundingSignal()
       controller.seekToNextMediaItem()
@@ -1819,6 +2043,8 @@ class PlayerController(private val context: Context) {
           controller.play()
         }
       }
+    } else if (continueToNextAlbum && onQueueEndedNeedsNextAlbum?.invoke(findTrackById(_playbackState.value.currentTrackId)) == true) {
+      return
     } else if (currentQueue.isNotEmpty()) {
       playTrackById(currentQueue.first().id, currentQueue, true)
     }
@@ -1986,6 +2212,27 @@ class PlayerController(private val context: Context) {
           if (controller != null && (controllerPlaying || soundingNow)) {
             val pos = controller.currentPosition.coerceAtLeast(0L)
             val dur = controller.duration.takeIf { it > 0 } ?: _playbackState.value.durationMs
+            val crossfadeTailMs = if (
+              crossfadeEnabled &&
+              crossfadeDurationSec >= 0.5f &&
+              !isAudioBitPerfectActive() &&
+              _playbackState.value.repeatMode != RepeatMode.ONE &&
+              dur > 10_000L &&
+              controller.hasNextMediaItem()
+            ) {
+              (crossfadeDurationSec * 1000f).toLong().coerceAtMost(dur / 3L)
+            } else 0L
+            if (crossfadeTailMs > 0L && dur - pos in 1L..crossfadeTailMs) {
+              val remainingFraction = (dur - pos).toFloat() / crossfadeTailMs.toFloat()
+              val nextFactor = (0.18f + 0.82f * remainingFraction).coerceIn(0.18f, 1f)
+              if (kotlin.math.abs(trackCrossfadeFactor - nextFactor) > 0.02f) {
+                trackCrossfadeFactor = nextFactor
+                syncVolumesToEngines()
+              }
+            } else if (trackCrossfadeFactor < 0.99f && rampJob?.isActive != true) {
+              trackCrossfadeFactor = 1.0f
+              syncVolumesToEngines()
+            }
             _playbackState.update { prev ->
               val started = prev.hasAudioStarted || controllerPlaying || soundingNow || pos > 0L
               prev.copy(

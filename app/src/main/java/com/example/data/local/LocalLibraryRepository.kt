@@ -88,7 +88,57 @@ class LocalLibraryRepository(
       ContextCompat.checkSelfPermission(context, requiredAudioPermission()) == PackageManager.PERMISSION_GRANTED
 
     fun shouldIncludeAudioDuration(durationMs: Long, skipShortClipsUnder15s: Boolean): Boolean =
-      !skipShortClipsUnder15s || durationMs >= MIN_AUTO_SCAN_DURATION_MS
+      shouldIncludeAudioDurationSec(durationMs, if (skipShortClipsUnder15s) 15 else 0)
+
+    fun shouldIncludeAudioDurationSec(durationMs: Long, minDurationSec: Int): Boolean =
+      minDurationSec <= 0 || durationMs >= minDurationSec.toLong() * 1000L
+
+    fun shouldFilterNonMusicAudio(fileName: String, folderPath: String, title: String): Boolean {
+      val pathLower = folderPath.lowercase()
+      val nameLower = fileName.lowercase()
+      val titleLower = title.lowercase()
+      if (pathLower.contains("whatsapp/media/whatsapp audio") ||
+        pathLower.contains("whatsapp voice notes") ||
+        pathLower.contains("telegram audio") ||
+        pathLower.contains("telegram/telegram") ||
+        pathLower.contains("/alarms") || pathLower == "alarms" ||
+        pathLower.contains("/notifications") || pathLower == "notifications" ||
+        pathLower.contains("/ringtones") || pathLower == "ringtones" ||
+        pathLower.contains("call recording") ||
+        pathLower.contains("call_rec") ||
+        pathLower.contains("soundrecorder") ||
+        pathLower.contains("voice recorder") ||
+        pathLower.contains("/recordings") || pathLower == "recordings"
+      ) {
+        return true
+      }
+      if (nameLower.startsWith("ptt-") ||
+        nameLower.startsWith("aud-") ||
+        nameLower.startsWith("call_") ||
+        nameLower.contains("_ringtone") ||
+        titleLower.startsWith("ptt-")
+      ) {
+        return true
+      }
+      return false
+    }
+
+    fun hasNomediaInPath(dataPath: String?): Boolean {
+      if (dataPath.isNullOrBlank()) return false
+      var dir = File(dataPath).parentFile ?: return false
+      var depth = 0
+      while (depth < 4) {
+        val marker = File(dir, ".nomedia")
+        if (marker.exists()) return true
+        dir = dir.parentFile ?: break
+        depth++
+      }
+      return false
+    }
+
+    private fun hasNomediaInDocumentDir(dir: DocumentFile): Boolean {
+      return runCatching { dir.findFile(".nomedia")?.exists() == true }.getOrDefault(false)
+    }
 
     fun isInDeviceMusicFolder(relativePath: String?, legacyDataPath: String?): Boolean {
       if (!relativePath.isNullOrBlank()) {
@@ -360,7 +410,13 @@ class LocalLibraryRepository(
     }.getOrDefault(false)
   }
 
-  suspend fun linkFolderAndSync(treeUri: Uri, pruneMissing: Boolean, onProgress: (Int, Int) -> Unit = { _, _ -> }): SyncResult =
+  suspend fun linkFolderAndSync(
+    treeUri: Uri,
+    pruneMissing: Boolean,
+    filterNonMusicAudio: Boolean = true,
+    skipNomediaFolders: Boolean = true,
+    onProgress: (Int, Int) -> Unit = { _, _ -> }
+  ): SyncResult =
     withContext(Dispatchers.IO) {
       runCatching {
         context.contentResolver.takePersistableUriPermission(
@@ -381,14 +437,24 @@ class LocalLibraryRepository(
           addedAt = existingFolder?.addedAt ?: System.currentTimeMillis()
         )
       )
-      syncAllLinkedFolders(pruneMissing = pruneMissing, onProgress = onProgress)
+      syncAllLinkedFolders(
+        pruneMissing = pruneMissing,
+        filterNonMusicAudio = filterNonMusicAudio,
+        skipNomediaFolders = skipNomediaFolders,
+        onProgress = onProgress
+      )
     }
 
   suspend fun unlinkFolder(folderId: String) = withContext(Dispatchers.IO) {
     dao.deleteLinkedFolder(folderId)
   }
 
-  suspend fun syncAllLinkedFolders(pruneMissing: Boolean, onProgress: (Int, Int) -> Unit = { _, _ -> }): SyncResult =
+  suspend fun syncAllLinkedFolders(
+    pruneMissing: Boolean,
+    filterNonMusicAudio: Boolean = true,
+    skipNomediaFolders: Boolean = true,
+    onProgress: (Int, Int) -> Unit = { _, _ -> }
+  ): SyncResult =
     withContext(Dispatchers.IO) {
       val folders = dao.getLinkedFoldersOnce()
       if (folders.isEmpty()) return@withContext SyncResult(0, 0, 0)
@@ -401,7 +467,16 @@ class LocalLibraryRepository(
         val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: continue
         if (!rootDoc.canRead()) continue
         val rootLabel = folder.name.ifBlank { rootDoc.name ?: "Music Folder" }
-        collectDocumentFilesRecursive(rootDoc, folder.id, rootLabel, 0, discoveredAudio, lrcEntities)
+        collectDocumentFilesRecursive(
+          dir = rootDoc,
+          folderId = folder.id,
+          currentFolderPath = rootLabel,
+          depth = 0,
+          filterNonMusicAudio = filterNonMusicAudio,
+          skipNomediaFolders = skipNomediaFolders,
+          outAudio = discoveredAudio,
+          outLrc = lrcEntities
+        )
       }
 
       if (lrcEntities.isNotEmpty()) dao.upsertCachedLrc(lrcEntities)
@@ -515,11 +590,17 @@ class LocalLibraryRepository(
     pruneMissing: Boolean,
     musicFolderOnly: Boolean = false,
     excludedFolderPaths: Set<String> = emptySet(),
+    ignoreShortAudioSec: Int = if (skipShortClipsUnder15s) 15 else 0,
+    filterNonMusicAudio: Boolean = true,
+    skipNomediaFolders: Boolean = true,
     onProgress: (Int, Int) -> Unit = { _, _ -> }
   ): SyncResult = withContext(Dispatchers.IO) {
     if (!hasAudioReadPermission(context)) {
       return@withContext SyncResult(0, 0, 0)
     }
+
+    val effectiveMinSec = if (ignoreShortAudioSec > 0) ignoreShortAudioSec else if (skipShortClipsUnder15s) 15 else 0
+    val minDurationMs = effectiveMinSec.toLong() * 1000L
 
     @Suppress("DEPRECATION")
     val projectionList = mutableListOf(
@@ -578,12 +659,13 @@ class LocalLibraryRepository(
           val isRingtone = if (ringCol >= 0) cursor.getInt(ringCol) == 1 else false
           val isAlarm = if (alarmCol >= 0) cursor.getInt(alarmCol) == 1 else false
           val isNotif = if (notifCol >= 0) cursor.getInt(notifCol) == 1 else false
-          if (isRingtone || isAlarm || isNotif) continue
+          if (filterNonMusicAudio && (isRingtone || isAlarm || isNotif)) continue
 
           val relPath = if (relPathCol >= 0) cursor.getString(relPathCol) else null
           @Suppress("DEPRECATION")
           val dataPath = if (dataCol >= 0) cursor.getString(dataCol) else null
           if (musicFolderOnly && !isInDeviceMusicFolder(relPath, dataPath)) continue
+          if (skipNomediaFolders && hasNomediaInPath(dataPath)) continue
 
           val id = cursor.getLong(idCol)
           val msTitle = if (titleCol >= 0) cursor.getString(titleCol).orEmpty().trim() else ""
@@ -593,7 +675,7 @@ class LocalLibraryRepository(
           if (!isAudioFileName(fileName, mimeType)) continue
 
           val msDuration = if (durationCol >= 0) cursor.getLong(durationCol).coerceAtLeast(0L) else 0L
-          if (skipShortClipsUnder15s && msDuration in 1L until MIN_AUTO_SCAN_DURATION_MS) {
+          if (minDurationMs > 0L && msDuration in 1L until minDurationMs) {
             continue
           }
 
@@ -604,6 +686,7 @@ class LocalLibraryRepository(
           val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
           val folderPath = normalizeMediaStoreFolderPath(relPath, dataPath)
           if (excludedFolderPaths.contains(folderPath)) continue
+          if (filterNonMusicAudio && shouldFilterNonMusicAudio(fileName, folderPath, msTitle)) continue
 
           candidates.add(
             MediaStoreCandidate(
@@ -644,7 +727,7 @@ class LocalLibraryRepository(
       if (existing != null) {
         if (existing.folderId == MEDIASTORE_SOURCE_ID) {
           val resolvedDur = if (existing.durationMs > 0L) existing.durationMs else candidate.durationMs
-          if (shouldIncludeAudioDuration(resolvedDur, skipShortClipsUnder15s)) {
+          if (shouldIncludeAudioDurationSec(resolvedDur, effectiveMinSec)) {
             seenMediaStoreFileNames.add(fnLower)
           }
           val changed = (existing.fileSize > 0L && candidate.size > 0L && existing.fileSize != candidate.size) ||
@@ -688,11 +771,11 @@ class LocalLibraryRepository(
         }
         // If owned by SAF linked folder or manual import, leave ownership untouched to prevent duplicates.
       } else {
-        val isDefinitelyShort = candidate.durationMs in 1L until MIN_AUTO_SCAN_DURATION_MS
-        val isLikelyTinyClip = candidate.durationMs == 0L && skipShortClipsUnder15s && candidate.size in 1L until 96_000L
+        val isDefinitelyShort = minDurationMs > 0L && candidate.durationMs in 1L until minDurationMs
+        val isLikelyTinyClip = candidate.durationMs == 0L && minDurationMs > 0L && candidate.size in 1L until 96_000L
         val includeInInstantPhase = when {
-          !skipShortClipsUnder15s -> true
-          candidate.durationMs >= MIN_AUTO_SCAN_DURATION_MS -> true
+          minDurationMs <= 0L -> true
+          candidate.durationMs >= minDurationMs -> true
           isDefinitelyShort || isLikelyTinyClip -> false
           else -> true // 0ms duration >= 96KB: show instantly and verify exact duration in Phase 2
         }
@@ -773,9 +856,11 @@ class LocalLibraryRepository(
    */
   suspend fun enrichTracksInBackground(
     trackIds: List<String>,
-    skipShortClipsUnder15s: Boolean
+    skipShortClipsUnder15s: Boolean,
+    ignoreShortAudioSec: Int = if (skipShortClipsUnder15s) 15 else 0
   ) = withContext(enrichmentDispatcher) {
     if (trackIds.isEmpty()) return@withContext
+    val effectiveMinMs = (if (ignoreShortAudioSec > 0) ignoreShortAudioSec else if (skipShortClipsUnder15s) 15 else 0).toLong() * 1000L
     val targetIds = trackIds.toSet()
     val allById = dao.getAllTracksOnce().associateBy { it.id }
     val pendingTracks = trackIds.mapNotNull { id ->
@@ -804,10 +889,10 @@ class LocalLibraryRepository(
       }.getOrNull() ?: continue
 
       val finalDur = if (meta.durationMs > 0L) meta.durationMs else track.durationMs
-      if (skipShortClipsUnder15s &&
+      if (effectiveMinMs > 0L &&
         track.folderId == MEDIASTORE_SOURCE_ID &&
         track.durationMs == 0L &&
-        finalDur in 1L until MIN_AUTO_SCAN_DURATION_MS
+        finalDur in 1L until effectiveMinMs
       ) {
         shortClipIdsToPrune.add(track.id)
         continue
@@ -864,17 +949,29 @@ class LocalLibraryRepository(
     folderId: String,
     currentFolderPath: String,
     depth: Int,
+    filterNonMusicAudio: Boolean,
+    skipNomediaFolders: Boolean,
     outAudio: MutableList<DiscoveredFolderAudio>,
     outLrc: MutableList<CachedLrcEntity>
   ) {
     if (depth > 6) return
+    if (skipNomediaFolders && hasNomediaInDocumentDir(dir)) return
     val children = runCatching { dir.listFiles() }.getOrNull() ?: return
     for (entry in children) {
       val name = entry.name ?: continue
       if (name.startsWith(".")) continue
       if (entry.isDirectory) {
         val childPath = if (currentFolderPath.isBlank()) name else "$currentFolderPath/$name"
-        collectDocumentFilesRecursive(entry, folderId, childPath, depth + 1, outAudio, outLrc)
+        collectDocumentFilesRecursive(
+          dir = entry,
+          folderId = folderId,
+          currentFolderPath = childPath,
+          depth = depth + 1,
+          filterNonMusicAudio = filterNonMusicAudio,
+          skipNomediaFolders = skipNomediaFolders,
+          outAudio = outAudio,
+          outLrc = outLrc
+        )
       } else if (entry.isFile) {
         if (name.endsWith(".lrc", ignoreCase = true)) {
           val txt = readTextFromUri(entry.uri)
@@ -882,7 +979,9 @@ class LocalLibraryRepository(
             outLrc.add(CachedLrcEntity(name.substringBeforeLast('.').lowercase(), txt))
           }
         } else if (isAudioFileName(name, entry.type)) {
-          outAudio.add(DiscoveredFolderAudio(entry, name, folderId, currentFolderPath))
+          if (!filterNonMusicAudio || !shouldFilterNonMusicAudio(name, currentFolderPath, name.substringBeforeLast('.'))) {
+            outAudio.add(DiscoveredFolderAudio(entry, name, folderId, currentFolderPath))
+          }
         }
       }
     }
@@ -1189,6 +1288,30 @@ class LocalLibraryRepository(
 
   suspend fun deletePlaylist(playlistId: String) = withContext(Dispatchers.IO) {
     dao.deletePlaylistById(playlistId)
+  }
+
+  suspend fun replacePlaylistsAndFavorites(
+    playlists: List<Playlist>,
+    favoriteSignatures: Set<String>
+  ) = withContext(Dispatchers.IO) {
+    dao.deleteAllPlaylists()
+    playlists.forEach { pl ->
+      dao.upsertPlaylist(
+        PlaylistEntity(
+          id = pl.id,
+          name = pl.name,
+          trackSignaturesJoined = pl.trackSignatures.joinToString("\n"),
+          createdAt = pl.createdAt
+        )
+      )
+    }
+    dao.clearAllFavorites()
+    val now = System.currentTimeMillis()
+    favoriteSignatures.forEach { sig ->
+      if (sig.isNotBlank()) {
+        dao.addFavorite(FavoriteEntity(sig, now))
+      }
+    }
   }
 
   suspend fun saveCustomLyrics(trackSignature: String, rawLyrics: String) = withContext(Dispatchers.IO) {

@@ -158,6 +158,41 @@ enum class PolicyDocument(val title: String, val subtitle: String) {
   )
 }
 
+enum class ReplayGainMode(val label: String) {
+  OFF("Off"),
+  TRACK("Track"),
+  ALBUM("Album"),
+  SMART("Smart")
+}
+
+enum class FastScrollMode(val label: String) {
+  ALPHABET("Alphabet (A-Z)"),
+  SCROLLBAR("Scroll bar")
+}
+
+enum class AppLanguageOption(val code: String, val label: String, val nativeLabel: String) {
+  SYSTEM("", "System Default", "System Default"),
+  ENGLISH("en", "English", "English"),
+  SPANISH("es", "Spanish", "Español"),
+  FRENCH("fr", "French", "Français"),
+  GERMAN("de", "German", "Deutsch"),
+  POLISH("pl", "Polish", "Polski"),
+  PORTUGUESE("pt", "Portuguese", "Português"),
+  INDONESIAN("id", "Indonesian", "Bahasa Indonesia"),
+  HINDI("hi", "Hindi", "हिन्दी");
+
+  companion object {
+    fun fromCode(code: String): AppLanguageOption =
+      entries.firstOrNull { it.code.equals(code.trim(), ignoreCase = true) } ?: SYSTEM
+  }
+}
+
+enum class NetworkTransportType {
+  WIFI_UNMETERED,
+  MOBILE_METERED,
+  OFFLINE
+}
+
 @Immutable
 data class WordTiming(
   val startSec: Float,
@@ -296,9 +331,14 @@ data class EqSettings(
   val bassDb: Float = 0f,
   val midDb: Float = 0f,
   val trebleDb: Float = 0f,
+  val bandLevelsMb: List<Int> = emptyList(),
+  val eqPresetName: String = "Flat",
   val studioClarityEnabled: Boolean = true,
   val bassBoostStrength: Int = 350, // 0..1000
-  val loudnessGainMb: Int = 250     // 0..1000 mB
+  val loudnessGainMb: Int = 250,    // 0..1000 mB
+  val stereoBalance: Float = 0f,    // -1f (Left) .. +1f (Right)
+  val spatialAudioEnabled: Boolean = false,
+  val spatialAudioStrength: Int = 550 // 0..1000 Virtualizer strength
 )
 
 @Immutable
@@ -392,7 +432,17 @@ data class BitPerfectStatus(
 
 @Immutable
 data class AppSettings(
+  val appModeOnlineEnabled: Boolean = true,
   val crossfade: Boolean = true,
+  val crossfadeDurationSec: Float = 3f, // 0..12 seconds
+  val playPauseFadeMs: Int = 180,       // 0..1500 ms
+  val skipSilenceEnabled: Boolean = false,
+  val sleepTimerFadeOut: Boolean = true,
+  val loudnessNormalizationEnabled: Boolean = false,
+  val replayGainMode: ReplayGainMode = ReplayGainMode.OFF,
+  val playResetsShuffle: Boolean = false,
+  val continueToNextAlbum: Boolean = false,
+  val dontRepeatInSession: Boolean = false,
   val playbackSpeed: Float = 1.0f,
   val bitPerfectUsbEnabled: Boolean = false,
   val eq: EqSettings = EqSettings(),
@@ -414,6 +464,10 @@ data class AppSettings(
   val hasCompletedQuickTutorial: Boolean = false,
   val mediaStoreAutoScanEnabled: Boolean = false,
   val skipShortClipsUnder15s: Boolean = true,
+  val ignoreShortAudioSec: Int = 15,      // 0..60 seconds
+  val filterNonMusicAudio: Boolean = true,
+  val skipNomediaFolders: Boolean = true,
+  val libraryFastScrollMode: FastScrollMode = FastScrollMode.ALPHABET,
   val talkBackEnabled: Boolean = false,
   val talkBackAnnounceTracks: Boolean = false,
   val talkBackVolume: Float = 0.85f,
@@ -429,5 +483,20 @@ data class AppSettings(
   val lastSyncDiff: String = "+0 / -0",
   val excludedFolderPaths: Set<String> = emptySet(),
   val ytAudioQuality: YouTubeAudioQuality = YouTubeAudioQuality.AUTO_BEST,
-  val ytRadioAutoQueue: Boolean = true
+  val ytWifiAudioQuality: YouTubeAudioQuality = YouTubeAudioQuality.AUTO_BEST,
+  val ytMobileAudioQuality: YouTubeAudioQuality = YouTubeAudioQuality.M4A_HIGH,
+  val downloadQuality: YouTubeAudioQuality = YouTubeAudioQuality.AUTO_BEST,
+  val downloadOverWifiOnly: Boolean = true,
+  val ytRadioAutoQueue: Boolean = true,
+  val hideVideosFromHome: Boolean = false,
+  val squareVideoThumbnails: Boolean = false,
+  val highPerformanceMode: Boolean = true,
+  val songCacheLimitMb: Int = 512,
+  val showCachedSongsFolder: Boolean = false,
+  val stopMusicOnCloseFromRecents: Boolean = true,
+  val hideStatusBarInPlayer: Boolean = false,
+  val showQueueHistory: Boolean = false,
+  val hideSongStatus: Boolean = false,
+  val showStatsForNerds: Boolean = true,
+  val appLanguageCode: String = ""
 )

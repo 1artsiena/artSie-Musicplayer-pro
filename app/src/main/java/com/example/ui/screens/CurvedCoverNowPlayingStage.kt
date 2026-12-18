@@ -343,10 +343,11 @@ internal fun CurvedCoverPortraitStage(
   val latestOnSeekTo by rememberUpdatedState(onSeekTo)
   val latestDurationMs by rememberUpdatedState(durationMs)
 
+  val strings = com.example.ui.i18n.LocalAppStrings.current
   val primaryTint = ambientPalette.onAmbientPrimary
   val secondaryTint = ambientPalette.onAmbientSecondary
-  val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "Playing from $it" }
-    ?: "Playing from Songs"
+  val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "${strings.playingFromLabel} $it" }
+    ?: "${strings.playingFromLabel} ${strings.tabSongs}"
 
   val activeLyricIndex by remember(lyrics, lyricsClockSecState) {
     derivedStateOf { findActiveLyricIndex(lyrics, lyricsClockSecState.value) }
@@ -634,13 +635,15 @@ internal fun CurvedCoverPortraitStage(
                 velocity = 36.dp
               )
             )
-            Text(
-              text = playingFromLabel,
-              fontSize = if (compact) 10.5.sp else 11.sp,
-              color = secondaryTint,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis
-            )
+            if (!settings.hideSongStatus) {
+              Text(
+                text = playingFromLabel,
+                fontSize = if (compact) 10.5.sp else 11.sp,
+                color = secondaryTint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
+            }
           }
         }
 
@@ -690,7 +693,7 @@ internal fun CurvedCoverPortraitStage(
       Spacer(modifier = Modifier.height(if (compact) 6.dp else 10.dp))
 
       RechordPlayerFooter(
-        audioSpecLine = audioSpecLine,
+        audioSpecLine = if (settings.showStatsForNerds) audioSpecLine else null,
         audioOutputLabel = audioOutputLabel,
         volume = playbackState.volume,
         isVolumeLocked = bitPerfectStatus.isBitPerfectActive && playbackState.activeSource == PlaybackSource.AUDIO,
@@ -771,10 +774,11 @@ internal fun CurvedCoverLandscapeStage(
   val scope = rememberCoroutineScope()
   val audioSpecLine = rememberAudioSpecSummary(track = track, bitPerfectStatus = bitPerfectStatus)
 
+  val strings = com.example.ui.i18n.LocalAppStrings.current
   val primaryTint = ambientPalette.onAmbientPrimary
   val secondaryTint = ambientPalette.onAmbientSecondary
-  val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "Playing from $it" }
-    ?: "Playing from Songs"
+  val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "${strings.playingFromLabel} $it" }
+    ?: "${strings.playingFromLabel} ${strings.tabSongs}"
 
   val activeLyricIndex by remember(lyrics, lyricsClockSecState) {
     derivedStateOf { findActiveLyricIndex(lyrics, lyricsClockSecState.value) }
@@ -1038,13 +1042,15 @@ internal fun CurvedCoverLandscapeStage(
               velocity = 36.dp
             )
           )
-          Text(
-            text = playingFromLabel,
-            fontSize = if (compact) 10.5.sp else 11.sp,
-            color = secondaryTint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
+          if (!settings.hideSongStatus) {
+            Text(
+              text = playingFromLabel,
+              fontSize = if (compact) 10.5.sp else 11.sp,
+              color = secondaryTint,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
           if (bitPerfectStatus.nowPlayingBadgeText.isNotEmpty()) {
             Spacer(modifier = Modifier.height(1.dp))
             BitPerfectNowPlayingBadge(
@@ -1121,7 +1127,7 @@ internal fun CurvedCoverLandscapeStage(
           modifier = Modifier.fillMaxWidth()
         )
 
-        if (audioSpecLine.isNotBlank()) {
+        if (settings.showStatsForNerds && audioSpecLine.isNotBlank()) {
           Text(
             text = audioSpecLine,
             fontSize = 10.5.sp,

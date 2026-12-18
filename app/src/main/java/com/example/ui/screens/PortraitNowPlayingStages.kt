@@ -112,8 +112,10 @@ import com.example.ui.components.SwipeableNowPlayingSingleLineLyrics
 import com.example.ui.components.VinylTurntableStage
 import com.example.ui.components.interactiveTap
 import com.example.ui.icons.AppIcons
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.ArtworkAmbientPalette
 import com.example.ui.theme.FavoritePink
+import com.example.ui.theme.LocalAppSettings
 import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.ui.theme.resolveLyricsFontFamily
 import com.example.util.AudioFileTechInfo
@@ -280,10 +282,12 @@ internal fun DefaultNowPlayingPortraitStage(
   val latestOnSeekTo by rememberUpdatedState(onSeekTo)
   val latestDurationMs by rememberUpdatedState(durationMs)
 
+  val settings = LocalAppSettings.current
+  val strings = LocalAppStrings.current
   val activePrimaryTint = ambientPalette.onAmbientPrimary
   val activeSecondaryTint = ambientPalette.onAmbientSecondary
-  val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "Playing from $it" }
-    ?: "Playing from Songs"
+  val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "${strings.playingFromLabel} $it" }
+    ?: "${strings.playingFromLabel} ${strings.tabSongs}"
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val stageH = maxHeight
@@ -382,14 +386,16 @@ internal fun DefaultNowPlayingPortraitStage(
               .background(activePrimaryTint.copy(alpha = 0.56f))
           )
         }
-        Text(
-          text = playingFromLabel,
-          fontSize = 11.5.sp,
-          fontWeight = FontWeight.Medium,
-          color = activePrimaryTint.copy(alpha = 0.88f),
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis
-        )
+        if (!settings.hideSongStatus) {
+          Text(
+            text = playingFromLabel,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = activePrimaryTint.copy(alpha = 0.88f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
       }
     }
 
@@ -405,20 +411,24 @@ internal fun DefaultNowPlayingPortraitStage(
       verticalArrangement = Arrangement.SpaceBetween
     ) {
       // Centered Audio Spec Line
-      Text(
-        text = audioSpecLine,
-        fontSize = 10.5.sp,
-        fontWeight = FontWeight.Medium,
-        color = activeSecondaryTint,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Center,
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = contentPad)
-          .graphicsLayer { alpha = metadataRevealProgress }
-          .testTag("fs_audio_spec_line")
-      )
+      if (settings.showStatsForNerds && audioSpecLine.isNotBlank()) {
+        Text(
+          text = audioSpecLine,
+          fontSize = 10.5.sp,
+          fontWeight = FontWeight.Medium,
+          color = activeSecondaryTint,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          textAlign = TextAlign.Center,
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = contentPad)
+            .graphicsLayer { alpha = metadataRevealProgress }
+            .testTag("fs_audio_spec_line")
+        )
+      } else {
+        Spacer(modifier = Modifier.height(4.dp))
+      }
 
       // Title / Artist + [Star] [...] Circular Buttons
       val circleSize = if (compact) 36.dp else 40.dp
@@ -801,10 +811,11 @@ internal fun VinylPortraitRechordStage(
   onRequestRemoveFromLibrary: () -> Unit = {},
   onRequestDeleteFromDevice: () -> Unit = {}
 ) {
+  val strings = LocalAppStrings.current
   val audioOutputLabel = rememberAudioOutputDeviceLabel(bitPerfectStatus)
   val audioSpecLine = rememberAudioSpecSummary(track = track, bitPerfectStatus = bitPerfectStatus)
-  val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "Playing from $it" }
-    ?: "Playing from Songs"
+  val playingFromLabel = track?.album?.takeIf { it.isNotBlank() }?.let { "${strings.playingFromLabel} $it" }
+    ?: "${strings.playingFromLabel} ${strings.tabSongs}"
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val stageH = maxHeight
@@ -941,14 +952,16 @@ internal fun VinylPortraitRechordStage(
               velocity = 36.dp
             )
           )
-          Text(
-            text = playingFromLabel,
-            fontSize = if (compact) 10.5.sp else 11.5.sp,
-            fontWeight = FontWeight.Normal,
-            color = ambientPalette.onAmbientSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
+          if (!settings.hideSongStatus) {
+            Text(
+              text = playingFromLabel,
+              fontSize = if (compact) 10.5.sp else 11.5.sp,
+              fontWeight = FontWeight.Normal,
+              color = ambientPalette.onAmbientSecondary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
         }
 
         // Right-edge 6 vertical ambient-tinted circular action buttons
@@ -997,7 +1010,7 @@ internal fun VinylPortraitRechordStage(
       Spacer(modifier = Modifier.height(if (compact) 6.dp else 10.dp))
 
       RechordPlayerFooter(
-        audioSpecLine = audioSpecLine,
+        audioSpecLine = if (settings.showStatsForNerds) audioSpecLine else null,
         audioOutputLabel = audioOutputLabel,
         volume = playbackState.volume,
         isVolumeLocked = bitPerfectStatus.isBitPerfectActive && playbackState.activeSource == PlaybackSource.AUDIO,
